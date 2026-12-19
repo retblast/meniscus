@@ -6,6 +6,36 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      source = pkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = pkgs.lib.fileset.unions [
+          ./Cargo.toml
+          ./Cargo.lock
+          ./core
+          ./ui
+          ./gallery
+        ];
+      };
+      runtimePath = pkgs.lib.makeLibraryPath (
+        with pkgs;
+        [
+          fontconfig
+          freetype
+          libdrm
+          libgcc
+          libx11
+          libxcb
+          libxkbcommon
+          mesa
+          openssl
+          vulkan-loader
+          wayland
+        ]
+      );
+      cargoLock = {
+        lockFile = ./Cargo.lock;
+        outputHashes."gpui-pre-0.3.11" = "sha256-DWOepylGcbeEQe+wYIbwlYz11hFwyR43jgEmz4cT6v4=";
+      };
       etc =
         settings:
         (nixpkgs.lib.nixosSystem {
@@ -21,24 +51,51 @@
       policy = value: (etc { reducedMotion = value; })."meniscus/policy.json".text;
     in
     {
+      packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
+        pname = "meniscus-gallery";
+        version = (builtins.fromTOML (builtins.readFile ./gallery/Cargo.toml)).package.version;
+        src = source;
+        inherit cargoLock;
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          cmake
+          clang
+          makeWrapper
+        ];
+        buildInputs = with pkgs; [
+          fontconfig
+          freetype
+          libdrm
+          libx11
+          libxcb
+          libxkbcommon
+          openssl
+          vulkan-loader
+          wayland
+        ];
+        cargoBuildFlags = [
+          "-p"
+          "meniscus-gallery"
+        ];
+        cargoTestFlags = [ "--workspace" ];
+        preCheck = ''
+          export LD_LIBRARY_PATH="${runtimePath}"
+        '';
+        postFixup = ''
+          wrapProgram "$out/bin/meniscus-gallery" \
+            --prefix LD_LIBRARY_PATH : "${runtimePath}" \
+            --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.fontconfig.bin ]}"
+        '';
+        meta.mainProgram = "meniscus-gallery";
+      };
+      apps.${system}.default = {
+        type = "app";
+        meta.description = "Explore Meniscus widgets, materials and typography";
+        program = "${self.packages.${system}.default}/bin/meniscus-gallery";
+      };
       nixosModules.default = ./module.nix;
       devShells.${system}.default = pkgs.mkShell {
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
-          with pkgs;
-          [
-            fontconfig
-            freetype
-            libdrm
-            libgcc
-            libx11
-            libxcb
-            libxkbcommon
-            mesa
-            openssl
-            vulkan-loader
-            wayland
-          ]
-        );
+        LD_LIBRARY_PATH = runtimePath;
         packages = with pkgs; [
           cargo
           rustc
@@ -57,6 +114,8 @@
           clang
           fontconfig
           freetype
+          libx11
+          libxcb
           libxkbcommon
           wayland
           openssl
@@ -70,9 +129,8 @@
         pkgs.rustPlatform.buildRustPackage {
           pname = "meniscus-core";
           version = (builtins.fromTOML (builtins.readFile ./core/Cargo.toml)).package.version;
-          src = self;
-          cargoLock.lockFile = ./Cargo.lock;
-          cargoLock.outputHashes."gpui-pre-0.3.11" = "sha256-DWOepylGcbeEQe+wYIbwlYz11hFwyR43jgEmz4cT6v4=";
+          src = source;
+          inherit cargoLock;
           cargoBuildFlags = [
             "-p"
             "meniscus-core"

@@ -93,13 +93,18 @@ nav [aria-pressed=true] {background:white;color:#175081;font-weight:600}
 [hidden]{display:none!important}
 .page {display:flex;flex-direction:column;gap:12px}
 .sample {padding:12px;border-radius:10px;background:#ffffff60}
+.field {height:34px;border:1px solid #ffffff00;border-radius:8px;background:#fffefd;display:flex;align-items:center;padding:0 8px;box-shadow:inset 0 1px 3px 0 #233b4c33}
+.field input {flex:1;min-width:0;height:30px;border:0;background:transparent;padding:0;font:inherit}
+.well {height:58px;padding:7px 10px 0;border-radius:10px;background:#fcfbf8;box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff;display:flex;flex-direction:column}
+.well-line {display:flex;justify-content:space-between;height:21px;line-height:21px;font-weight:600}
+.well input[type=range] {width:100%;height:30px;margin:0}
+.level {height:6px;border-radius:3px;background:#233b4c22;overflow:hidden}
+.level .fill {height:100%;border-radius:3px;background:var(--a)}
 .line {justify-content:space-between}
 .pill {background:#f9fcff;box-shadow:0 1px 6px #0002;border-radius:18px;padding:0 14px;font-weight:600}
 .primary {background:#dae9fb;color:#1769b2}
 .danger {background:#f6dbe0;color:#781c2d}
 input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
-input[type=text] {border:none;border-radius:8px;padding:8px;background:#fffefd}
-progress {width:100%;accent-color:var(--a)}
 .swatch {width:22px;height:22px;border-radius:50%}
 </style>
 <body>
@@ -117,10 +122,10 @@ progress {width:100%;accent-color:var(--a)}
 <div class="line" id="droplets"><div class="line"><button class="pill">Preview</button><button class="pill primary">Apply</button><button class="pill danger">Remove</button></div><span>Ready</span></div>
 <div class="line" id="ghost"><button>Show details</button><span>Ghost button</span></div></div>
 <div class="page" data-page hidden>
-<div class="sample"><input type="text" aria-label="Sample text" placeholder="Type a sample for the Type page"></div>
-<div class="line">Volume<input type="range" value="65" aria-label="Volume"><output>65%</output></div>
-<progress value="65" max="100"></progress>
-<div class="line">Steps<input type="range" min="1" max="8" value="4" aria-label="Steps"><output>4 / 8</output></div>
+<div class="field"><input type="text" aria-label="Sample text" placeholder="Type a sample for the Type page"></div>
+<div class="well"><div class="well-line"><span>Volume</span><span class="out">65%</span></div><input type="range" value="65" aria-label="Volume"></div>
+<div class="level"><div class="fill" style="width:65%"></div></div>
+<div class="well"><div class="well-line"><span>Steps</span><span class="out">4 / 8</span></div><input type="range" min="1" max="8" value="4" aria-label="Steps"></div>
 </div>
 <div class="page" data-page hidden>
 <div class="sample">Ambient glass</div><div class="sample">Frost</div>
@@ -176,8 +181,9 @@ buttons.forEach((b,i)=>b.onclick=()=>{
 for (const b of $("droplets").querySelectorAll("button")) b.onclick=()=> $("droplets").lastElementChild.textContent=b.textContent;
 $("ghost").firstElementChild.onclick=()=> $("ghost").lastElementChild.textContent=$("ghost").lastElementChild.textContent==="Ghost button"?"Clear until hover":"Ghost button";
 for (const slider of document.querySelectorAll("input[type=range]")) slider.oninput=()=>{
-    slider.nextElementSibling.textContent=slider.value+(slider.max?" / 8":"%");
-    if(!slider.max) document.querySelector("progress").value=slider.value;
+    const well=slider.closest(".well");
+    well.querySelector(".out").textContent=slider.max==="100"?slider.value+"%":slider.value+" / "+slider.max;
+    if(slider.max==="100") document.querySelector(".level .fill").style.width=slider.value+"%";
 };
 pages[2].querySelectorAll("button").forEach((b,i)=>b.onclick=()=>document.body.style.setProperty("--a",["#3584e4","#218455","#ac376b"][i]));
 const sample = document.querySelector("input[type=text]");
@@ -185,12 +191,18 @@ const roles = [...pages[3].querySelectorAll("section div")].map(el=>[el,el.textC
 sample.oninput=()=>roles.forEach(([el,name])=>el.textContent=name+"   "+(name==="Emoji"?"🌊  🌙  🌿  🎨":sample.value||"The quick brown fox 0123"));
 sample.oninput();
 function snapshot() {
-    return Object.fromEntries([...document.querySelectorAll("[id]")].map(el => {
+    return Object.fromEntries([...document.querySelectorAll("[id]")].filter(el=>el.getClientRects().length).map(el => {
         const {x,y,width,height} = el.getBoundingClientRect();
         return [el.id,[x,y,width,height]];
     }));
 }
 if (location.hash === "#dump") {
+    const page = new URLSearchParams(location.search).get("page");
+    if (page && page !== "Buttons") {
+        const choice = buttons.find(b => b.textContent === page);
+        choice.click();
+        choice.focus();
+    }
     const dump = document.createElement("pre"); dump.hidden = true;
     dump.textContent = JSON.stringify(snapshot());
     document.body.appendChild(dump);

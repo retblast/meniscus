@@ -11,7 +11,7 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run/absent" \
     WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
     ${MENISCUS_RENDER_NODE:+WLR_RENDER_DRM_DEVICE="$MENISCUS_RENDER_NODE"} \
-    LIBSEAT_BACKEND=disabled timeout 55 dbus-run-session -- cage -- bash -euc '
+    LIBSEAT_BACKEND=disabled timeout 90 dbus-run-session --config-file="$root/scripts/gallery-bus.conf" -- cage -- bash -euc '
     "$1" --dump >"$HOME/frames.jsonl" 2>"$HOME/app.log" &
     pid=$!
     trap "kill $pid 2>/dev/null || true" EXIT
@@ -33,6 +33,22 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
     wtype -s 500 -k Tab -s 150 -k space -s 500
     sleep 1
     grim "$HOME/Reduced.png"
+    key_sequence() {
+        local args=(-s 400)
+        for key in "$@"; do args+=(-k "$key" -s 200); done
+        wtype "${args[@]}" -s 400
+        sleep 0.5
+    }
+    key_sequence Tab space Tab space Tab Return
+    grim "$HOME/Reset.png"
+    key_sequence Tab Tab Tab Tab Tab Return Tab space
+    grim "$HOME/Pinned.png"
+    key_sequence Tab Tab Return Tab Return Tab Return Tab space
+    grim "$HOME/Actions.png"
+    key_sequence Tab Tab Tab Tab Return
+    key_sequence Tab Tab Return
+    key_sequence Tab Tab Tab Tab Right Tab End
+    grim "$HOME/Levels.png"
     kill -0 "$pid"
     touch "$HOME/complete"
 ' smoke "$binary" >"$run/session.log" 2>&1
@@ -49,12 +65,25 @@ for frame in frames:
     if not visited or visited[-1] != frame["page"]:
         visited.append(frame["page"])
 expected = ["Buttons", "Inputs", "Materials", "Type"]
-if visited != expected:
-    sys.exit(f"Expected {expected}, got {visited}")
-if not frames[-1]["motion"]:
-    sys.exit("Space did not enable reduced motion")
-captures = {(run / (name + ".png")).read_bytes() for name in expected + ["Reduced"]}
-if len(captures) != 5 or not all(image.startswith(b"\x89PNG") for image in captures):
+sequence = expected + ["Buttons", "Inputs"]
+if visited != sequence:
+    sys.exit(f"Expected {sequence}, got {visited}")
+if not any(f["motion"] and f["contrast"] and f["transparency"] for f in frames):
+    sys.exit("Appearance switches did not all turn on")
+if not any(f["count"] == 1 and f["pinned"] for f in frames):
+    sys.exit("Add and pin failed")
+if not {"Preview", "Apply", "Remove"} <= {f["action"] for f in frames}:
+    sys.exit("Missing droplet action")
+if not any(f["details"] for f in frames):
+    sys.exit("Ghost selection failed")
+last = frames[-1]
+if last["volume"] != 66 or last["steps"] != 8:
+    sys.exit("Expected volume 66 and step 8")
+if last["action"] != "Ready" or any(last[k] for k in
+        ("count", "details", "pinned", "contrast", "transparency", "motion")):
+    sys.exit("Reset left stale state")
+captures = {(run / (name + ".png")).read_bytes() for name in expected + ["Reduced", "Pinned", "Actions", "Levels"]}
+if len(captures) != 8 or not all(image.startswith(b"\x89PNG") for image in captures):
     sys.exit("Missing or duplicate gallery captures")
-print("All four pages opened. Space enabled reduced motion.")
+print("Verified four pages, appearance, reset, toolbar, droplets, ghost selection and slider input.")
 PY

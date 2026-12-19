@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the gallery's initial HTML and GPUI frames at 1280 by 720, scale 1."""
+"""Compare the gallery's HTML and GPUI pages at 1280 by 720, scale 1."""
 import argparse
 import json
 import os
@@ -9,6 +9,27 @@ import subprocess
 import sys
 import tempfile
 from html.parser import HTMLParser
+
+
+PAGES = ("Buttons", "Inputs", "Materials", "Type")
+
+# Chromium reports fractional CSS pixels. GPUI snaps every measured size up
+# to a whole device pixel and derives positions on that integer grid. A
+# fractional width also shifts every later sibling, so one edge can drift by
+# the summed rounding of its predecessors. Two device pixels covers that
+# accumulation; larger deltas are real regressions and fail the run.
+TOLERANCE = 2.0
+
+# Cross-engine rasterisation never matches exactly: Chromium and GPUI shape
+# and anti-alias text differently, so every glyph edge differs by a few
+# percent. The fuzz percentage treats those sub-threshold differences as
+# equal; what remains is a changed-pixel fraction used as a regression
+# budget. A missing or mis-coloured element moves far more than the budget,
+# and the geometry gate above is the primary check anyway. Raise either
+# value only with a documented reason.
+FUZZ = "5%"
+MAX_CHANGED_FRACTION = 0.02
+
 
 
 class Reference(HTMLParser):
@@ -26,7 +47,7 @@ class Reference(HTMLParser):
             self.reading = False
 
 
-def capture(root, out):
+def capture(root, out, page):
     chrome = next((shutil.which(name) for name in ("chromium", "google-chrome")
                    if shutil.which(name)), None)
     if not chrome:
@@ -42,7 +63,7 @@ def capture(root, out):
             "--disable-background-networking", "--user-data-dir=" + tmp + "/profile",
             "--window-size=1280,720", "--force-device-scale-factor=1", "--hide-scrollbars",
             "--dump-dom", "--screenshot=" + str(out / "html.png"),
-            (root / "docs/mocks/gallery.html").as_uri() + "#dump"
+            (root / "docs/mocks/gallery.html").as_uri() + "?page=" + page + "#dump"
         ], env=env, check=True, capture_output=True, text=True, timeout=45)
         reference = Reference()
         reference.feed(browser.stdout)
@@ -55,7 +76,8 @@ def capture(root, out):
                    LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
         if os.environ.get("MENISCUS_RENDER_NODE"):
             env["WLR_RENDER_DRM_DEVICE"] = os.environ["MENISCUS_RENDER_NODE"]
-        subprocess.run(["dbus-run-session", "--", "cage", "--", "bash", "-ec", """
+        subprocess.run(["dbus-run-session", "--config-file=" + str(root / "scripts/gallery-bus.conf"),
+                        "--", "cage", "--", "bash", "-ec", """
             "$1" --dump > "$2/native.jsonl" &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -66,37 +88,74 @@ def capture(root, out):
             done
             sleep 1
             kill -0 "$pid"
+            if (( $3 > 0 )); then
+                keys=(-s 500)
+                for (( i=0; i < $3; i++ )); do keys+=(-k Tab -s 150); done
+                wtype "${keys[@]}" -k Return -s 500
+                sleep 1
+            fi
+            kill -0 "$pid"
             grim "$2/native.png"
-        """, "capture", str(root / "target/debug/meniscus-gallery"), str(out)],
-            env=env, check=True, timeout=25)
+        """, "capture", str(root / "target/debug/meniscus-gallery"), str(out),
+            str(0 if page == "Buttons" else PAGES.index(page) + 1)],
+            env=env, check=True, timeout=30, start_new_session=True)
 
 
-def compare(out):
+def compare(out, page):
     expected = json.loads((out / "html.json").read_text())
     frame = json.loads((out / "native.jsonl").read_text().splitlines()[-1])
     actual = frame["boxes"]
-    if len(expected) != 18 or frame["scale"] != 1 or any(frame[k] for k in
-            ("count", "pinned", "motion", "contrast", "transparency")):
+    required = {"frame", "title", "navigation", "caption", "examples", "paper",
+                "motion", "contrast", "transparency", "actions", "reset"}
+    if page == "Buttons":
+        required.update({"add", "pin", "close", "count", "droplets", "ghost", "toolbar"})
+    if (set(expected) != required or frame["scale"] != 1 or frame["page"] != page
+            or frame["volume"] != 65 or frame["steps"] != 4 or frame["action"] != "Ready"
+            or any(frame[k] for k in ("count", "pinned", "motion", "contrast",
+                                     "transparency", "details"))):
         sys.exit("Invalid reference or native fixture.")
     failures = 0
     for key in sorted(expected.keys() | actual.keys()):
-        if key not in expected or key not in actual or expected[key] != actual[key]:
+        if key not in expected or key not in actual:
             print(key, "HTML", expected.get(key), "GPUI", actual.get(key))
             failures += 1
-    diff = subprocess.run(["magick", "compare", "-metric", "AE", str(out / "html.png"),
-                           str(out / "native.png"), str(out / "diff.png")],
+            continue
+        delta = max(abs(a - b) for a, b in zip(expected[key], actual[key]))
+        if delta > TOLERANCE:
+            print(key, "HTML", expected[key], "GPUI", actual[key],
+                  f"(max delta {delta:.3f}px > {TOLERANCE}px)")
+            failures += 1
+    diff = subprocess.run(["magick", "compare", "-metric", "AE", "-fuzz", FUZZ,
+                           str(out / "html.png"), str(out / "native.png"),
+                           str(out / "diff.png")],
                           capture_output=True, text=True)
-    print(f"{failures} layout mismatches. ImageMagick AE: {diff.stderr.strip()}")
-    return int(bool(failures or diff.returncode))
+    size = subprocess.run(["magick", "identify", "-format", "%w %h", str(out / "html.png")],
+                          capture_output=True, text=True, check=True).stdout.split()
+    pixels = int(size[0]) * int(size[1])
+    changed = float(diff.stderr.split()[0]) if diff.stderr.split() else float("nan")
+    fraction = changed / pixels
+    print(f"{failures} layout mismatches. ImageMagick AE: {diff.stderr.strip()}"
+          f" ({fraction:.4%} of {pixels} pixels, budget {MAX_CHANGED_FRACTION:.0%})")
+    return int(bool(failures or fraction > MAX_CHANGED_FRACTION))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--page", choices=PAGES, default="Buttons")
     parser.add_argument("--compare-only", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
     args = parser.parse_args()
     output = args.output.resolve()
+    if args.page != "Buttons":
+        output = output / args.page.lower()
     output.mkdir(parents=True, exist_ok=True)
-    if not args.compare_only:
-        capture(Path(__file__).resolve().parents[1], output)
-    sys.exit(compare(output))
+    if args.compare_only:
+        sys.exit(compare(output, args.page))
+    # Compare fresh files before replacing evidence from a previous capture.
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        staged = Path(tmp)
+        capture(Path(__file__).resolve().parents[1], staged, args.page)
+        status = compare(staged, args.page)
+        for artifact in staged.iterdir():
+            artifact.replace(output / artifact.name)
+        sys.exit(status)
