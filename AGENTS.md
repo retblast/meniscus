@@ -1,0 +1,93 @@
+# R-suite engineering guide
+
+The common rules apply across R-suite projects. When adopting this guide,
+replace the project section with the local entry points and verification commands.
+Keep personal settings, provider details and machine paths outside the repository.
+
+## Start with evidence
+
+- Read the nearest project instructions and the current plan. Run
+  `git rev-parse --show-toplevel`, `git status --short --branch`,
+  `git rev-parse HEAD` and `git worktree list`. Inspect both staged and unstaged
+  changes. Preserve concurrent work. Compare a running binary with its source
+  revision before drawing conclusions.
+- Trace the input, state transition and visible result. Find the closest test.
+  Define an observable acceptance check for each requested behavior.
+- Separate investigation from implementation. Change only the requested
+  repositories. Keep reference applications read-only unless explicitly in scope.
+- If work is split, give each contributor exclusive paths. One integrator owns
+  shared interfaces, lockfiles and release metadata. Review the combined diff.
+
+## Design and behavior
+
+- Use the shared design language and HIG. Check which rules are adopted.
+  Reuse a shared control before adding another. Keep a visual constant in its
+  owning token or component definition. Keep domain logic in the application.
+- Separate focus, selection, activation, pending, disabled and failure states.
+  Give interactive elements accessible names, roles and values. Test keyboard
+  and pointer activation, dismissal, focus restoration and repeated input.
+- Preserve layout and hit targets through animation. Keep pressure local to
+  the active child. Respect reduced motion, high contrast and reduced transparency.
+  Check body text at 4.5:1 and meaningful marks at 3:1 over supported backdrops.
+- Show actionable errors and keep technical details in diagnostics. Do not log
+  secrets, clipboard data, terminal contents or user documents.
+
+## Implementation
+
+- Use small Rust modules with explicit ownership and narrow public APIs.
+  Keep module roots for wiring. Use typed errors and propagate failures.
+  Avoid unchecked panic paths. Explain narrow lint exceptions at their source.
+- Keep blocking file, process, bus and compositor work off the UI thread.
+  Bound queues and retries. Handle cancellation, stale replies, lost services
+  and shutdown. Notify the view after state changes. Do not repaint at idle.
+- Separate saved values from effective settings. Respect read-only policy.
+  Never edit generated files in place. Validate before replacing live state.
+  Test startup without a provider, reconnect, invalid input and recovery.
+- Keep builds reproducible. Pin dependencies and review lockfile changes.
+  Avoid absolute checkout paths. Use the project development shell. Do not
+  activate a host configuration or change system services during verification.
+
+## Verification and handoff
+
+- Run a focused regression first, then formatting, strict lint, locked tests
+  and the project build. Check exit status and nonzero test counts. A skipped
+  test or an empty filter provides no evidence.
+- Isolate displays, session buses, sockets, home and configuration. Use a
+  disposable compositor for native input and screenshots. Never drive a live
+  desktop. Browser mocks are references. Verify the native result separately.
+  Compare narrow and wide layouts and integer and fractional scale factors.
+- Review the actual staged diff for unrelated edits, credentials, personal data
+  and scratch files. Keep each commit independently buildable and focused.
+  Follow the project's release policy. Push or publish only on explicit request.
+- Update the plan after each verified milestone. Record evidence, gaps and next
+  steps. On handoff include branch, HEAD, changed paths and active jobs. Poll
+  existing jobs before starting another. Distinguish local, pushed, released
+  and running versions.
+
+## Project — Meniscus
+
+Read [PLAN.md](PLAN.md) first. Keep the current milestone inside this repository.
+
+| Task | Entry point | Evidence |
+| --- | --- | --- |
+| Tokens and contrast | `core/src/theme/` | Numeric tests and manifest validation |
+| Policy | `module.nix`, `core/src/policy.rs` | Generated policy and Rust tests |
+| GPUI | `ui/src/theme/` | State tests and native gallery captures |
+| Dependencies | `Cargo.toml`, `flake.nix` | Matching GPUI patches and Nix source hash |
+
+Run these checks from the root. The default Cargo member and Nix core check
+cover only the display-independent library. Use workspace flags for UI changes.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
+    -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS \
+    cargo test --workspace --locked
+nix flake check --no-update-lock-file
+git diff --cached --check
+```
+
+Keep the framework usable without a running shell. Verify downstream Cargo
+patches in an isolated consumer before claiming compatibility. Do not release
+from a library-only check.
