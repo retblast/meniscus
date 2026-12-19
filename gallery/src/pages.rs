@@ -334,6 +334,6 @@ fn emoji_preview(family: String) -> impl IntoElement {
                 },
             )
             .w(px(104.))
-            .h(px(24.)),
+            .h(px(21.)),
         )
 }

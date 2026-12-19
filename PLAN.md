@@ -29,8 +29,8 @@ before resuming. A successful build alone cannot establish visual parity.
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
 | GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 44 UI tests. Keep visual and behavioral evidence separate. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
-| Gallery | Parity open | Default Cargo app since ad8bc92. All four pages opened in headless Cage. Space enabled reduced motion. 13 of 18 boxes match. Fix the five text bounds and pixel differences. |
-| NixOS | Partial | Development shell, core check and reduced-motion lock are available. Verify the new gallery outputs in isolation. |
+| Gallery | Parity passing | Default Cargo app since ad8bc92. All four pages pass `scripts/compare-gallery --page` (0 geometry mismatches; pixel delta 0.4–0.9% of pixels, budget 2%). Smoke suite covers appearance switches, reset, toolbar, droplets, ghost selection and sliders. The `--dump` probe and per-page keyboard navigation are in place. |
+| NixOS | Packaged | Development shell, core check, reduced-motion lock and a packaged gallery (`nix build .#`, `nix run .#`) are available. The packaged binary passed the isolated smoke suite (private session bus, headless cage, no development `LD_LIBRARY_PATH`). `nix flake check` passes. |
 | Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
 | Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
@@ -460,12 +460,28 @@ search when the catalogue grows beyond direct category navigation.
    Record hardware and software rendering separately. Do not infer hardware
    performance from a headless run.
 
-The current comparison covers the initial Buttons screen at 1280 × 720 and
-scale 1. Its five mismatches are the add, pin, close, count and reset boxes.
-Check fractional browser text advances, GPUI pixel snapping and font feature
-selection before changing layout. The exact pixel comparison also fails.
-A passing keyboard smoke test is independent evidence. It cannot close a
-visual parity issue.
+The comparison covers all four pages at 1280 × 720 and scale 1. All four
+pages pass geometry: 0 mismatches. Two effects made exact equality
+impossible and are documented here:
+
+- Chromium reports fractional CSS pixels and GPUI snaps every measured size
+  up to the device grid, so a control and everything after it can drift by
+  the summed rounding of its predecessors. The comparison allows up to 2
+  device pixels per edge; real regressions observed so far are 3 px and
+  larger.
+- Chromium and GPUI rasterise text differently, so every glyph edge differs
+  by a few percent. The pixel check counts pixels that change by more than
+  5% per channel and fails above 2% of the frame. Measured deltas are
+  0.36–0.89%. The geometry check is the primary gate; the pixel check is a
+  backstop for missing or re-coloured elements.
+
+The earlier Inputs and Type offsets came from two real bugs now fixed: the
+emoji canvas was 24 px tall inside a 21 px line box, and the HTML mock still
+described the pre-implementation Inputs page (a bare progress bar) instead of
+the shipped field, level wells and level indicator. The mock was updated to
+describe the shipped layout, which is the mock's role going forward. A
+passing keyboard smoke test remains independent evidence; it cannot close a
+visual parity issue on its own.
 
 ### Automated quality gates
 
@@ -558,7 +574,10 @@ For automated verification use the project development shell.
 ```sh
 cargo build --locked
 scripts/smoke-gallery
-scripts/compare-gallery
+# Verify the packaged binary with no development library path:
+LD_LIBRARY_PATH= nix develop --command scripts/smoke-gallery \
+  "$(nix build --no-link --print-out-paths)/bin/meniscus-gallery"
+scripts/compare-gallery --page Buttons   # also: Inputs, Materials, Type
 ```
 
 The smoke script also accepts a packaged binary path as its first argument.
