@@ -1,3 +1,9 @@
 [workspace]
-members = ["core"]
+members = ["core", "ui"]
+default-members = ["core"]
 resolver = "3"
+
+# GPUI's projective transforms and radial light shader are not on crates.io.
+[patch.crates-io]
+gpui-pre = { git = "https://github.com/retblast/rshell.git", rev = "1b600c7f22f9bf4f474c39cf8c1b4c48f5d43fd1" }
+gpui-pre-wgpu = { git = "https://github.com/retblast/rshell.git", rev = "1b600c7f22f9bf4f474c39cf8c1b4c48f5d43fd1" }

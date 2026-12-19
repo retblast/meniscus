@@ -29,6 +29,15 @@
           clippy
           rustfmt
           nixfmt
+          pkg-config
+          cmake
+          clang
+          fontconfig
+          freetype
+          libxkbcommon
+          wayland
+          openssl
+          vulkan-loader
         ];
       };
       checks.${system}.core =
@@ -40,6 +49,15 @@
           version = (builtins.fromTOML (builtins.readFile ./core/Cargo.toml)).package.version;
           src = self;
           cargoLock.lockFile = ./Cargo.lock;
+          cargoLock.outputHashes."gpui-pre-0.3.11" = "sha256-DWOepylGcbeEQe+wYIbwlYz11hFwyR43jgEmz4cT6v4=";
+          cargoBuildFlags = [
+            "-p"
+            "meniscus-core"
+          ];
+          cargoTestFlags = [
+            "-p"
+            "meniscus-core"
+          ];
           MENISCUS_TEST_POLICY = policy false;
           doCheck = true;
         };
