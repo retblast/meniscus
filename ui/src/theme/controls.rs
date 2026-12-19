@@ -60,7 +60,7 @@ const LABEL: f32 = 14.;
 /// cannot leave the gap, because it is filled. The text style is the one
 /// thing a focused element's refinement hands down to its children, so the
 /// ring, a child, reads this mark there.
-const FOCUS_MARK: Hsla = Hsla {
+pub(super) const FOCUS_MARK: Hsla = Hsla {
     h: 0.6,
     s: 1.,
     l: 0.5,
@@ -1526,7 +1526,7 @@ fn selection_slide(
 #[derive(Clone, Copy, Default)]
 pub struct PressVisual {
     pub(super) amount: f32,
-    position: Point<Pixels>,
+    pub(super) position: Point<Pixels>,
     pressed_at: Option<Instant>,
 }
 
@@ -1969,7 +1969,7 @@ impl Pressure {
     }
 }
 
-fn press_position(bounds: Bounds<Pixels>, position: Point<Pixels>) -> [f32; 2] {
+pub(super) fn press_position(bounds: Bounds<Pixels>, position: Point<Pixels>) -> [f32; 2] {
     let offset = position - bounds.origin;
     [
         (f32::from(offset.x) / f32::from(bounds.size.width.max(px(1.)))).clamp(0., 1.),
@@ -2233,7 +2233,7 @@ pub(super) fn rim_light_scale(window: &Window, cx: &mut App) -> f32 {
     })
 }
 
-fn button_press(
+pub(super) fn button_press(
     window: &Window,
     cx: &mut App,
     bounds: Bounds<Pixels>,
