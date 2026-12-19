@@ -36,6 +36,11 @@ Keep personal settings, provider details and machine paths outside the repositor
 
 ### Shared behavior
 
+- Inherit the user’s interface (system UI or sans), serif, monospace and emoji
+  families. The shell owns suite preferences. Keep app-specific font settings
+  scoped to content where users need them, such as documents or code. Record
+  resolved fonts in visual checks.
+
 - Use the shared design language and HIG. Check which rules are adopted.
   Reuse a shared control before adding another. Keep a visual constant in its
   owning token or component definition. Keep domain logic in the application.

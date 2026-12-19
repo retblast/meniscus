@@ -19,6 +19,7 @@ before resuming. A successful build alone cannot establish visual parity.
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
 | Gallery | Planned | Exercise shared controls, keyboard input, accessibility preferences and surface lighting. |
 | NixOS | Partial | Development shell, core check and reduced-motion lock exist. Verify the gallery build and package it separately. |
+| Typography | Specified | [Role and inheritance rules](docs/typography.md). Replace the fixed emoji fallback and verify the system resolver. Shell settings come during adoption. |
 | Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
 | Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |
