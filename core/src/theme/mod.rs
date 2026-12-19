@@ -13,3 +13,4 @@ pub use meniscus::{Meniscus, Palette};
 pub use motion::{CubicBezier, DockMotion, DragMotion};
 pub use preferences::Preferences;
 pub use tokens::{ControlState, MaterialType, Tokens};
+pub mod manifest;
