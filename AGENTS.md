@@ -20,6 +20,22 @@ Keep personal settings, provider details and machine paths outside the repositor
 
 ## Design and behavior
 
+### HTML reference before implementation
+
+- Before changing a visible surface or interaction, build or update a local HTML
+  mock. Name the source revision, fixtures, viewport, scale, fonts and states.
+  Review the mock before writing native UI code. Preserve it as the target.
+- Require 1:1 correspondence. Give controls stable IDs in both implementations.
+  Capture the browser and compiled app with the same inputs and frame timing.
+  Compare measured bounds, text, roles, states, colours, shadows and pixels.
+  Use an opt-in native dump of actual layout and state. A dump alone cannot
+  prove the final composited image. Never substitute the mock for native output.
+- Fail on missing controls or unexpected differences. Save the diff and report
+  any unresolved mismatch. Do not relax thresholds, silently update a golden
+  image or claim parity from a visual estimate. Keep private data out of dumps.
+
+### Shared behavior
+
 - Use the shared design language and HIG. Check which rules are adopted.
   Reuse a shared control before adding another. Keep a visual constant in its
   owning token or component definition. Keep domain logic in the application.

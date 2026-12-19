@@ -56,6 +56,10 @@ before resuming. A successful build alone cannot establish visual parity.
 
 ## Delivery order
 
+For each UI milestone, make the HTML reference first. Verify the compiled
+application against it at 1:1 using measured geometry, state and pixel diffs.
+Track any mismatch until resolved.
+
 1. Finish materials and interactive controls. Check paper, glass, frost, droplets,
    River pebble, segmented controls, toggles, sliders, fields and focus rings.
    Review exported types and document the minimum consumer setup.
