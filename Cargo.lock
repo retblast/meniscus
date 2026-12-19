@@ -3671,6 +3671,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "meniscus-core",
+ "serde_json",
 ]
 
 [[package]]
