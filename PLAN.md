@@ -1,9 +1,21 @@
-# Meniscus roadmap
+# Meniscus design, architecture and delivery plan
 
 Meniscus defines how R-suite applications look and behave. A user who learns one
 application should recognize the same actions, feedback and settings in the next.
 The current milestone is a reusable Rust library and a native component gallery.
 Keep changes in Meniscus. Application adoption and configuration overlays come later.
+
+## Start here
+
+- [Progress](#progress) records implemented work and the next checks.
+- [What we are building](#what-we-are-building) explains the product and decisions.
+- [Architecture](#architecture-and-public-contracts) maps the crates and extraction boundaries.
+- [Interaction and materials](#interaction-and-material-specification) describes the design rules.
+- [Shared application behavior](#shared-application-behavior) lists patterns and their owners.
+- [Suite appearance and NixOS](#suite-appearance-and-nixos) covers live settings, locks and overrides.
+- [Gallery inventory](#gallery-inventory-and-verification) defines coverage and quality gates.
+- [Adoption and releases](#adoption-distribution-and-release-policy) describes migration and milestones.
+- [Gallery verification](#gallery-verification) gives local commands.
 
 ## Progress
 
@@ -13,16 +25,52 @@ before resuming. A successful build alone cannot establish visual parity.
 
 | Area | State | Evidence and next action |
 | --- | --- | --- |
-| Repository | Local development | Public remote created. No release or consumer migration yet. Decide licensing before distribution. |
+| Repository | Published source | Initial history pushed to [GitHub](https://github.com/retblast/meniscus). No release or consumer migration yet. Decide licensing before distribution. |
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
-| GPUI materials and controls | Extracted | 03d5c94. Workspace tests passed for 85 core and 42 UI cases. Inspect native output. |
+| GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 44 UI tests. Keep visual and behavioral evidence separate. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
-| Gallery | Parity open | 85 core and 44 UI tests passed. Tab then Enter adds a tab in Cage. Nine of 14 initial layout boxes match at 1280 × 720. Inspect text sizing for add, pin, close, count and reset. Pixel comparison also fails. |
-| NixOS | Partial | Development shell, core check and reduced-motion lock exist. Verify the gallery build and package it separately. |
+| Gallery | Parity open | Default Cargo app since ad8bc92. All four pages opened in headless Cage. Space enabled reduced motion. 13 of 18 boxes match. Fix the five text bounds and pixel differences. |
+| NixOS | Partial | Development shell, core check and reduced-motion lock are available. Verify the new gallery outputs in isolation. |
 | Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
 | Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
 | Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |
+
+## What we are building
+
+Meniscus is the design system and application framework for the R-suite.
+The goal is transfer of learning. Someone who uses the shell should know how
+to find a command, edit an unfamiliar setting, dismiss a panel and recover
+from a failure in another R-suite app. Apps keep their own purpose and content.
+
+The default application is a working catalogue. It is the first place to try
+a component, understand its behavior and reproduce a defect. The libraries,
+human interface guidelines (HIG), HTML references, gallery and verification
+tools are all parts of the product. Ship them together.
+
+The comparison with Apple's platform is about the division of responsibilities.
+A design language describes materials and hierarchy. A HIG describes decisions
+and behavior. A component framework makes the ordinary implementation follow
+those rules. The renderer provides graphics primitives. GPUI already supplies
+the last layer. Build a renderer extension only for a demonstrated gap.
+Keep the visual language original and the integration native to Linux and NixOS.
+
+### Decisions and proposals
+
+| Decision | Reason | Revisit when |
+| --- | --- | --- |
+| One repository and Cargo workspace | One change can update a token, a control, the reference and its tests | A separately maintained backend needs an independent release cycle |
+| Pure Rust foundations with a separate GPUI crate | A parser, validator or service can resolve a theme without a display | A second backend needs a clearer rendering interface |
+| Gallery as the default executable | New controls have a place to run before any consumer upgrade | Keep a display-free library build for CI and tools |
+| NixOS as a first-class target | Package dependencies and setting ownership can be declared and tested | Keep other Linux environments functional |
+| One shell preference authority with standalone fallback | An app can share the desktop appearance and still launch independently | Verify live updates in two clients |
+| Explicit version upgrades | A design change must be reviewable in every consumer | Review stability once two independent applications have shipped |
+| Applications remain out of scope for the current phase | Integration would entangle the extraction with unrelated application work | Start only when the owner requests migration |
+
+Names and interfaces marked proposed are design guidance. Check a real use
+case before adding a crate, service, dependency or public API. Changes to the
+source applications require separate work in those repositories.
+
 
 ## Design contract
 
@@ -55,6 +103,268 @@ before resuming. A successful build alone cannot establish visual parity.
   renderer. Resolve the radial-light difference before migrating rterm.
   Eventually give the renderer a shared upstream independent of the shell.
 
+## Architecture and public contracts
+
+Read the diagram from consumers to dependencies. Dashed edges are future work.
+
+```mermaid
+flowchart TD
+    Gallery["meniscus-gallery"] -->|exercises| UI["meniscus-ui"]
+    Shell["rshell"] -.->|renders with| UI
+    Terminal["rterm"] -.->|renders with| UI
+    Other["Future R-suite apps"] -.->|use patterns| App["Application patterns"]
+    App -.->|composes| UI
+    UI -->|resolves values through| Core["meniscus-core"]
+    UI -->|draws through| GPUI["GPUI Kit and renderer patches"]
+    Desktop["Optional desktop client"] -.->|provides snapshots to| App
+    Shell -.->|publishes appearance to| Desktop
+    Nix["NixOS module"] -->|generates system policy for| Core
+```
+
+| Package or layer | Responsibility | Public boundary |
+| --- | --- | --- |
+| `meniscus-core` | sRGB colour, opacity, contrast, geometry, shadows, motion, token schema, preferences and policy | Values, pure calculations and explicit parsing or loading. No GPUI, D-Bus or Wayland requirement |
+| `meniscus-ui` | Materials, typography, control builders, interaction states, keyboard focus and pressure | GPUI elements built from resolved tokens. Accept stable IDs, values and callbacks |
+| `meniscus-gallery` | Demonstrations, fixtures and layout output | Real public library calls. Demo data stays inside the executable |
+| `meniscus` facade, proposed | Convenient prelude and feature selection | Re-export a small supported API once consumer imports settle |
+| `meniscus-motion`, proposed | Shared timeline, spring and interpolation tools | Extract only if motion needs independent reuse. Curves and durations live in core today |
+| `meniscus-app`, proposed | Commands, settings descriptions, navigation, validation and recovery | Host-independent models and patterns with application callbacks |
+| `meniscus-desktop`, proposed | Optional appearance client, portal and desktop adapters | Keep system calls and reconnection away from rendering. No dependency on a running shell |
+
+### Extraction map
+
+| Original responsibility | Shared owner | Consumer responsibility |
+| --- | --- | --- |
+| `color.rs` and `contrast.rs` | Core colour math and minimum readable opacity | Supply the backdrop or request a conservative fallback |
+| `meniscus.rs`, `motion.rs` and `depth.rs` | Default values, provenance, curves, geometry and shadow pixels | Supply output dimensions, scale and surface placement |
+| `preferences.rs` and `tokens.rs` | Resolve preferences, wallpaper accent and backdrop into drawing values | Obtain settings, map outputs and request redraws |
+| `manifest.rs` | Parse and validate partial `tokens.toml` overrides | Choose paths, watch replacement and retain the last valid result |
+| `materials.rs` and `controls.rs` | Paint, interaction feedback and accessibility | Supply application state, accessible names and actions |
+| Font selection and emoji | Resolve roles and choose fallback families | Install fonts, register special font data and provide content overrides |
+| Shell-specific error handling | Give library failures useful typed messages | Route feedback to the host's recovery UI and diagnostics |
+
+A minimal consumer can resolve values with the existing API.
+
+```rust
+use meniscus_core::theme::{Meniscus, Preferences, Tokens};
+
+let preferences = Preferences {
+    reduced_motion: true,
+    ..Preferences::default()
+};
+let tokens = Tokens::new(Meniscus::default(), preferences);
+```
+
+Build a surface from one resolved snapshot. Use its text roles on the same
+material that supplied them. Resolve a new snapshot on a preference or backdrop
+change. Avoid reading files or fetching wallpaper inside a render callback.
+The host knows which output is behind a window. The library knows how to make
+the chosen text readable there.
+
+### How a host uses a pattern
+
+A volume control receives a percentage and a change callback. Meniscus handles
+focus, pointer capture, drag, numeric accessibility actions and the visual level.
+The host sends a PipeWire command and handles permission, delay or device loss.
+A missing reading is different from zero. Reconcile a late reply with the newest
+request before restoring the displayed value.
+
+A future settings page should declare a title, sections and typed settings.
+Each setting supplies a stable key, label, help, valid range, default and edit
+callback. Meniscus provides layout, keyboard navigation, search, source labels,
+validation and reset. The host owns the meaning and persistence of the setting.
+A future close-tabs confirmation should similarly supply the count, consequence
+and action. The framework manages the initial safe focus, cancellation, failure
+and focus return. Only the terminal can decide which processes to close.
+
+## Interaction and material specification
+
+The design language owns visual values and the HIG owns interaction rules.
+A documented proposal becomes a rule only after review. Capture why a change
+was adopted, where its tokens live and which fixtures demonstrate it.
+
+| Surface or action | Presentation | Required behavior |
+| --- | --- | --- |
+| Ambient status | Thin glass with readable inks | Adapt to the measured output. Keep meaningful edges visible |
+| Temporary panel or menu | Frost, depth, rim and optional attachment nub | Emerge from the trigger, bound blur and input to the visible surface, return focus on dismissal |
+| Long reading, editing and configuration | Opaque paper and inset fields | Preserve selection, cursor visibility and scroll position |
+| Secondary command | Ghost tool or River pebble where the reference calls for it | Distinguish resting, hover, keyboard focus, press, selected and disabled states |
+| Primary and destructive actions | Droplet with a clear label and tone | Preserve the hit target. Keep icon and text on the same projected face. Explain destructive consequences |
+| Persistent switch | Toggle track and knob | Announce label and on/off state. Handle pointer, Enter and Space |
+| A small exclusive choice | Segmented group | Keep widths stable and move a single highlight between choices |
+| Selected list item or tab | Selection hug | Preserve a separate visible keyboard focus ring |
+| Numeric value | Slider, range, level well or read-only indicator | Support dragging, keyboard adjustment, limits, unavailable data and accessible values |
+| Failure | Danger ink, icon, explanation and recovery | Keep raw errors in diagnostics. Do not rely on colour alone |
+
+Depth expresses a relationship. A button press should not also move its parent.
+Keep application windows stationary. A floating panel may respond to empty
+space at reduced strength. A child owns its pressure until release or cancellation.
+Light follows the surface and moves away from the contact point. Reversals
+continue from the current pose. Test leaving the bounds, losing focus, repeated
+activation and destruction during a transition. Stop frame requests at rest.
+
+For River pebble, inspect the broad light, second highlight, accent gradient,
+inner edges and raised shadow independently. Check the 160 ms hover and 90 ms
+press reference, inset selection, keyboard focus and reduced motion. Compare
+the footer and toolbar geometries separately. A cool-mist droplet remains a
+distinct primary action. The shell study proposes a stadium body, a single
+coupled glint, blue, rose and sage tones, pressed depth and a reduced-motion
+alternative. Record gaps between that study and the extracted controls before
+claiming adoption.
+
+For accessibility, check body text at 4.5:1 and meaningful marks at 3:1 over
+the supported backdrop range. Test opaque fallback, high contrast, reduced
+motion, reduced transparency, power saving and absent compositor blur. Keep
+text and actions available when decoration is removed. Check magnification,
+font fallback, long labels, localized numerals, bidirectional text and focus
+rings near clipped edges. Use the [typography rules](docs/typography.md) for
+system UI, serif, monospace and emoji. Most apps inherit all four. Browsers,
+editors and terminals may override content fonts independently of chrome.
+
+## Shared application behavior
+
+These are the intended patterns and their ownership boundaries. This inventory
+is a backlog. A row does not imply that a corresponding API already exists.
+Build the smallest pattern that removes duplication in a real workflow. Prove
+it in the gallery and in independent clients before making it stable.
+
+| Pattern | Meniscus supplies | Application supplies | Acceptance example |
+| --- | --- | --- | --- |
+| Settings | Sections, search, descriptions, validation, source labels and reset | Schema, valid ranges, side effects and persistence | Find, change, reject an invalid value, reset and reopen |
+| Commands and palette | Registration, discovery, enabled state and dispatch | Stable IDs, labels, availability and handlers | Disabled action cannot run through a shortcut |
+| Keyboard shortcuts | Scopes, formatting, conflict detection and remapping UI | Application bindings and reserved combinations | Text input and terminal keystrokes reach their intended owner |
+| Menus and popovers | Trigger anchoring, nesting, dismissal and focus return | Commands and data | Open near an edge, traverse a submenu, Escape twice |
+| Navigation and tabs | Selection, history, focus transfer and overflow | Pages, documents and lifetime decisions | Close the selected tab and preserve a predictable neighbor |
+| Search and lists | Matching, highlighting, selection and empty states | Search data and cancellation | An older response cannot replace a newer query |
+| Dialogs and confirmation | Clear consequence, safe initial focus and cancel | Permission to perform the operation | Cancel leaves files and processes untouched |
+| Feedback and notifications | Severity, status, progress, actions and accessible announcements | Operation state and notification transport | A slow action reports pending, success or recoverable failure |
+| Error recovery | Concise explanation, retry and sanitized details | Typed failure, retry semantics and logging policy | Broken provider leaves unrelated features usable |
+| Accessibility | Semantic roles, names, values, tab order, visible focus and motion policy | Content descriptions and special input semantics | Complete the task with keyboard and inspect the accessibility tree |
+| Localization | Message parameters, plural forms, direction and formatting | Translated strings and domain terms | Long translations wrap without clipping or loss of actions |
+| Appearance | Token resolution and live updates | Backdrop context and optional preference source | Launch with no shell and recover when the provider returns |
+| Window chrome | Title treatment, standard controls and saved geometry conventions | Window purpose, session state and compositor negotiation | Restore a window after its previous display disappears |
+| Drag and drop | Target feedback, insertion point, cancellation and keyboard alternatives | Payload validation and final operation | Cancel across surfaces without losing the item |
+| Clipboard | Common actions, feedback and unavailable states | Data, permissions and sensitive-content rules | Fail safely with no clipboard provider |
+| File selection | Consistent request and cancellation behavior | Allowed formats, portal parent and file processing | A layer surface opens a chooser without exporting an invalid parent |
+| About and diagnostics | Version, licenses, capability status and redaction | Product metadata and provider health | Copy diagnostics without exposing user content |
+
+Keep terminal emulation, PTYs, VT colours, compositor IPC, wallpaper acquisition,
+Bluetooth, audio routing, service ownership, business validation and privileged
+writes outside Meniscus. A general library with no user experience responsibility
+belongs elsewhere in the suite.
+
+## Suite appearance and NixOS
+
+### Live preferences
+
+The shell is the suite preference authority. It supplies an optional desktop
+service. The existing `org.rshell.Appearance1` accent service is a baseline.
+Additional settings require a versioned contract and capability discovery.
+Do not assume the current interface publishes the entire preference set.
+
+The arrows show how the same source reaches two independent applications.
+
+```mermaid
+flowchart TD
+    System["NixOS policy"] -->|declares managed keys| Shell["Shell settings and appearance service"]
+    User["User preferences"] -->|provides editable values| Shell
+    Wallpaper["Wallpaper provider"] -->|offers optional accent| Shell
+    Shell -->|publishes versioned snapshot| Client["Optional appearance client"]
+    Standalone["System and built-in defaults"] -->|supply fallback| Client
+    Client -->|updates resolved roles| A["Application A tokens"]
+    Client -->|updates resolved roles| B["Application B tokens"]
+    A -->|styles chrome| Terminal["Terminal"]
+    B -->|styles controls| Editor["Editor"]
+    Local["Terminal profile"] -->|sets content palette| Terminal
+```
+
+1. Resolve local defaults, system font roles and valid policy before drawing.
+   A session bus, wallpaper provider or shell must never be a startup requirement.
+2. Subscribe before requesting an initial snapshot. Associate a reply with the
+   provider generation and request that produced it. Reject stale replies.
+3. Parse, validate and watch off the UI thread. Handle rename-based replacement,
+   deletion, recreation and incomplete writes. Preserve the last valid snapshot
+   on malformed input and report the source of the error.
+4. Recompute only affected values. Refresh style and layout when required.
+   Never change a terminal's ANSI colours when updating its toolbar accent.
+5. Test duplicate events, disconnect, new owner, reconnect, fallback and
+   cancellation with a private bus. Compare two clients before declaring sync.
+
+Candidate shared values include accent, font families, motion, transparency,
+contrast, corner preference, material opacity, blur and custom tokens.
+Document which settings are defaults, which constrain a value and which are
+locked. A colour or opacity override must still pass readability validation.
+
+### Nix delivery
+
+Keep the flake pinned. Provide an x86_64-linux development shell, default
+gallery package, runnable app, named checks and an importable NixOS module.
+A build must bring its headers, binaries, renderer dependencies, runtime paths
+and Fontconfig support. Respect the user's font map and avoid a hard-coded GPU.
+Validate a clean build with the committed Cargo and flake locks. Exercise the
+installed wrapper separately from a Cargo build. Check installation without
+activating a host configuration.
+
+The current module exposes one option. Import the module from a pinned flake
+input in a test configuration. This fragment illustrates the contract.
+
+```nix
+{
+  imports = [ inputs.meniscus.nixosModules.default ];
+  programs.meniscus.reducedMotion = true;
+}
+```
+
+The module writes `/etc/meniscus/policy.json` only when the option is set.
+Both true and false are managed values. An omitted option leaves control to
+the user. `core/src/policy.rs` resolves this one lock. Hosts must opt into
+loading and applying it. The gallery's appearance switches are demo state.
+They do not change desktop settings. The richer model below remains deferred.
+
+### Managed defaults, overrides and previews
+
+The goal is to support both a personal declarative machine and a fleet with
+organization defaults. A read-only generated file does not by itself imply
+that every key is locked. Carry an explicit mode and source per key.
+
+| Precedence, highest first | Lifetime and owner | Display and available actions |
+| --- | --- | --- |
+| Enforced policy | System administrator or NixOS module | Show value, lock, provider and option path. Explain where to edit. Block changes from UI, commands and persistence |
+| Temporary preview | Current test session | Mark as temporary. Discard restores the saved choice. Save creates or updates an allowed override |
+| Personal override | Sparse user-owned overlay | Show the effective value and underlying default. Revert removes just this key |
+| Managed default | Organization or declarative configuration | Show the provider and allow customization. New defaults apply to users who have no override |
+| Built-in or system fallback | Library and desktop platform | Show the resolved default when no higher layer provides a value |
+
+Resolve each key independently. Keep provenance, requested value, effective
+value, fallback reason and edit capability together. A lock always wins,
+including over a preview already in progress. Preserve any earlier personal
+choice separately so removing a lock can reveal it again. Decide how to handle
+an organization revoking a formerly allowed choice before declaring that
+behavior stable. A UI lock is not a security boundary for privileged operations.
+
+Examples to verify when this phase begins:
+
+- An organization recommends reduced motion. A user turns it off. A later
+  default change leaves the personal override intact. Revert follows the
+  newest managed default rather than the value at the time of the edit.
+- A user previews a different accent. Discarding the preview restores the
+  saved accent. Closing or restarting never promotes a preview to disk.
+- A NixOS configuration explicitly locks a value to false. Render the false
+  state, show the option name and explain why the switch is unavailable.
+  A keyboard command must reach the same edit check as a pointer action.
+- A policy reload arrives while a settings panel is open. Resolve it before
+  committing an edit. Show a conflict if the key is no longer editable.
+
+Use separate machine-generated and user-owned files. Never write to a Nix store
+path, follow a generated symlink for mutation or rewrite a whole policy to
+persist one preference. Plan a versioned sparse overlay, atomic replacement,
+invalid-file diagnostics, conflict detection, migration and rollback. Keep
+unrelated keys on reset. Test managed defaults, lock arrival and removal,
+explicit false, absence, invalid files, unknown future keys and old clients.
+Evaluate Home Manager as an optional user-level source after the core contract
+works. Avoid two competing writers. Exact overlay paths, schema and provider
+precedence require a design review before implementation.
+
 ## Delivery order
 
 For each UI milestone, make the HTML reference first. Verify the compiled
@@ -86,10 +396,174 @@ Track any mismatch until resolved.
    keys, policy changes, stale reads, invalid files, restart and rollback.
    Preserve independent app use on systems without Nix.
 
+## Gallery inventory and verification
+
+The default app is a permanent part of the framework. Every user-facing
+widget, material, state and shared interaction needs an example using the
+public implementation. Keep the catalogue useful for designers, developers
+and someone evaluating the suite for the first time. A screenshot of a control
+is insufficient. Let the user operate it and see the resulting state.
+
+The current example list is below. Extend the inventory when a new control or
+behavior lands. A demo is implemented when it can be operated. It is verified
+only for the inputs and captures actually checked.
+
+| Area | Live example | Remaining coverage |
+| --- | --- | --- |
+| Navigation | Four-way segmented group with sliding selection | Verify interruption, equal geometry, narrow windows and all focus states |
+| River pebble | Add a tab, pin a tab and close it. Close starts disabled | Capture press, hover, drag outside, cancellation and restored state |
+| Droplets | Preview, Apply, Remove and Reset gallery | Add icon combinations, size variants, loading, unavailable and reviewed cool-mist finish |
+| Ghost and selection | Show details toggles an inset selection and explanation | Verify focus ring and selection independently on multiple backgrounds |
+| Inputs | Editable text field carried into Type, volume slider, numeric range, wells and level indicator | Inspect caret, selection, unavailable reading, increment, decrement, drag and endpoint behavior |
+| Surface materials | Ambient glass, frost, paper, dark frost and utility accent choices | Add live backdrop variation, panel nub, pressure, edge refraction, directional light and blur fallback |
+| Typography | Four resolved families, editable sample and numeric content | Verify fallback glyphs, emoji sequences, weights, truncation, scaling and long text |
+| Appearance | Reduced motion, high contrast and reduced transparency apply across pages | Add power saving, cursor halo, opacity controls and a token inspector |
+| Motion | Live press, segment transition and switches | Add replay, interruption, timing markers and a reduced-motion comparison |
+| Desktop patterns | Planned | Add settings, palette, menus, dialogs, navigation, lists, recovery, unavailable services and a simulated policy provider as each API lands |
+
+The gallery must stay safe. Use simulated operations and local fixtures. The
+Remove button only demonstrates feedback. Avoid touching the user's workspace,
+clipboard, notifications, configuration or host services. Keep examples usable
+offline. A future component detail view should link the rule, anatomy, Rust
+usage, token names, accessibility semantics and verification fixture. Provide
+search when the catalogue grows beyond direct category navigation.
+
+### HTML first, native evidence second
+
+1. Identify the source revision, expected outcomes and relevant HIG rule.
+   Build the HTML mock first. Use stable names, fixtures and deterministic state.
+   Review its behavior at the requested viewport, scale and fonts. Keep the
+   HTML independent of native measurements so it can catch a regression.
+2. Implement the example with shared controls. Avoid gallery-only copies of the
+   renderer. Capture the compiled app in a disposable compositor with private
+   configuration, home, sockets and session bus. Never use the owner's desktop.
+3. Record actual layout after the window settles. The gallery's `--dump` emits
+   newline-delimited JSON with logical bounds, scale and demo values. The
+   current probe records selected groups. It omits entered text. Extend it to
+   child controls on each page, stable semantic roles, clipping, focus and
+   resolved style as needed. Keep output opt-in, bounded and free of private data.
+4. Compare the same frame in both implementations. Require the same IDs,
+   measured geometry and composited pixels. A missing control, unmatched state,
+   stale capture or changed pixel is a failure. Compare focus, selection,
+   hover, press, disabled, loading, error and recovery where applicable.
+   Save the native image, browser image, JSON and diff. Never move a reference
+   to match an implementation without reviewing the design change first.
+5. Test the full interaction. Open, focus, act, interrupt, cancel or commit,
+   dismiss and reopen. Compare before, during and after motion. Test mouse,
+   keyboard, repeated input, drag leaving the control and service loss.
+   Confirm both visual feedback and the resulting domain event.
+6. Repeat at narrow and wide sizes, 1×, 4/3×, 5/3× and 2×. Test different
+   fonts and light, dark, patterned and unknown backdrops. Record font files,
+   renderer, application revision and output settings with evidence.
+7. Measure idle CPU, frame time, dropped frames, allocation rate, startup cost
+   and input latency on a stated workload. Compare against a saved baseline.
+   Record hardware and software rendering separately. Do not infer hardware
+   performance from a headless run.
+
+The current comparison covers the initial Buttons screen at 1280 × 720 and
+scale 1. Its five mismatches are the add, pin, close, count and reset boxes.
+Check fractional browser text advances, GPUI pixel snapping and font feature
+selection before changing layout. The exact pixel comparison also fails.
+A passing keyboard smoke test is independent evidence. It cannot close a
+visual parity issue.
+
+### Automated quality gates
+
+| Gate | Run or collect | Failure condition |
+| --- | --- | --- |
+| Core independence | `cargo test --locked -p meniscus-core` | Design math requires a display or a valid old manifest stops loading |
+| Workspace | Formatting, strict Clippy and locked tests in [AGENTS.md](AGENTS.md) | Warnings, failing tests, empty intended filter or stale lock |
+| Nix | Flake checks, default package build and isolated wrapper startup | Undeclared inputs, missing runtime libraries, unavailable fonts or wrong policy output |
+| Native interaction | `scripts/smoke-gallery` plus page-specific scenarios | Missing transition, wrong output state, unexpected crash or duplicate capture |
+| Visual | `scripts/compare-gallery` and timed state captures | Missing IDs, geometry mismatch or differing pixels |
+| Accessibility | Keyboard traversal, role tree, contrast math and actual captures | Unreachable control, missing value, clipped focus or unreadable text |
+| Consumers | Clean external fixture and both application builds during adoption | Missing patches, duplicate incompatible GPUI types or host dependency in core |
+| Release | Changelog, licenses, tag, reference revision and migration notes | Unreviewed API change or undocumented compatibility gap |
+
+Run these checks in CI as the required runners become available. Record local
+checks separately. A workflow file alone is not evidence that a check passed.
+
+## Adoption, distribution and release policy
+
+### Before the first consumer
+
+1. Inventory the dependency graph and the actual APIs used in both applications.
+   The extraction used GPUI Kit 0.9.0 and GPUI pre 0.3.11. Both applications
+   started with local patches. They differ in rendering and accessibility.
+2. Keep the renderer and GPU backend on the same revision. The root manifest
+   currently pins both to the rshell revision that includes projective transforms
+   and radial light. Verify the Nix output hash whenever that source changes.
+3. Build a fresh external crate against the intended release. A dependency's
+   workspace patch is ignored by a consuming Cargo root. Give the consumer an
+   explicit compatible patch pair or move the patches to a shared source.
+   Check the graph for duplicate GPUI types and compile a real control.
+4. Review which types are truly public. Keep stable constructors for common
+   cases, explicit escape hatches for composition and private renderer details.
+   Define behavior for invalid tokens, missing providers and unsupported
+   capabilities before promising compatibility.
+5. Decide licensing and attribution for extracted code, design sources, icons,
+   fonts and renderer dependencies. Keep any redistribution restrictions with
+   the affected assets. Review the public README, examples and design wording.
+
+### Consumer rollout
+
+| Stage | Work | Preserve and verify |
+| --- | --- | --- |
+| Baselines | Record revisions, dependency pins, screenshots, tests and timing on each app | Compare under identical config, display, scale and fonts |
+| rshell | Introduce a temporary theme re-export layer, then move one family at a time | `ShellApp::surface_tokens`, output selection, wallpaper sampling, diagnostics, panel input and blur, socket, CLI and config compatibility |
+| rshell acceptance | Run its repository checks, before/after CLI matrix and nested shell scenarios | Open, focus, act, dismiss and reopen. Test startup, reconnect, output changes and unavailable services |
+| rterm | Replace copied Meniscus controls and popup motion with shared builders | Preserve VT and ANSI palette, PTY lifecycle, cell metrics, shortcuts, selection, Unicode and independent panes |
+| rterm acceptance | Run its tests, isolated terminal smoke, keyboard and native screenshot checks | Verify standalone use, embedding, live appearance, input latency and high-output workloads |
+| Cleanup | Remove duplicate implementations and temporary adapters after feature parity | Search both trees for stale token copies, compare gallery and consumers, document intentional differences |
+
+Use versioned Git dependencies first. Consumers pin a reviewed tag or revision
+and commit their lockfiles. Give Meniscus its own semantic version and release
+notes. The workspace version 0.1.0 is a development version until tagged.
+A patch can correct a rendering defect. A new component can justify a minor
+release. Treat incompatible signatures, token keys, semantics and setting
+ownership changes as migration work. During 0.x, record breaks in the next
+minor release. After 1.0, use a major release for incompatible changes.
+Document deprecations and a migration path before removing an API.
+
+Upgrade each app in its own reviewed change. Keep the previous pin available
+for rollback. Do not assume the first integration's version bump still applies
+when the app has advanced. A local commit, a remote branch, an annotated tag,
+a published release, a package pin and a running binary are separate facts.
+
+### Milestones and exit criteria
+
+| Milestone | Exit evidence |
+| --- | --- |
+| M0 — Charter | Agreed principles, boundaries, source inventory and adoption decisions |
+| M1 — Foundations | Independent token, contrast, depth, manifest, motion and preference tests |
+| M2 — Controls | Shared accessible components, stable inputs, tested state transitions and documented renderer requirements |
+| M3 — Gallery | Default app, complete widget inventory, adopted HTML references, native parity, interaction checks and Nix packaging |
+| M4 — Adoption | Two consumers use pinned releases with before/after evidence and no copied control implementations |
+| M5 — Shared behavior | Reusable settings, commands, navigation, dialogs and recovery patterns exercised in real workflows |
+| M6 — Desktop integration | Versioned appearance snapshots, standalone fallback, reconnect and live multi-app validation |
+| M7 — Declarative settings and stabilization | Managed defaults, locks, overlay safety, preview rollback, compatibility matrix and complete documentation |
+| 1.0 — Stable framework | Independent applications exercise the supported API. Release, migration, performance, accessibility and rollback checks pass |
+
+Do not mark an entire milestone complete because one example works. Record
+which tests ran, what remains and the next smallest change that closes a gap.
+
 ## Gallery verification
 
-From the development shell, run `cargo build --locked -p meniscus-ui --example gallery`
-then `scripts/compare-gallery`. Provide Chromium or Google Chrome on PATH. Set
+The repository root selects the gallery for `cargo run --locked`. The flake
+provides `nix run .` and `nix build . --no-link`. The core library remains
+available with `cargo build --locked -p meniscus-core`.
+
+For automated verification use the project development shell.
+
+```sh
+cargo build --locked
+scripts/smoke-gallery
+scripts/compare-gallery
+```
+
+The smoke script also accepts a packaged binary path as its first argument.
+Run interactive checks in a disposable graphical session.
+Provide Chromium or Google Chrome on PATH. Set
 `MENISCUS_RENDER_NODE` to a render device if the headless backend requires one.
 The script uses a private home, bus and compositor. It records the initial HTML
 and native screenshots, measured layout, state and difference image under
