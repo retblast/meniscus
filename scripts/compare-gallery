@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Compare the gallery's initial HTML and GPUI frames at 1280 by 720, scale 1."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from html.parser import HTMLParser
+
+
+class Reference(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.boxes = None
+        self.reading = False
+
+    def handle_starttag(self, tag, attrs):
+        self.reading = tag == "pre"
+
+    def handle_data(self, data):
+        if self.reading:
+            self.boxes = json.loads(data)
+            self.reading = False
+
+
+def capture(root, out):
+    chrome = next((shutil.which(name) for name in ("chromium", "google-chrome")
+                   if shutil.which(name)), None)
+    if not chrome:
+        sys.exit("Install Chromium or Google Chrome for the HTML reference.")
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"HOME": tmp, "PATH": os.environ["PATH"], "LANG": "C.UTF-8"}
+        for role in ("system-ui", "sans-serif", "serif", "monospace", "emoji"):
+            font = subprocess.check_output(
+                ["fc-match", "-f", "%{family} %{file}", role], env=env, text=True)
+            print(role, font)
+        browser = subprocess.run([
+            chrome, "--headless", "--disable-gpu", "--no-first-run",
+            "--disable-background-networking", "--user-data-dir=" + tmp + "/profile",
+            "--window-size=1280,720", "--force-device-scale-factor=1", "--hide-scrollbars",
+            "--dump-dom", "--screenshot=" + str(out / "html.png"),
+            (root / "docs/mocks/gallery.html").as_uri() + "#dump"
+        ], env=env, check=True, capture_output=True, text=True, timeout=45)
+        reference = Reference()
+        reference.feed(browser.stdout)
+        if not reference.boxes:
+            sys.exit("The browser did not report layout boxes.")
+        (out / "html.json").write_text(json.dumps(reference.boxes, indent=2))
+        env.update(XDG_RUNTIME_DIR=tmp, DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + tmp + "/absent",
+                   LIBSEAT_BACKEND="disabled", WLR_BACKENDS="headless",
+                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2",
+                   LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+        if os.environ.get("MENISCUS_RENDER_NODE"):
+            env["WLR_RENDER_DRM_DEVICE"] = os.environ["MENISCUS_RENDER_NODE"]
+        subprocess.run(["dbus-run-session", "--", "cage", "--", "bash", "-ec", """
+            "$1" --dump > "$2/native.jsonl" &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for step in {1..100}; do
+                kill -0 "$pid"
+                if test -s "$2/native.jsonl"; then break; fi
+                sleep 0.1
+            done
+            sleep 1
+            kill -0 "$pid"
+            grim "$2/native.png"
+        """, "capture", str(root / "target/debug/examples/gallery"), str(out)],
+            env=env, check=True, timeout=25)
+
+
+def compare(out):
+    expected = json.loads((out / "html.json").read_text())
+    frame = json.loads((out / "native.jsonl").read_text().splitlines()[-1])
+    actual = frame["boxes"]
+    if len(expected) != 14 or frame["scale"] != 1 or any(frame[k] for k in
+            ("count", "pinned", "motion", "contrast", "transparency")):
+        sys.exit("Invalid reference or native fixture.")
+    failures = 0
+    for key in sorted(expected.keys() | actual.keys()):
+        if key not in expected or key not in actual or expected[key] != actual[key]:
+            print(key, "HTML", expected.get(key), "GPUI", actual.get(key))
+            failures += 1
+    diff = subprocess.run(["magick", "compare", "-metric", "AE", str(out / "html.png"),
+                           str(out / "native.png"), str(out / "diff.png")],
+                          capture_output=True, text=True)
+    print(f"{failures} layout mismatches. ImageMagick AE: {diff.stderr.strip()}")
+    return int(bool(failures or diff.returncode))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-only", action="store_true")
+    parser.add_argument("--output", type=Path, default=Path("target/parity"))
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if not args.compare_only:
+        capture(Path(__file__).resolve().parents[1], output)
+    sys.exit(compare(output))

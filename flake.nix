@@ -23,12 +23,35 @@
     {
       nixosModules.default = ./module.nix;
       devShells.${system}.default = pkgs.mkShell {
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
+          with pkgs;
+          [
+            fontconfig
+            freetype
+            libdrm
+            libgcc
+            libx11
+            libxcb
+            libxkbcommon
+            mesa
+            openssl
+            vulkan-loader
+            wayland
+          ]
+        );
         packages = with pkgs; [
           cargo
           rustc
           clippy
           rustfmt
           nixfmt
+          cage
+          grim
+          wtype
+          nodejs
+          imagemagick
+          python3
+          fontconfig.bin
           pkg-config
           cmake
           clang

@@ -85,3 +85,14 @@ Track any mismatch until resolved.
    Never rewrite generated files or the Nix store. Test explicit false, absent
    keys, policy changes, stale reads, invalid files, restart and rollback.
    Preserve independent app use on systems without Nix.
+
+## Gallery verification
+
+From the development shell, run `cargo build --locked -p meniscus-ui --example gallery`
+then `scripts/compare-gallery`. Provide Chromium or Google Chrome on PATH. Set
+`MENISCUS_RENDER_NODE` to a render device if the headless backend requires one.
+The script uses a private home, bus and compositor. It records the initial HTML
+and native screenshots, measured layout, state and difference image under
+`target/parity/`. Use `--compare-only` to recheck those artifacts. A nonzero
+result means the reference has not passed. The static check does not verify
+transitions or keyboard behavior. Capture those separately.
