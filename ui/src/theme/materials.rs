@@ -28,30 +28,13 @@ use crate::theme::meniscus::{Rim, Shadow};
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{Color, ControlState, MaterialType, Opacity, Tokens, controls};
 
-/// The colour emoji family that UI text falls back to.
-pub const EMOJI_FONT_FAMILY: &str = "Noto Color Emoji";
-
-/// Set as a global once `EMOJI_FONT_FAMILY` is installed or loaded, so that
-/// `ui_font` names only a fallback the text system has.
-pub struct EmojiFallback;
-
-impl gpui_kit::Global for EmojiFallback {}
-
-/// The font every shell surface draws its text in.
-///
-/// It names `EMOJI_FONT_FAMILY` as a fallback once that family is available,
-/// so that an emoji the UI font lacks comes from the colour font, before the
-/// text system looks through the other installed fonts. GPUI keeps the
-/// fallback only because the shell loads its own copy of the font
-/// (`emoji_font::fallback_copy`).
+/// Use the installed suite roles, or the application theme before initialization.
 pub fn ui_font(cx: &gpui_kit::App) -> gpui_kit::Font {
-    static FALLBACKS: std::sync::LazyLock<gpui_kit::FontFallbacks> =
-        std::sync::LazyLock::new(|| {
-            gpui_kit::FontFallbacks::from_fonts(vec![EMOJI_FONT_FAMILY.to_owned()])
-        });
-    let mut font = gpui_kit::font(gpui_kit::component::Theme::global(cx).font_family.clone());
+    let mut font = cx.try_global::<crate::fonts::Families>().map_or_else(
+        || gpui_kit::font(gpui_kit::component::Theme::global(cx).font_family.clone()),
+        crate::fonts::Families::interface_font,
+    );
     font.features = tabular_numbers();
-    font.fallbacks = cx.has_global::<EmojiFallback>().then(|| FALLBACKS.clone());
     font
 }
 

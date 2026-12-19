@@ -17,9 +17,9 @@ before resuming. A successful build alone cannot establish visual parity.
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
 | GPUI materials and controls | Extracted | 03d5c94. Workspace tests passed for 85 core and 42 UI cases. Inspect native output. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
-| Gallery | Native prototype | Tab then Enter adds a tab in headless Cage. Compare the 14 layout boxes and native pixels before acceptance. |
+| Gallery | Parity open | 85 core and 44 UI tests passed. Tab then Enter adds a tab in Cage. Nine of 14 initial layout boxes match at 1280 × 720. Inspect text sizing for add, pin, close, count and reset. Pixel comparison also fails. |
 | NixOS | Partial | Development shell, core check and reduced-motion lock exist. Verify the gallery build and package it separately. |
-| Typography | Specified | [Role and inheritance rules](docs/typography.md). Replace the fixed emoji fallback and verify the system resolver. Shell settings come during adoption. |
+| Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
 | Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
 | Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |

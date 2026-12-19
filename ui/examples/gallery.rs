@@ -179,7 +179,7 @@ impl Render for Gallery {
             .size_full()
             .overflow_y_scroll()
             .bg(rgb(0xc8dce6))
-            .font_family("sans-serif")
+            .font(materials::ui_font(cx))
             .text_size(px(14.))
             .line_height(px(21.))
             .text_color(ink)
@@ -227,7 +227,9 @@ impl Render for Gallery {
 }
 
 fn main() {
-    gpui_kit::application().run(|cx| {
+    let families = meniscus_ui::fonts::FontPreferences::default().resolve_fontconfig();
+    gpui_kit::application().run(move |cx| {
+        cx.set_global(families);
         gpui_kit::init(cx);
         if let Err(error) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             window.set_window_title("Meniscus Gallery");
