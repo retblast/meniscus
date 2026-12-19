@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Exercise the compiled gallery with only a private Wayland socket and bus.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+binary=${1:-"$root/target/debug/meniscus-gallery"}
+test -x "$binary" || { echo "Build the gallery with cargo build --locked first." >&2; exit 1; }
+mkdir -p "$root/target"
+run=$(mktemp -d "$root/target/gallery-smoke.XXXXXX")
+echo "Evidence in $run"
+env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
+    LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run/absent" \
+    WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
+    ${MENISCUS_RENDER_NODE:+WLR_RENDER_DRM_DEVICE="$MENISCUS_RENDER_NODE"} \
+    LIBSEAT_BACKEND=disabled timeout 55 dbus-run-session -- cage -- bash -euc '
+    "$1" --dump >"$HOME/frames.jsonl" 2>"$HOME/app.log" &
+    pid=$!
+    trap "kill $pid 2>/dev/null || true" EXIT
+    for i in {1..100}; do
+        kill -0 "$pid"
+        test -s "$HOME/frames.jsonl" && break
+        sleep 0.1
+    done
+    sleep 1
+    grim "$HOME/Buttons.png"
+    wtype -s 500 -k Tab -s 150 -k Tab -s 150 -k Return -s 500
+    sleep 1
+    grim "$HOME/Inputs.png"
+    for page in Materials Type; do
+        wtype -s 500 -k Tab -s 150 -k Return -s 500
+        sleep 1
+        grim "$HOME/$page.png"
+    done
+    wtype -s 500 -k Tab -s 150 -k space -s 500
+    sleep 1
+    grim "$HOME/Reduced.png"
+    kill -0 "$pid"
+    touch "$HOME/complete"
+' smoke "$binary" >"$run/session.log" 2>&1
+test -f "$run/complete"
+python3 - "$run" <<'PY'
+import json
+import pathlib
+import sys
+
+run = pathlib.Path(sys.argv[1])
+frames = [json.loads(line) for line in (run / "frames.jsonl").read_text().splitlines()]
+visited = []
+for frame in frames:
+    if not visited or visited[-1] != frame["page"]:
+        visited.append(frame["page"])
+expected = ["Buttons", "Inputs", "Materials", "Type"]
+if visited != expected:
+    sys.exit(f"Expected {expected}, got {visited}")
+if not frames[-1]["motion"]:
+    sys.exit("Space did not enable reduced motion")
+captures = {(run / (name + ".png")).read_bytes() for name in expected + ["Reduced"]}
+if len(captures) != 5 or not all(image.startswith(b"\x89PNG") for image in captures):
+    sys.exit("Missing or duplicate gallery captures")
+print("All four pages opened. Space enabled reduced motion.")
+PY

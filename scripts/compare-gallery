@@ -67,7 +67,7 @@ def capture(root, out):
             sleep 1
             kill -0 "$pid"
             grim "$2/native.png"
-        """, "capture", str(root / "target/debug/examples/gallery"), str(out)],
+        """, "capture", str(root / "target/debug/meniscus-gallery"), str(out)],
             env=env, check=True, timeout=25)
 
 
@@ -75,7 +75,7 @@ def compare(out):
     expected = json.loads((out / "html.json").read_text())
     frame = json.loads((out / "native.jsonl").read_text().splitlines()[-1])
     actual = frame["boxes"]
-    if len(expected) != 14 or frame["scale"] != 1 or any(frame[k] for k in
+    if len(expected) != 18 or frame["scale"] != 1 or any(frame[k] for k in
             ("count", "pinned", "motion", "contrast", "transparency")):
         sys.exit("Invalid reference or native fixture.")
     failures = 0

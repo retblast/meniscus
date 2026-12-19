@@ -94,10 +94,11 @@ Read [PLAN.md](PLAN.md) first. Keep the current milestone inside this repository
 | Tokens and contrast | `core/src/theme/` | Numeric tests and manifest validation |
 | Policy | `module.nix`, `core/src/policy.rs` | Generated policy and Rust tests |
 | GPUI | `ui/src/theme/` | State tests and native gallery captures |
+| Gallery | `gallery/src/`, `docs/mocks/gallery.html` | `scripts/smoke-gallery` and `scripts/compare-gallery` |
 | Dependencies | `Cargo.toml`, `flake.nix` | Matching GPUI patches and Nix source hash |
 
-Run these checks from the root. The default Cargo member and Nix core check
-cover only the display-independent library. Use workspace flags for UI changes.
+Run these checks from the root. The default Cargo member is the gallery. The Nix core check
+covers only the display-independent library. Use workspace flags for UI changes.
 
 ```sh
 cargo fmt --all -- --check

@@ -1,6 +1,6 @@
 [workspace]
-members = ["core", "ui"]
-default-members = ["core"]
+members = ["core", "ui", "gallery"]
+default-members = ["gallery"]
 resolver = "3"
 
 # GPUI's projective transforms and radial light shader are not on crates.io.

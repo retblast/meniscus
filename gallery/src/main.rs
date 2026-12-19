@@ -1,9 +1,16 @@
-//! Run with cargo run --locked -p meniscus-ui --example gallery.
-use gpui_kit::{prelude::*, *};
+//! Run with cargo run --locked.
+use gpui_kit::{
+    component::input::{Input, InputState},
+    prelude::*,
+    *,
+};
+use meniscus_ui::theme::{Color, ControlState};
+mod pages;
 use meniscus_ui::{
     controls, materials, pebble,
     theme::{Preferences, Tokens},
 };
+use pages::{Demo, Page};
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::SyncSender};
 
@@ -56,6 +63,8 @@ fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
 }
 
 struct Gallery {
+    demo: Demo,
+    sample: Entity<InputState>,
     focus: FocusHandle,
     dump: Option<SyncSender<serde_json::Value>>,
     preferences: Preferences,
@@ -68,55 +77,29 @@ fn row() -> Div {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let probe = Probe::default();
         let mut tokens = Tokens::default();
         tokens.set_preferences(self.preferences);
         let (frost, ink, secondary) = materials::frost_palette(&tokens);
-        let toolbar = probe
-            .group(row(), &["add", "pin", "close", "", "count"])
-            .rounded_lg()
-            .p_3()
-            .bg(materials::bar_background(&tokens))
-            .text_color(materials::bar_inks(&tokens).0)
-            .child(pebble::button(
-                "add",
-                "Add a tab",
-                "+ New tab",
-                None,
-                true,
-                &tokens,
-                cx.listener(|this, _, _, cx| {
-                    this.count += 1;
+        let mut nav = controls::segmented("navigation", &tokens);
+        for page in Page::ALL {
+            nav = nav.with_choice(
+                page.label(),
+                page.label(),
+                self.demo.page == page,
+                cx.listener(move |this, _, _, cx| {
+                    this.demo.page = page;
                     cx.notify();
                 }),
-            ))
-            .child(pebble::button(
-                "pin",
-                "Pin tab",
-                "Pin",
-                Some(self.pinned),
-                true,
-                &tokens,
-                cx.listener(|this, _, _, cx| {
-                    this.pinned = !this.pinned;
-                    cx.notify();
-                }),
-            ))
-            .child(pebble::button(
-                "close",
-                "Close tab",
-                "Close",
-                None,
-                self.count > 0,
-                &tokens,
-                cx.listener(|this, _, _, cx| {
-                    this.count = this.count.saturating_sub(1);
-                    cx.notify();
-                }),
-            ))
-            .child(div().flex_1())
-            .child(format!("Tabs {}", self.count));
+            );
+        }
+        let examples = match self.demo.page {
+            Page::Buttons => self.buttons(&probe, &tokens, cx),
+            Page::Inputs => self.inputs(&tokens, window, cx),
+            Page::Materials => self.materials(&tokens, cx),
+            Page::Type => self.typography(&tokens, cx),
+        };
         let mut options = probe
             .group(div(), &["motion", "contrast", "transparency"])
             .flex()
@@ -149,13 +132,17 @@ impl Render for Gallery {
         let action =
             controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, &tokens)
                 .aria_label("Reset gallery")
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.demo = Demo::default();
+                    this.sample
+                        .update(cx, |input, cx| input.set_value("", window, cx));
                     this.count = 0;
                     this.pinned = false;
                     this.preferences = Preferences::default();
                     cx.notify();
                 }));
         let dump = self.dump.clone();
+        let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
         let boxes = probe.0.clone();
         div().on_children_prepainted(move |bounds, window, _| {
@@ -164,7 +151,7 @@ impl Render for Gallery {
                 layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
                 let (count, pinned, prefs) = state;
                 let _ = tx.try_send(serde_json::json!({
-                    "boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
+                    "page":demo.page.label(),"volume":demo.volume,"steps":demo.steps,"details":demo.details,"action":demo.action,"boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
                     "motion":prefs.reduced_motion,"transparency":prefs.reduced_transparency,"contrast":prefs.high_contrast
                 }));
             }
@@ -185,7 +172,7 @@ impl Render for Gallery {
             .text_color(ink)
             .p_8()
             .child(
-                probe.group(div(), &["title","caption","toolbar","paper","actions"])
+                probe.group(div(), &["title","navigation","caption","examples","paper","actions"])
                     .mx_auto()
                     .max_w(px(640.))
                     .flex()
@@ -199,14 +186,15 @@ impl Render for Gallery {
                             .text_size(px(26.))
                             .line_height(px(39.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Meniscus"),
+                            .child("Meniscus Gallery"),
                     )
+                    .child(nav.finish().w_full())
                     .child(
                         div()
                             .text_color(secondary)
-                            .child("River pebble  /  Toolbar on glass"),
+                            .child(self.demo.page.caption()),
                     )
-                    .child(toolbar)
+                    .child(examples)
                     .child(
                         materials::paper_card(&tokens)
                             .p_4()
@@ -237,6 +225,10 @@ fn main() {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
                 Gallery {
+                    demo: Demo::default(),
+                    sample: cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("Type a sample for the Type page")
+                    }),
                     focus,
                     dump: dump_channel(),
                     preferences: Preferences::default(),
