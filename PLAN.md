@@ -35,7 +35,7 @@ before resuming. A successful build alone cannot establish visual parity.
 | Design guide | Drafted | [docs/design-guide.md](docs/design-guide.md) and [README.md](README.md) document the public material/control APIs, invariants, typography, consumer `Cargo.toml` patch block, and `rshell`/`rterm` porting checklist. Verified in an isolated external consumer crate with a single `gpui-pre`, `gpui-pre-wgpu`, and `gpui-kit` resolution. |
 | CI | Configured | [.github/workflows/ci.yml](.github/workflows/ci.yml) runs `cargo fmt`, strict `clippy`, `meniscus-core` independence tests, headless workspace tests, and `nix flake check --no-update-lock-file` on push/PR to `main`. Not yet executed on a remote runner. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
-| Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |
+| Preference overlays | Core resolver started | `3d27e46` adds `Source`, `Resolved<T>`, and `resolve_bool` in `core/src/policy.rs` (`EnforcedPolicy > Preview > UserOverride > ManagedDefault > BuiltIn`). File ownership, sparse overlay schema, persistence, and UI remain deferred. |
 
 ## What we are building
 
