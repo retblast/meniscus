@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 meniscus-core = { path = "../core" }
-gpui-kit = { version = "=0.9.0", default-features = false, features = ["component", "assets"] }
+gpui = { git = "https://github.com/retblast/gpui.git", rev = "cb91755ff77117086c694a94639f393ae324b610" }
+gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "cb91755ff77117086c694a94639f393ae324b610", features = ["wayland"] }
 accesskit = "=0.24.1"
 image = { version = "=0.25.10", default-features = false }

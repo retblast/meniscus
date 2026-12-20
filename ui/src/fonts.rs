@@ -1,5 +1,5 @@
 //! Resolve these roles once at startup or on a preference worker.
-use gpui_kit::{Font, FontFallbacks, Global, font};
+use gpui::{Font, FontFallbacks, Global, font};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontPreferences {

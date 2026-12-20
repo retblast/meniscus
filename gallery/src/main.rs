@@ -1,9 +1,5 @@
 //! Run with cargo run --locked.
-use gpui_kit::{
-    component::input::{Input, InputState},
-    prelude::*,
-    *,
-};
+use gpui::{prelude::*, *};
 use meniscus_ui::theme::{Color, ControlState};
 mod pages;
 use meniscus_ui::{
@@ -64,7 +60,8 @@ fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
 
 struct Gallery {
     demo: Demo,
-    sample: Entity<InputState>,
+    sample: String,
+    sample_focus: FocusHandle,
     focus: FocusHandle,
     dump: Option<SyncSender<serde_json::Value>>,
     preferences: Preferences,
@@ -132,10 +129,9 @@ impl Render for Gallery {
         let action =
             controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, &tokens)
                 .aria_label("Reset gallery")
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(|this, _, _, cx| {
                     this.demo = Demo::default();
-                    this.sample
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    this.sample.clear();
                     this.count = 0;
                     this.pinned = false;
                     this.preferences = Preferences::default();
@@ -216,19 +212,17 @@ impl Render for Gallery {
 
 fn main() {
     let families = meniscus_ui::fonts::FontPreferences::default().resolve_fontconfig();
-    gpui_kit::application().run(move |cx| {
+    gpui_platform::application().run(move |cx| {
         cx.set_global(families);
-        gpui_kit::init(cx);
-        if let Err(error) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let task = cx.open_window(WindowOptions::default(), |window, cx| {
             window.set_window_title("Meniscus Gallery");
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
                 Gallery {
                     demo: Demo::default(),
-                    sample: cx.new(|cx| {
-                        InputState::new(window, cx).placeholder("Type a sample for the Type page")
-                    }),
+                    sample: String::new(),
+                    sample_focus: cx.focus_handle(),
                     focus,
                     dump: dump_channel(),
                     preferences: Preferences::default(),
@@ -236,10 +230,14 @@ fn main() {
                     count: 0,
                 }
             })
-        }) {
-            eprintln!("Cannot open the gallery: {error}");
-            std::process::exit(1);
-        }
+        });
+        cx.spawn(async move |_| {
+            if let Err(error) = task.await {
+                eprintln!("Cannot open the gallery: {error}");
+                std::process::exit(1);
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

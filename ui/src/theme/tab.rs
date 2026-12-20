@@ -10,7 +10,7 @@ use super::Tokens;
 use super::controls::{
     ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, focus_ring, projected_content,
 };
-use gpui_kit::{
+use gpui::{
     App, ClickEvent, ElementId, MouseButton, Role, SharedString, Window, div, prelude::*, px,
 };
 use std::cell::Cell;
@@ -82,9 +82,9 @@ pub fn tab_item(
         .role(Role::Tab)
         .aria_label(label)
         .aria_toggled(if selected {
-            gpui_kit::Toggled::True
+            gpui::Toggled::True
         } else {
-            gpui_kit::Toggled::False
+            gpui::Toggled::False
         })
         .relative()
         .flex()

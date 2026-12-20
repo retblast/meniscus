@@ -157,10 +157,16 @@ impl Gallery {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let focused = self.sample.read(cx).focus_handle(cx).is_focused(window);
-        let field = controls::field(ElementId::View(self.sample.entity_id()), focused, tokens)
+        let focused = self.sample_focus.is_focused(window);
+        let display = if self.sample.is_empty() {
+            "Type a sample for the Type page".to_string()
+        } else {
+            self.sample.clone()
+        };
+        let field = controls::field("sample-input".into(), focused, tokens)
             .w_full()
-            .child(Input::new(&self.sample).appearance(false).w_full());
+            .track_focus(&self.sample_focus)
+            .child(div().w_full().child(display));
         let entity = cx.weak_entity();
         let volume = controls::slider(
             "volume",
@@ -289,7 +295,7 @@ impl Gallery {
 
     pub(super) fn typography(&self, probe: &Probe, tokens: &Tokens, cx: &App) -> Div {
         let families = cx.global::<meniscus_ui::fonts::Families>();
-        let text = self.sample.read(cx).value();
+        let text = self.sample.clone();
         let mut card = probe
             .group(
                 materials::paper_card(tokens),

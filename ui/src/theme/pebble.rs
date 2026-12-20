@@ -6,7 +6,7 @@ use super::controls::{
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::{ControlState, Tokens};
-use gpui_kit::{
+use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, Hsla, Pixels,
     Rgba, Role, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, outline,
     point, prelude::*, px, rgb, rgba,
@@ -111,7 +111,7 @@ impl Face {
             linear_color_stop(fade(self.top), 0.),
             linear_color_stop(fade(self.bottom), 1.),
         );
-        window.paint_quad(gpui_kit::fill(bounds, fill).corner_radii(px(RADIUS)));
+        window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(RADIUS)));
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
             let w = f32::from(bounds.size.width);
