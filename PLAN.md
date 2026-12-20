@@ -25,7 +25,7 @@ before resuming. A successful build alone cannot establish visual parity.
 
 | Area | State | Evidence and next action |
 | --- | --- | --- |
-| Repository | Published source | Initial history pushed to [GitHub](https://github.com/retblast/meniscus). No release or consumer migration yet. Decide licensing before distribution. |
+| Repository | Published source | Initial history pushed to [GitHub](https://github.com/retblast/meniscus). Licensed under MIT (`LICENSE`). No release or consumer migration yet. |
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
 | GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 44 UI tests. Keep visual and behavioral evidence separate. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
@@ -453,7 +453,9 @@ search when the catalogue grows beyond direct category navigation.
    dismiss and reopen. Compare before, during and after motion. Test mouse,
    keyboard, repeated input, drag leaving the control and service loss.
    Confirm both visual feedback and the resulting domain event.
-6. Repeat at narrow and wide sizes, 1×, 4/3×, 5/3× and 2×. Test different
+6. Repeat at narrow and wide sizes, 1×, 4/3×, 5/3× and 2×. Primary target
+   displays are 2560 × 1600 at 5/3× (logical 1536 × 960, 14 in external) and
+   1920 × 1200 at 4/3× (logical 1440 × 900, 16 in laptop). Test different
    fonts and light, dark, patterned and unknown backdrops. Record font files,
    renderer, application revision and output settings with evidence.
 7. Measure idle CPU, frame time, dropped frames, allocation rate, startup cost
@@ -509,7 +511,10 @@ checks separately. A workflow file alone is not evidence that a check passed.
    started with local patches. They differ in rendering and accessibility.
 2. Keep the renderer and GPU backend on the same revision. The root manifest
    currently pins both to the rshell revision that includes projective transforms
-   and radial light. Verify the Nix output hash whenever that source changes.
+   and radial light. Evaluate moving from `gpui-pre` / `gpui-kit` to the
+   official standalone [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
+   (Apache 2.0) and isolating those two patches in a dedicated fork. Verify the
+   Nix output hash whenever that source changes.
 3. Build a fresh external crate against the intended release. A dependency's
    workspace patch is ignored by a consuming Cargo root. Give the consumer an
    explicit compatible patch pair or move the patches to a shared source.
