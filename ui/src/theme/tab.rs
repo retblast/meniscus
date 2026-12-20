@@ -139,7 +139,7 @@ pub fn tab_item(
     projected_content(tab, pressure.projection(tokens, padding))
 }
 
-/// Wraps a tab's content panel with a shallow coupled [`ProjectedPressure`]
+/// Wraps a tab's content panel with a shallow coupled `ProjectedPressure`
 /// driven by the linked tab's [`TabPress`] handle.
 ///
 /// Projective warping is skipped when `reduced_motion` or `high_contrast` is

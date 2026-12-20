@@ -6,11 +6,11 @@
 //!
 //! | Meaning | Signal | Built by |
 //! |---|---|---|
-//! | on or off | a pill track with an accent fill and a droplet knob | [`toggle`], [`switch`] |
-//! | one of a few | a group with one sliding highlight | [`segmented`], [`segment`] |
-//! | selected row or tab | the hug, with a bold accent-ink label | [`ghost`] or `materials::control` in [`ControlState::Selected`] |
+//! | on or off | a pill track with an accent fill and a droplet knob | `toggle`, [`switch`] |
+//! | one of a few | a group with one sliding highlight | [`segmented`], `segment` |
+//! | selected row or tab | the hug, with a bold accent-ink label | `ghost` or `materials::control` in [`ControlState::Selected`] |
 //! | keyboard focus | a ring that stands off the control: one on a rounded rectangle, two on a droplet, and a ring at the edge of a text input with an accent border | [`focus_ring`], [`droplet_focus`], [`field`] |
-//! | a tool on frost | no fill until hover | [`ghost`] |
+//! | a tool on frost | no fill until hover | `ghost` |
 //!
 //! A failure is not a control state. It is danger ink with an icon, drawn by
 //! the surface that reports it.
@@ -872,7 +872,7 @@ pub fn ghost_face_projective(
 
 /// A toggle's pill track and droplet knob, for a control that flips a state.
 ///
-/// It is the picture only. [`toggle`] is the whole control, and a control of
+/// It is the picture only. `toggle` is the whole control, and a control of
 /// another material that flips a state adds this as its last child and
 /// exposes `Role::Switch` with `aria_toggled`.
 pub fn switch(on: bool, tokens: &Tokens) -> Div {
@@ -940,7 +940,7 @@ pub fn toggled(on: bool) -> Toggled {
 }
 
 /// The group of a segmented control, which picks one of a few. The caller
-/// adds one [`segment`] for each choice.
+/// adds one `segment` for each choice.
 pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_> {
     let Segmented { padding, track, .. } = tokens.controls.segmented;
     let edge = if tokens.preferences().high_contrast {

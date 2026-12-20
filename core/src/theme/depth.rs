@@ -65,7 +65,7 @@ pub type Outline = Vec<[f32; 2]>;
 // region:    --- Margin
 
 impl Margin {
-    /// The room `shadow` needs around the card that casts it: [`REACH`] σ of
+    /// The room `shadow` needs around the card that casts it: `REACH` σ of
     /// each layer, moved down by the layer's offset.
     pub fn from_shadow(shadow: &Shadow) -> Self {
         let layers = [shadow.key, shadow.contact];
