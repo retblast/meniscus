@@ -1,22 +1,43 @@
 # R-suite engineering guide
 
-The common rules apply across R-suite projects. When adopting this guide,
-replace the project section with the local entry points and verification commands.
-Keep personal settings, provider details and machine paths outside the repository.
+The common rules apply across R-suite projects and all coding tools/models.
+Use the same acceptance criteria for every model.
+Sibling R-suite repositories inherit this guide (`../meniscus/AGENTS.md`) and
+keep only their local entry points, architecture rules, and overrides in
+their own `AGENTS.md`.
+Keep personal settings, provider details, and machine paths outside the
+repository.
 
 ## Start with evidence
 
 - Read the nearest project instructions and the current plan. Run
   `git rev-parse --show-toplevel`, `git status --short --branch`,
   `git rev-parse HEAD` and `git worktree list`. Inspect both staged and unstaged
-  changes. Preserve concurrent work. Compare a running binary with its source
-  revision before drawing conclusions.
-- Trace the input, state transition and visible result. Find the closest test.
-  Define an observable acceptance check for each requested behavior.
+  changes. Preserve concurrent work. Compare a running binary, a package pin,
+  and the current checkout before drawing conclusions.
+- Identify the requested outcome, constraints, and one observable acceptance
+  check for each behavior. For a bug, trace one input from its source through
+  state to the visible result. Locate the nearest existing test before editing.
+- If a path or API is missing, inspect its current definition. Do not invent a
+  replacement from a previous session.
 - Separate investigation from implementation. Change only the requested
   repositories. Keep reference applications read-only unless explicitly in scope.
-- If work is split, give each contributor exclusive paths. One integrator owns
-  shared interfaces, lockfiles and release metadata. Review the combined diff.
+
+## Parallel work, handoff, and PR review
+
+- If work is split, give each contributor exclusive paths and clear roles.
+  Agree on interfaces first. One integrator owns shared interfaces, manifests,
+  lockfiles, and release metadata. Review the combined diff.
+- Before switching models or losing context, leave a concise handoff noting the
+  worktree, branch, HEAD, goal, constraints, changed files, verified results,
+  active job handles, and next step.
+- On resumption, verify the handoff against current files and live job status.
+  Check an existing running build before starting another.
+- When reviewing a pull request stack, compare each head with its declared base.
+  Record dependencies, versions, and open review threads. Check combined
+  behavior at the tip. When merging, land dependencies first, then re-check
+  the next base, head, and CI. Stop on unexpected commits or conflicts and
+  inspect the new diff. Verify the resulting tree on the destination branch.
 
 ## Design and behavior
 
@@ -36,11 +57,10 @@ Keep personal settings, provider details and machine paths outside the repositor
 
 ### Shared behavior
 
-- Inherit the user’s interface (system UI or sans), serif, monospace and emoji
+- Inherit the user's interface (system UI or sans), serif, monospace and emoji
   families. The shell owns suite preferences. Keep app-specific font settings
   scoped to content where users need them, such as documents or code. Record
   resolved fonts in visual checks.
-
 - Use the shared design language and HIG. Check which rules are adopted.
   Reuse a shared control before adding another. Keep a visual constant in its
   owning token or component definition. Keep domain logic in the application.
@@ -53,37 +73,75 @@ Keep personal settings, provider details and machine paths outside the repositor
 - Show actionable errors and keep technical details in diagnostics. Do not log
   secrets, clipboard data, terminal contents or user documents.
 
-## Implementation
+## Implementation (Rust and Nix)
 
-- Use small Rust modules with explicit ownership and narrow public APIs.
-  Keep module roots for wiring. Use typed errors and propagate failures.
-  Avoid unchecked panic paths. Explain narrow lint exceptions at their source.
-- Keep blocking file, process, bus and compositor work off the UI thread.
-  Bound queues and retries. Handle cancellation, stale replies, lost services
-  and shutdown. Notify the view after state changes. Do not repaint at idle.
+- Follow `rust10x` style for new and rewritten Rust code: small modules with
+  explicit ownership, narrow public APIs, typed errors, and focused tests.
+  Match surrounding style when editing legacy code lightly so restyles stay
+  in separate commits.
+- Delete dead code or gate test-only helpers behind `#[cfg(test)]`. Prefer
+  `forbid(dead_code)` and `forbid(unused_imports)`. Keep items in `main.rs`
+  private so dead code is not hidden at the crate root.
+- Keep `main.rs` and every `mod.rs` to module wiring (`mod` / `use` declarations
+  and `fn main`). Place implementations in sibling files and make modules with
+  children a directory with `mod.rs` (never `x.rs` beside `x/`).
+- Suppress lints only with `#[expect(lint, reason = "...")]` on the narrowest
+  item. Do not add file-level `#![allow]` or `#![expect]`.
+- Return typed `crate::Result<T>` / `crate::Error` (or a `Clone`/`PartialEq`
+  `Failure` wrapper for channels and state). Never use `Result<_, String>` or
+  carry errors as bare `String` fields. Keep `Display` readable for UI surfaces.
+- Avoid `unwrap()` and `expect()`, including in tests. Use `?`, `let ... else`,
+  or `unwrap_or_else`. Recover poisoned `Mutex` guards with
+  `.lock().unwrap_or_else(PoisonError::into_inner)`.
+- Enable and honor strict clippy hygiene where tooling allows:
+  `uninlined_format_args`, `ref_patterns`, `collapsible_if`, `derivable_impls`,
+  `wrong_self_convention`, and `manual_pattern_char_comparison`.
+- Report runtime diagnostics with `log::error!`, `warn!`, `info!`, or `debug!`.
+  Reserve stdout/stderr printing for CLI output and test-mode results.
+- Keep blocking file, process, D-Bus, socket, and compositor work off the UI
+  thread. Bound queues and retries. Handle cancellation, stale replies, lost
+  services, and shutdown. Start threads with `std::thread::Builder::new().name(...)`
+  and propagate `io::Error` instead of panicking with `std::thread::spawn`.
+- Notify the view (`cx.notify()`) after state changes. Do not repaint at idle.
 - Separate saved values from effective settings. Respect read-only policy.
   Never edit generated files in place. Validate before replacing live state.
-  Test startup without a provider, reconnect, invalid input and recovery.
-- Keep builds reproducible. Pin dependencies and review lockfile changes.
-  Avoid absolute checkout paths. Use the project development shell. Do not
+  Test startup without a provider, reconnect, invalid input, and recovery.
+- Keep Nix builds reproducible: pin dependencies, review lockfile changes,
+  avoid absolute checkout paths, read package versions from `Cargo.toml` in
+  `flake.nix`, and use the project development shell with `--locked`. Do not
   activate a host configuration or change system services during verification.
+
+## Versions and releases
+
+- Follow Semantic Versioning 2.0.0 (`https://semver.org`). Each change landing
+  on `main` gets one version increment per pull request (not per commit).
+  While on `0.y.z`, breaking public API changes bump minor; additive features
+  bump minor; fixes, refinements, internals, and docs bump patch.
+- Change the version only in `[package]` of `Cargo.toml`, run
+  `cargo update -p <crate> --offline` so `--locked` stays valid, and let
+  `flake.nix` read it from `Cargo.toml`.
+- Verify every release version is strictly higher than existing tags and `main`
+  before tagging `vX.Y.Z` and publishing a GitHub Release.
 
 ## Verification and handoff
 
-- Run a focused regression first, then formatting, strict lint, locked tests
+- Run a focused regression first, then formatting, strict lint, locked tests,
   and the project build. Check exit status and nonzero test counts. A skipped
   test or an empty filter provides no evidence.
-- Isolate displays, session buses, sockets, home and configuration. Use a
-  disposable compositor for native input and screenshots. Never drive a live
-  desktop. Browser mocks are references. Verify the native result separately.
-  Compare narrow and wide layouts and integer and fractional scale factors.
-- Review the actual staged diff for unrelated edits, credentials, personal data
+- Prefer descriptive test names (`test_<module_path>_<function>_<variant>`)
+  returning `Result<()>` where practical.
+- Isolate displays, session buses, sockets, home and configuration by unsetting
+  `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`,
+  and `DBUS_SESSION_BUS_ADDRESS`. Use a disposable compositor for native input
+  and screenshots. Never drive a live desktop. Browser mocks are references.
+  Verify the native result separately across narrow/wide layouts and integer
+  and fractional scale factors.
+- Review the actual staged diff for unrelated edits, credentials, personal data,
   and scratch files. Keep each commit independently buildable and focused.
   Follow the project's release policy. Push or publish only on explicit request.
-- Update the plan after each verified milestone. Record evidence, gaps and next
-  steps. On handoff include branch, HEAD, changed paths and active jobs. Poll
-  existing jobs before starting another. Distinguish local, pushed, released
-  and running versions.
+- Update the plan after each verified milestone. Record evidence, gaps, and next
+  steps. On handoff include branch, HEAD, changed paths, and active jobs.
+  Distinguish local, pushed, released, and running versions.
 
 ## Project — Meniscus
 
