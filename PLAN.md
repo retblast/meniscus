@@ -27,12 +27,13 @@ before resuming. A successful build alone cannot establish visual parity.
 | --- | --- | --- |
 | Repository | Published source | Initial history pushed to [GitHub](https://github.com/retblast/meniscus). Licensed under MIT (`LICENSE`). No release or consumer migration yet. |
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
-| GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 44 UI tests. Keep visual and behavioral evidence separate. |
+| GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 47 UI tests (`cargo fmt`, strict `clippy`, and headless `cargo test --workspace --locked` pass). Keep visual and behavioral evidence separate. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
 | Gallery | Parity passing | Default Cargo app since ad8bc92. All four pages pass `scripts/compare-gallery --page` with child-control probes on every page (0 geometry mismatches; pixel delta 0.36–0.89% of pixels, budget 2%). Smoke suite covers appearance switches, reset, toolbar, droplets, ghost selection and sliders. The `--dump` probe and per-page keyboard navigation are in place. |
 | NixOS | Packaged | Development shell, core check, reduced-motion lock and a packaged gallery (`nix build .#`, `nix run .#`) are available. The packaged binary passed the isolated smoke suite (private session bus, headless cage, no development `LD_LIBRARY_PATH`). `nix flake check` passes. |
 | Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
 | Design guide | Drafted | [docs/design-guide.md](docs/design-guide.md) and [README.md](README.md) document the public material/control APIs, invariants, typography, consumer `Cargo.toml` patch block, and `rshell`/`rterm` porting checklist. Verified in an isolated external consumer crate with a single `gpui-pre`, `gpui-pre-wgpu`, and `gpui-kit` resolution. |
+| CI | Configured | [.github/workflows/ci.yml](.github/workflows/ci.yml) runs `cargo fmt`, strict `clippy`, `meniscus-core` independence tests, headless workspace tests, and `nix flake check --no-update-lock-file` on push/PR to `main`. Not yet executed on a remote runner. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
 | Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |
 
