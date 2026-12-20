@@ -29,7 +29,7 @@ before resuming. A successful build alone cannot establish visual parity.
 | Design foundations | Implemented | 271149f and 9d42a69. Core tests cover colour, contrast, geometry, motion, preferences, policy and manifest validation. |
 | GPUI materials and controls | Extracted | 03d5c94. The workspace has 85 core and 44 UI tests. Keep visual and behavioral evidence separate. |
 | River pebble | Implemented | State test passed. Compare hover, press, focus and selection with the mock. |
-| Gallery | Parity passing | Default Cargo app since ad8bc92. All four pages pass `scripts/compare-gallery --page` (0 geometry mismatches; pixel delta 0.4–0.9% of pixels, budget 2%). Smoke suite covers appearance switches, reset, toolbar, droplets, ghost selection and sliders. The `--dump` probe and per-page keyboard navigation are in place. |
+| Gallery | Parity passing | Default Cargo app since ad8bc92. All four pages pass `scripts/compare-gallery --page` with child-control probes on every page (0 geometry mismatches; pixel delta 0.36–0.89% of pixels, budget 2%). Smoke suite covers appearance switches, reset, toolbar, droplets, ghost selection and sliders. The `--dump` probe and per-page keyboard navigation are in place. |
 | NixOS | Packaged | Development shell, core check, reduced-motion lock and a packaged gallery (`nix build .#`, `nix run .#`) are available. The packaged binary passed the isolated smoke suite (private session bus, headless cage, no development `LD_LIBRARY_PATH`). `nix flake check` passes. |
 | Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
 | Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
@@ -439,9 +439,10 @@ search when the catalogue grows beyond direct category navigation.
    configuration, home, sockets and session bus. Never use the owner's desktop.
 3. Record actual layout after the window settles. The gallery's `--dump` emits
    newline-delimited JSON with logical bounds, scale and demo values. The
-   current probe records selected groups. It omits entered text. Extend it to
-   child controls on each page, stable semantic roles, clipping, focus and
-   resolved style as needed. Keep output opt-in, bounded and free of private data.
+   probe covers child controls on all four pages (`Buttons`, `Inputs`,
+   `Materials`, `Type`). It omits entered text. Extend it to
+   stable semantic roles, clipping, focus and resolved style as needed. Keep
+   output opt-in, bounded and free of private data.
 4. Compare the same frame in both implementations. Require the same IDs,
    measured geometry and composited pixels. A missing control, unmatched state,
    stale capture or changed pixel is a failure. Compare focus, selection,

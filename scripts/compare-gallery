@@ -107,8 +107,22 @@ def compare(out, page):
     actual = frame["boxes"]
     required = {"frame", "title", "navigation", "caption", "examples", "paper",
                 "motion", "contrast", "transparency", "actions", "reset"}
-    if page == "Buttons":
-        required.update({"add", "pin", "close", "count", "droplets", "ghost", "toolbar"})
+    page_required = {
+        "Buttons": {"add", "pin", "close", "count", "droplets", "ghost", "toolbar"},
+        "Inputs": {"field", "volume-well", "volume-level", "steps-well"},
+        "Materials": {
+            "ambient-glass",
+            "frost-sample",
+            "paper-sample",
+            "dark-frost",
+            "accent-row",
+            "accent-ocean",
+            "accent-forest",
+            "accent-berry",
+        },
+        "Type": {"type-interface", "type-serif", "type-monospace", "type-emoji"},
+    }
+    required.update(page_required[page])
     if (set(expected) != required or frame["scale"] != 1 or frame["page"] != page
             or frame["volume"] != 65 or frame["steps"] != 4 or frame["action"] != "Ready"
             or any(frame[k] for k in ("count", "pinned", "motion", "contrast",

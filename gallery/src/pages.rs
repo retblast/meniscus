@@ -150,7 +150,13 @@ impl Gallery {
             )
     }
 
-    pub(super) fn inputs(&self, tokens: &Tokens, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn inputs(
+        &self,
+        probe: &Probe,
+        tokens: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let focused = self.sample.read(cx).focus_handle(cx).is_focused(window);
         let field = controls::field(ElementId::View(self.sample.entity_id()), focused, tokens)
             .w_full()
@@ -182,7 +188,11 @@ impl Gallery {
             },
             tokens,
         );
-        stack()
+        probe
+            .group(
+                stack(),
+                &["field", "volume-well", "volume-level", "steps-well"],
+            )
             .child(field)
             .child(
                 controls::level_well("volume-well", tokens)
@@ -207,7 +217,7 @@ impl Gallery {
             )
     }
 
-    pub(super) fn materials(&self, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
+    pub(super) fn materials(&self, probe: &Probe, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
         let (frost, ink, _) = materials::frost_palette(tokens);
         let (dark, light) = materials::dark_frost_palette(tokens);
         let surface = |name: &'static str, fill: Rgba, text: Rgba| {
@@ -218,7 +228,12 @@ impl Gallery {
                 .p_3()
                 .child(name)
         };
-        let mut colors = row().child("Accent");
+        let mut colors = probe
+            .group(
+                row(),
+                &["", "accent-ocean", "accent-forest", "accent-berry"],
+            )
+            .child("Accent");
         for (label, accent) in [
             ("Ocean", Color::from_rgb(53, 132, 228)),
             ("Forest", Color::from_rgb(33, 132, 85)),
@@ -250,7 +265,17 @@ impl Gallery {
                 }));
             colors = colors.child(controls::projective_press(button, tokens));
         }
-        stack()
+        probe
+            .group(
+                stack(),
+                &[
+                    "ambient-glass",
+                    "frost-sample",
+                    "paper-sample",
+                    "dark-frost",
+                    "accent-row",
+                ],
+            )
             .child(surface(
                 "Ambient glass",
                 materials::bar_background(tokens),
@@ -262,10 +287,19 @@ impl Gallery {
             .child(colors)
     }
 
-    pub(super) fn typography(&self, tokens: &Tokens, cx: &App) -> Div {
+    pub(super) fn typography(&self, probe: &Probe, tokens: &Tokens, cx: &App) -> Div {
         let families = cx.global::<meniscus_ui::fonts::Families>();
         let text = self.sample.read(cx).value();
-        let mut card = materials::paper_card(tokens)
+        let mut card = probe
+            .group(
+                materials::paper_card(tokens),
+                &[
+                    "type-interface",
+                    "type-serif",
+                    "type-monospace",
+                    "type-emoji",
+                ],
+            )
             .p_4()
             .flex()
             .flex_col()

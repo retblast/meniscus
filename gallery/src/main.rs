@@ -96,9 +96,9 @@ impl Render for Gallery {
         }
         let examples = match self.demo.page {
             Page::Buttons => self.buttons(&probe, &tokens, cx),
-            Page::Inputs => self.inputs(&tokens, window, cx),
-            Page::Materials => self.materials(&tokens, cx),
-            Page::Type => self.typography(&tokens, cx),
+            Page::Inputs => self.inputs(&probe, &tokens, window, cx),
+            Page::Materials => self.materials(&probe, &tokens, cx),
+            Page::Type => self.typography(&probe, &tokens, cx),
         };
         let mut options = probe
             .group(div(), &["motion", "contrast", "transparency"])

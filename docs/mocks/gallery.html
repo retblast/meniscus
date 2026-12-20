@@ -105,7 +105,10 @@ nav [aria-pressed=true] {background:white;color:#175081;font-weight:600}
 .primary {background:#dae9fb;color:#1769b2}
 .danger {background:#f6dbe0;color:#781c2d}
 input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
-.swatch {width:22px;height:22px;border-radius:50%}
+.swatch {width:14px;height:14px;border-radius:50%;flex:none}
+#accent-row {justify-content:flex-start}
+#accent-row button {font-size:12px;border:1px solid transparent}
+#accent-row button[aria-pressed=true] {font-weight:700}
 </style>
 <body>
 <main id="frame">
@@ -122,18 +125,18 @@ input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
 <div class="line" id="droplets"><div class="line"><button class="pill">Preview</button><button class="pill primary">Apply</button><button class="pill danger">Remove</button></div><span>Ready</span></div>
 <div class="line" id="ghost"><button>Show details</button><span>Ghost button</span></div></div>
 <div class="page" data-page hidden>
-<div class="field"><input type="text" aria-label="Sample text" placeholder="Type a sample for the Type page"></div>
-<div class="well"><div class="well-line"><span>Volume</span><span class="out">65%</span></div><input type="range" value="65" aria-label="Volume"></div>
-<div class="level"><div class="fill" style="width:65%"></div></div>
-<div class="well"><div class="well-line"><span>Steps</span><span class="out">4 / 8</span></div><input type="range" min="1" max="8" value="4" aria-label="Steps"></div>
+<div class="field" id="field"><input type="text" aria-label="Sample text" placeholder="Type a sample for the Type page"></div>
+<div class="well" id="volume-well"><div class="well-line"><span>Volume</span><span class="out">65%</span></div><input type="range" value="65" aria-label="Volume"></div>
+<div class="level" id="volume-level"><div class="fill" style="width:65%"></div></div>
+<div class="well" id="steps-well"><div class="well-line"><span>Steps</span><span class="out">4 / 8</span></div><input type="range" min="1" max="8" value="4" aria-label="Steps"></div>
 </div>
 <div class="page" data-page hidden>
-<div class="sample">Ambient glass</div><div class="sample">Frost</div>
-<section>Paper</section><div class="sample" style="background:#203640;color:white">Dark frost</div>
-<div class="line">Accent<button>Ocean</button><button>Forest</button><button>Berry</button></div>
+<div class="sample" id="ambient-glass">Ambient glass</div><div class="sample" id="frost-sample">Frost</div>
+<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:#203640;color:white">Dark frost</div>
+<div class="line" id="accent-row">Accent<button id="accent-ocean" aria-pressed="true"><span class="swatch" style="background:#3584e4"></span>Ocean</button><button id="accent-forest" aria-pressed="false"><span class="swatch" style="background:#218455"></span>Forest</button><button id="accent-berry" aria-pressed="false"><span class="swatch" style="background:#ac376b"></span>Berry</button></div>
 </div>
 <div class="page" data-page hidden><section>
-<div>Interface</div><div style="font-family:serif">Serif</div><div style="font-family:monospace">Monospace</div><div style="font-family:emoji">Emoji</div>
+<div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
 </section></div></div>
 <section id="paper"><h2>Appearance</h2>
 <div class="options">
@@ -185,7 +188,11 @@ for (const slider of document.querySelectorAll("input[type=range]")) slider.onin
     well.querySelector(".out").textContent=slider.max==="100"?slider.value+"%":slider.value+" / "+slider.max;
     if(slider.max==="100") document.querySelector(".level .fill").style.width=slider.value+"%";
 };
-pages[2].querySelectorAll("button").forEach((b,i)=>b.onclick=()=>document.body.style.setProperty("--a",["#3584e4","#218455","#ac376b"][i]));
+const accents = [...pages[2].querySelectorAll("button")];
+accents.forEach((b,i)=>b.onclick=()=>{
+    accents.forEach((entry,n)=>entry.setAttribute("aria-pressed",String(n===i)));
+    document.body.style.setProperty("--a",["#3584e4","#218455","#ac376b"][i]);
+});
 const sample = document.querySelector("input[type=text]");
 const roles = [...pages[3].querySelectorAll("section div")].map(el=>[el,el.textContent]);
 sample.oninput=()=>roles.forEach(([el,name])=>el.textContent=name+"   "+(name==="Emoji"?"🌊  🌙  🌿  🎨":sample.value||"The quick brown fox 0123"));
