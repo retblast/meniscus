@@ -1,6 +1,6 @@
 //! Resolve system policy without overwriting the user's saved preferences.
 use crate::theme::Preferences;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const SYSTEM_POLICY: &str = "/etc/meniscus/policy.json";
 pub const REDUCED_MOTION_OPTION: &str = "programs.meniscus.reducedMotion";
@@ -72,6 +72,61 @@ pub fn resolve_bool(
         value: built_in,
         source: Source::BuiltIn,
         option: None,
+    }
+}
+
+/// Sparse user-owned preference overlay. Only keys set by the user are stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferenceOverlay {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reduced_motion: Option<bool>,
+}
+
+impl PreferenceOverlay {
+    /// Load a sparse overlay file. A missing file produces an empty overlay.
+    pub fn load(path: &std::path::Path) -> std::io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Save the sparse overlay atomically via a sibling temp file and rename.
+    pub fn save_atomic(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(self)?;
+        let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Resolve `reduced_motion` across enforced policy, preview, user overlay,
+    /// managed default, and built-in fallback.
+    pub fn resolve_reduced_motion(
+        &self,
+        policy: &Policy,
+        preview: Option<bool>,
+        managed_default: Option<bool>,
+        built_in: bool,
+    ) -> Resolved<bool> {
+        resolve_bool(
+            policy.reduced_motion,
+            preview,
+            self.reduced_motion,
+            managed_default,
+            built_in,
+            REDUCED_MOTION_OPTION,
+        )
+    }
+
+    /// Clear only the user's `reduced_motion` override so it reverts to the
+    /// newest managed default or built-in fallback.
+    pub fn revert_reduced_motion(&mut self) {
+        self.reduced_motion = None;
     }
 }
 
@@ -194,5 +249,49 @@ mod tests {
         assert_eq!(r.source, Source::BuiltIn);
         assert_eq!(r.option, None);
         assert!(r.editable());
+    }
+
+    #[test]
+    fn test_policy_overlay_round_trip_and_revert() -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("meniscus-overlay-test-{}", std::process::id()));
+        let path = dir.join("overlay.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Missing file loads as empty overlay.
+        assert_eq!(
+            PreferenceOverlay::load(&path)?,
+            PreferenceOverlay::default()
+        );
+
+        let mut overlay = PreferenceOverlay {
+            reduced_motion: Some(false),
+        };
+        overlay.save_atomic(&path)?;
+        let loaded = PreferenceOverlay::load(&path)?;
+        assert_eq!(loaded, overlay);
+
+        // Overlay overrides managed default until reverted.
+        let open = Policy::default();
+        let r = loaded.resolve_reduced_motion(&open, None, Some(true), false);
+        assert!(!r.value);
+        assert_eq!(r.source, Source::UserOverride);
+
+        // Enforced policy wins over overlay and preview.
+        let locked: Policy = serde_json::from_str(r#"{"reducedMotion":true}"#)?;
+        let r = loaded.resolve_reduced_motion(&locked, Some(false), Some(false), false);
+        assert!(r.value);
+        assert_eq!(r.source, Source::EnforcedPolicy);
+        assert!(!r.editable());
+
+        // Reverting reveals the newest managed default.
+        overlay.revert_reduced_motion();
+        assert_eq!(overlay.reduced_motion, None);
+        let r = overlay.resolve_reduced_motion(&open, None, Some(true), false);
+        assert!(r.value);
+        assert_eq!(r.source, Source::ManagedDefault);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }
