@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the gallery's HTML and GPUI pages at 1280 by 720, scale 1."""
+"""Compare the gallery's HTML and GPUI pages at a configurable viewport and scale."""
 import argparse
 import json
 import os
@@ -47,7 +47,7 @@ class Reference(HTMLParser):
             self.reading = False
 
 
-def capture(root, out, page):
+def capture(root, out, page, width=1280, height=720, scale=1.0):
     chrome = next((shutil.which(name) for name in ("chromium", "google-chrome")
                    if shutil.which(name)), None)
     if not chrome:
@@ -61,7 +61,8 @@ def capture(root, out, page):
         browser = subprocess.run([
             chrome, "--headless", "--disable-gpu", "--no-first-run",
             "--disable-background-networking", "--user-data-dir=" + tmp + "/profile",
-            "--window-size=1280,720", "--force-device-scale-factor=1", "--hide-scrollbars",
+            f"--window-size={width},{height}",
+            f"--force-device-scale-factor={scale:g}", "--hide-scrollbars",
             "--dump-dom", "--screenshot=" + str(out / "html.png"),
             (root / "docs/mocks/gallery.html").as_uri() + "?page=" + page + "#dump"
         ], env=env, check=True, capture_output=True, text=True, timeout=45)
@@ -101,7 +102,7 @@ def capture(root, out, page):
             env=env, check=True, timeout=30, start_new_session=True)
 
 
-def compare(out, page):
+def compare(out, page, scale=1.0):
     expected = json.loads((out / "html.json").read_text())
     frame = json.loads((out / "native.jsonl").read_text().splitlines()[-1])
     actual = frame["boxes"]
@@ -123,7 +124,7 @@ def compare(out, page):
         "Type": {"type-interface", "type-serif", "type-monospace", "type-emoji"},
     }
     required.update(page_required[page])
-    if (set(expected) != required or frame["scale"] != 1 or frame["page"] != page
+    if (set(expected) != required or abs(frame["scale"] - scale) > 1e-3 or frame["page"] != page
             or frame["volume"] != 65 or frame["steps"] != 4 or frame["action"] != "Ready"
             or any(frame[k] for k in ("count", "pinned", "motion", "contrast",
                                      "transparency", "details"))):
@@ -156,6 +157,9 @@ def compare(out, page):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--page", choices=PAGES, default="Buttons")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--scale", type=float, default=1.0)
     parser.add_argument("--compare-only", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
     args = parser.parse_args()
@@ -164,12 +168,19 @@ if __name__ == "__main__":
         output = output / args.page.lower()
     output.mkdir(parents=True, exist_ok=True)
     if args.compare_only:
-        sys.exit(compare(output, args.page))
+        sys.exit(compare(output, args.page, scale=args.scale))
     # Compare fresh files before replacing evidence from a previous capture.
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         staged = Path(tmp)
-        capture(Path(__file__).resolve().parents[1], staged, args.page)
-        status = compare(staged, args.page)
+        capture(
+            Path(__file__).resolve().parents[1],
+            staged,
+            args.page,
+            width=args.width,
+            height=args.height,
+            scale=args.scale,
+        )
+        status = compare(staged, args.page, scale=args.scale)
         for artifact in staged.iterdir():
             artifact.replace(output / artifact.name)
         sys.exit(status)
