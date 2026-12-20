@@ -58,6 +58,26 @@ Rules:
 | Text field | Single-line editable input | `controls::field` | Inputs |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
 | Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
+| Tab / coupled panel | Tab strip items linked to their content panel | `tab::TabPress`, `tab::tab_item`, `tab::tab_panel` | — |
+
+### Tabs (coupled press & close isolation)
+- **Coupled press:** Create one `tab::TabPress::default()` handle per tab and
+  pass clones to both `tab::tab_item` and its paired `tab::tab_panel`. Pressing
+  or dragging anywhere on the tab face recedes and tilts the tab from the
+  pointer's interaction point and drives a shallower coupled projection on the
+  panel (`tab::panel_press_params`).
+- **Close isolation:** When `on_close` is provided, the inner close (`×`) button
+  gets its own `Role::Button`, accessible label, and stable id
+  (`"{tab_id}-close"`). It blocks the tab's press via `block_panel_press` and
+  stops propagation on left `mouse_down` and `click`, so closing a tab never
+  selects it or depresses the tab or its panel.
+- **Accessibility & motion:** `tab_item` sets `Role::Tab`, `aria_label`,
+  `aria_toggled`, `focusable`, `tab_index(0)`, and `controls::focus_ring`.
+  Both `tab_item` and `tab_panel` skip projective warping when `reduced_motion`
+  or `high_contrast` is enabled while keeping layout and hit targets unchanged.
+- **Downstream usage (`rterm`, `rcode`):** Store a `TabPress` alongside each
+  tab model entry, render the tab strip entry with `tab::tab_item`, and wrap the
+  active tab's content view with `tab::tab_panel(&content, &tab.press, &tokens)`.
 
 ### Control invariants
 - **River pebble vs. Droplet:** River pebble (`pebble::button`) is clear at rest

@@ -1,0 +1,194 @@
+//! Shared tab item and coupled content-panel press component.
+//!
+//! Pressing a tab item recedes and tilts the tab from the pointer's
+//! interaction point and mirrors that live [`PressVisual`] into its linked
+//! [`TabPress`] handle so the paired [`tab_panel`] responds with a shallower
+//! coupled projection. An optional close button inside the tab is hit-test
+//! isolated so clicking or pressing it never selects or depresses the tab or
+//! its panel.
+use super::Tokens;
+use super::controls::{
+    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, focus_ring, projected_content,
+};
+use gpui_kit::{
+    App, ClickEvent, ElementId, MouseButton, Role, SharedString, Window, div, prelude::*, px,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Shared live press state linking a [`tab_item`] to its paired [`tab_panel`].
+#[derive(Clone, Default)]
+pub struct TabPress(pub(super) Rc<Cell<PressVisual>>);
+
+impl TabPress {
+    /// Returns the latest live press visual recorded by the linked tab.
+    pub fn visual(&self) -> PressVisual {
+        self.0.get()
+    }
+}
+
+/// Callback invoked when a tab's optional close button is activated.
+pub type TabCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Computes the shallow `(panel_depth, panel_tilt)` used by [`tab_panel`] for
+/// coupled projective press feedback.
+pub fn panel_press_params(tokens: &Tokens) -> (f32, f32) {
+    let panel_depth = tokens.controls.lighting.panel_press_offset;
+    let panel_tilt = panel_depth
+        / tokens
+            .controls
+            .lighting
+            .press_offset
+            .max(panel_depth)
+            .max(1.);
+    (panel_depth, panel_tilt)
+}
+
+/// Returns `Some(visual)` only when the tab press is active (`amount > 0.`).
+pub fn coupled_visual(visual: PressVisual) -> Option<PressVisual> {
+    (visual.amount > 0.).then_some(visual)
+}
+
+/// Renders a tab item whose entire face is the select and press target.
+///
+/// Pressing or dragging anywhere on the tab except the optional close button
+/// recedes and tilts the tab from the pointer's interaction point and updates
+/// `press` so the paired [`tab_panel`] follows with a shallow coupled press.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public tab constructor keeps all required accessibility and isolation parameters explicit"
+)]
+pub fn tab_item(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    selected: bool,
+    press: TabPress,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: Option<TabCloseHandler>,
+    close_label: impl Into<SharedString>,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let tab_id: SharedString = id.into();
+    let close_id = SharedString::from(format!("{tab_id}-close"));
+    let close_label: SharedString = close_label.into();
+    let radius = tokens.radii.button;
+    let pressure = Pressure::projective(tokens);
+    let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let close_size = tokens.controls.target.min(24.);
+
+    let mut tab = div()
+        .id(ElementId::from(tab_id))
+        .role(Role::Tab)
+        .aria_label(label)
+        .aria_toggled(if selected {
+            gpui_kit::Toggled::True
+        } else {
+            gpui_kit::Toggled::False
+        })
+        .relative()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(radius))
+        .min_h(px(tokens.controls.target))
+        .px_2()
+        .focusable()
+        .tab_index(0)
+        .capture_any_mouse_down(|_, _, cx| {
+            cx.default_global::<ButtonLightFocus>().control_down = false;
+        })
+        .on_click(on_select);
+
+    tab = pressure
+        .track_where(tab, false, |_, _, cx| {
+            !cx.default_global::<ButtonLightFocus>().control_down
+        })
+        .child(pressure.shade(radius, tokens, Some(press.0), None))
+        .child(content);
+
+    if let Some(on_close) = on_close {
+        let close = div()
+            .id(ElementId::from(close_id))
+            .role(Role::Button)
+            .aria_label(close_label)
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_w(px(close_size))
+            .min_h(px(close_size))
+            .rounded(px(radius))
+            .focusable()
+            .tab_index(0)
+            .child("×")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = true;
+                cx.stop_propagation();
+            })
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_close(event, window, cx);
+            });
+        let close = focus_ring(close, radius, tokens);
+        tab = tab.child(close);
+    }
+
+    let tab = focus_ring(tab, radius, tokens);
+    projected_content(tab, pressure.projection(tokens, padding))
+}
+
+/// Wraps a tab's content panel with a shallow coupled [`ProjectedPressure`]
+/// driven by the linked tab's [`TabPress`] handle.
+///
+/// Projective warping is skipped when `reduced_motion` or `high_contrast` is
+/// enabled, while layout and hit targets remain unchanged.
+pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -> impl IntoElement {
+    let (depth, tilt) = panel_press_params(tokens);
+    let progress = press.0.clone();
+    let prefs = tokens.preferences();
+    projected_content(
+        content,
+        (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
+            pose: Box::new(move || progress.get()),
+            depth,
+            tilt,
+            padding: px(0.),
+            face: None,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tab_press_default_is_idle() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let press = TabPress::default();
+        assert_eq!(press.visual().amount, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_tab_panel_press_params_bounded() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let tokens = Tokens::default();
+        let (depth, tilt) = panel_press_params(&tokens);
+        assert!(depth <= tokens.controls.lighting.press_offset);
+        assert!((0. ..=1.).contains(&tilt));
+        Ok(())
+    }
+
+    #[test]
+    fn test_tab_coupled_visual_idle_and_active()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let idle = PressVisual::default();
+        assert!(coupled_visual(idle).is_none());
+
+        let mut active = PressVisual::default();
+        active.amount = 0.5;
+        let result = coupled_visual(active).ok_or("expected active visual")?;
+        assert_eq!(result.amount, 0.5);
+        Ok(())
+    }
+}

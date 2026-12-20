@@ -1608,14 +1608,14 @@ impl PressVisual {
     }
 }
 
-struct ThumbPaint {
+pub(super) struct ThumbPaint {
     body: Background,
     edge: Rgba,
     resting: BoxShadow,
     down: BoxShadow,
 }
 
-struct Pressure {
+pub(super) struct Pressure {
     state: Rc<RefCell<Option<Rc<Cell<PressureState>>>>>,
     duration: Duration,
     ease: CubicBezier,
@@ -1711,14 +1711,14 @@ impl Pressure {
         }
     }
 
-    fn projective(tokens: &Tokens) -> Self {
+    pub(super) fn projective(tokens: &Tokens) -> Self {
         Self {
             recess_in_paint: false,
             ..Self::new(tokens)
         }
     }
 
-    fn projection(&self, tokens: &Tokens, padding: Pixels) -> Option<ProjectedPressure> {
+    pub(super) fn projection(&self, tokens: &Tokens, padding: Pixels) -> Option<ProjectedPressure> {
         let state = self.state.clone();
         let duration = self.duration;
         let ease = self.ease;
@@ -1749,7 +1749,7 @@ impl Pressure {
         self.track_where(control, true, |_, _, _| true)
     }
 
-    fn track_where(
+    pub(super) fn track_where(
         &self,
         control: Stateful<Div>,
         is_control: bool,
@@ -1801,7 +1801,7 @@ impl Pressure {
         self.shade(size / 2., tokens, None, Some(thumb))
     }
 
-    fn shade(
+    pub(super) fn shade(
         &self,
         radius: f32,
         tokens: &Tokens,
@@ -2047,15 +2047,15 @@ struct RecessedContent<F> {
     projection: Option<ProjectedPressure>,
 }
 
-struct ProjectedPressure {
-    pose: Box<dyn Fn() -> PressVisual>,
-    depth: f32,
-    tilt: f32,
-    padding: Pixels,
-    face: Option<Bounds<Pixels>>,
+pub(super) struct ProjectedPressure {
+    pub(super) pose: Box<dyn Fn() -> PressVisual>,
+    pub(super) depth: f32,
+    pub(super) tilt: f32,
+    pub(super) padding: Pixels,
+    pub(super) face: Option<Bounds<Pixels>>,
 }
 
-fn projected_content(
+pub(super) fn projected_content(
     child: impl IntoElement,
     effect: Option<ProjectedPressure>,
 ) -> impl IntoElement {
@@ -2209,8 +2209,8 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
 }
 
 #[derive(Default)]
-struct ButtonLightFocus {
-    control_down: bool,
+pub(super) struct ButtonLightFocus {
+    pub(super) control_down: bool,
     projective: bool,
     hover: Option<(AnyWindowHandle, Weak<Cell<HoverFade>>, Duration)>,
     press: Option<(AnyWindowHandle, Point<Pixels>)>,
