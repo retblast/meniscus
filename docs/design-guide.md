@@ -1,0 +1,108 @@
+# Meniscus Design Guide
+
+This guide maps adopted design rules to the real public APIs in
+`meniscus-core` and `meniscus-ui`. Use it when building or porting an R-suite
+application (`rshell`, `rterm`, and future apps).
+
+For full architecture and backlog context, see [PLAN.md](../PLAN.md). For font
+roles, see [typography.md](typography.md).
+
+## 1. Snapshot and preferences
+
+Build each surface from one resolved `Tokens` snapshot. Do not read files,
+query Fontconfig, or sample wallpaper inside a render callback.
+
+```rust
+use meniscus_core::theme::{Meniscus, Preferences, Tokens};
+
+let tokens = Tokens::new(Meniscus::default(), Preferences::default());
+```
+
+- Resolve a new snapshot when preferences or backdrop inputs change.
+- Use ink roles from the same material call that produced the background.
+- Load `tokens.toml` overrides with `meniscus_core::theme::manifest`. Keep the
+  last valid snapshot on malformed input.
+- Respect `reduced_motion`, `high_contrast`, and `reduced_transparency` via
+  `Preferences`. All three preserve the underlying action.
+- On NixOS, `meniscus_core::policy::Policy` reads `/etc/meniscus/policy.json`
+  for `programs.meniscus.reducedMotion`. Hosts opt into applying it.
+
+## 2. Materials
+
+| Material | Use | API (`meniscus_ui::materials`) | Gallery page |
+| --- | --- | --- | --- |
+| Ambient glass | Persistent bars and status chrome | `bar_background`, `bar_edge`, `bar_inks`, `glass_window_background` | Materials, Buttons |
+| Frost | Temporary panels, menus, popovers | `frost_palette`, `set_frost_backdrop`, `FrostDepth` | Materials |
+| Paper | Sustained reading, editing, settings cards | `paper_card` | Materials, Inputs, Type |
+| Dark frost | High-contrast dark overlays and OSDs | `dark_frost_palette` | Materials |
+| Utility | Neutral/accented helper buttons on light surfaces | `projective_control`, `resolve_style` | Materials |
+
+Rules:
+- Body text must meet `MIN_TEXT_CONTRAST` (4.5:1). Meaningful marks must meet
+  `MIN_MARK_CONTRAST` (3.0:1). Use `core::theme::contrast` to compute readable
+  opacity over a backdrop range instead of hard-coding alpha.
+- When `reduced_transparency` is enabled, `resolve_style` switches to opaque
+  fallback fills automatically.
+- `high_contrast` replaces subtle edges with explicit borders.
+- Never replace a terminal's ANSI/VT content palette with a chrome accent.
+
+## 3. Controls
+
+| Control | Use | API | Gallery page |
+| --- | --- | --- | --- |
+| River pebble | Toolbar, new-tab, and footer tool buttons | `pebble::button` | Buttons |
+| Droplet | Primary, neutral, and destructive actions | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` | Buttons, footer |
+| Ghost | Quiet secondary action clear at rest | `controls::ghost`, `controls::projective_ghost` | Buttons |
+| Segmented group | Small exclusive view or mode switch | `controls::segmented` | Header nav |
+| Toggle / switch | Persistent boolean preference | `controls::switch`, `controls::projective_toggle`, `controls::toggled` | Appearance |
+| Text field | Single-line editable input | `controls::field` | Inputs |
+| Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
+| Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
+
+### Control invariants
+- **River pebble vs. Droplet:** River pebble (`pebble::button`) is clear at rest
+  with inset selection and accent-tinted hover/press light. Use it for toolbar
+  and footer tools. Droplet (`controls::droplet_button`) is a filled pill with
+  `Tone::Neutral`, `Tone::Accent`, or `Tone::Danger`. Use it for primary or
+  destructive actions.
+- **Stable hit target:** Pressure transforms the projected face inside its
+  outer bounds. A press must not shrink or shift the hit target, and must not
+  move the parent surface.
+- **Focus vs. selection:** Keep keyboard focus rings (`controls::focus_ring`,
+  `controls::droplet_focus`) visually distinct from selected state. Reserve
+  room for the outermost ring with `controls::ring_room` near clipped edges.
+- **Accessibility:** Give every interactive control a `Role`, an accessible
+  label, and state (`aria_toggled` via `controls::toggled`, or disabled state).
+- **Reduced motion:** Stop transitions and projective tilt when
+  `Preferences::reduced_motion` is true. Keep the click/key action identical.
+- **Idle cost:** Do not request animation frames at rest.
+
+## 4. Typography
+
+Resolve the four system roles once at startup using
+`meniscus_ui::fonts::FontPreferences::default().resolve_fontconfig()` and store
+the result with `cx.set_global(families)`.
+
+- Read the interface font with `materials::ui_font(cx)`.
+- Use `materials::tabular_numbers()` for changing readouts such as percentages,
+  counts, and slider values.
+- See [typography.md](typography.md) for content-font override rules in
+  terminals, editors, and browsers.
+
+## 5. Porting checklist for `rshell` and `rterm`
+
+Before migrating a component in a consuming app:
+
+1. **Keep domain ownership in the app.**
+   - `rshell` keeps compositor IPC, output selection, wallpaper sampling,
+     layer-surface blur/input regions, socket CLI, and settings persistence.
+   - `rterm` keeps VT/ANSI colors, PTY lifecycle, cell metrics, pane layout,
+     keybindings, selection, and scrollback.
+2. **Add the matching GPUI `[patch.crates-io]` block** in the consumer's root
+   `Cargo.toml` (see [README.md](../README.md#using-meniscus-in-another-crate)).
+   Verify there is only one `gpui-pre` version in `cargo tree -d -p gpui-pre`.
+3. **Replace one control family at a time.** Do not copy `controls.rs`,
+   `materials.rs`, or `pebble.rs` back into the app.
+4. **Match existing tests and captures.** Compare before/after screenshots at
+   1×, 4/3× (`1920 × 1200`), and 5/3× (`2560 × 1600`) in an isolated headless
+   session before deleting the old implementation.

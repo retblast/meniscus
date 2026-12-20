@@ -32,7 +32,7 @@ before resuming. A successful build alone cannot establish visual parity.
 | Gallery | Parity passing | Default Cargo app since ad8bc92. All four pages pass `scripts/compare-gallery --page` with child-control probes on every page (0 geometry mismatches; pixel delta 0.36–0.89% of pixels, budget 2%). Smoke suite covers appearance switches, reset, toolbar, droplets, ghost selection and sliders. The `--dump` probe and per-page keyboard navigation are in place. |
 | NixOS | Packaged | Development shell, core check, reduced-motion lock and a packaged gallery (`nix build .#`, `nix run .#`) are available. The packaged binary passed the isolated smoke suite (private session bus, headless cage, no development `LD_LIBRARY_PATH`). `nix flake check` passes. |
 | Typography | Implemented in gallery | [Role rules](docs/typography.md). Fontconfig resolves all four roles. Shell preference UI and live propagation remain deferred. |
-| Design guide | Planned | Reconcile the two source documents, record adopted rules and link each control to its tests and gallery example. |
+| Design guide | Drafted | [docs/design-guide.md](docs/design-guide.md) and [README.md](README.md) document the public material/control APIs, invariants, typography, consumer `Cargo.toml` patch block, and `rshell`/`rterm` porting checklist. Verified in an isolated external consumer crate with a single `gpui-pre`, `gpui-pre-wgpu`, and `gpui-kit` resolution. |
 | Application adoption | Deferred | Migrate rshell and rterm separately after the library stabilizes and the owner requests integration. |
 | Preference overlays | Deferred until last | Define file ownership, precedence and rollback before adding UI or persistence. |
 
