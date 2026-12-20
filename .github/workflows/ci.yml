@@ -30,5 +30,7 @@ jobs:
           env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
             -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS \
             nix develop --command cargo test --workspace --locked
+      - name: Check rustdoc
+        run: env RUSTDOCFLAGS="-D warnings" nix develop --command cargo doc --workspace --no-deps --locked
       - name: Run Nix flake check
         run: nix flake check --no-update-lock-file
