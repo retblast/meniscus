@@ -47,7 +47,7 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
     grim "$HOME/Actions.png"
     key_sequence Tab Tab Tab Tab Return
     key_sequence Tab Tab Return
-    key_sequence Tab Tab Tab Tab Right Tab End
+    key_sequence Tab Tab Tab Right Tab End
     grim "$HOME/Levels.png"
     kill -0 "$pid"
     touch "$HOME/complete"
