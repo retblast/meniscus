@@ -89,6 +89,8 @@ pub fn tab_item(
         .relative()
         .flex()
         .items_center()
+        .min_w_0()
+        .overflow_hidden()
         .gap_2()
         .rounded(px(radius))
         .min_h(px(tokens.controls.target))
@@ -156,6 +158,53 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
             face: None,
         }),
     )
+}
+
+/// Ellipsized tab label that shrinks and clips inside its parent tab.
+pub fn tab_label(text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(text.into())
+}
+
+/// Horizontal tab strip with overflow clipping and an isolated empty drag spacer.
+///
+/// `on_drag_start` is attached only to the empty spacer `div().flex_1().min_w_0()`,
+/// never to an overlay behind the tabs, so dragging a tab cannot move the window.
+pub fn tab_strip(
+    id: impl Into<SharedString>,
+    tabs: impl IntoElement,
+    trailing: Option<gpui::AnyElement>,
+    on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let mut row = div()
+        .id(ElementId::from(id.into()))
+        .flex()
+        .items_center()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .overflow_hidden()
+                .child(tabs),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .on_mouse_down(MouseButton::Left, on_drag_start),
+        );
+    if let Some(trailing) = trailing {
+        row = row.child(trailing);
+    }
+    row
 }
 
 #[cfg(test)]
