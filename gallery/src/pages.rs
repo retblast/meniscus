@@ -165,6 +165,9 @@ impl Gallery {
         };
         let field = controls::field("sample-input".into(), focused, tokens)
             .w_full()
+            .h(px(34.))
+            .flex()
+            .items_center()
             .track_focus(&self.sample_focus)
             .child(div().w_full().child(display));
         let entity = cx.weak_entity();
