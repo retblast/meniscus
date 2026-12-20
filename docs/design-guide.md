@@ -126,3 +126,31 @@ Before migrating a component in a consuming app:
 4. **Match existing tests and captures.** Compare before/after screenshots at
    1×, 4/3× (`1920 × 1200`), and 5/3× (`2560 × 1600`) in an isolated headless
    session before deleting the old implementation.
+
+## Shared primitives and compositor tags
+
+Use the shared primitives in `meniscus-ui` instead of local copies:
+
+- **Buttons (`meniscus_ui::button`):** `button` and `icon_button` wrap
+  `controls::projective_ghost` and `controls::projective_press` so header,
+  toolbar, and statusbar buttons share the same focus ring, lighting, tilt, and
+  press physics.
+- **Tabs (`meniscus_ui::tab`):** `tab_item` clips its own content with
+  `.min_w_0().overflow_hidden()`. `tab_label` ellipsizes overflowing text.
+  `tab_strip` clips the strip and attaches `on_drag_start` only to the empty
+  spacer `div().flex_1().min_w_0()`, never to an overlay behind the tabs.
+- **Emerging frost panels (`meniscus_ui::panel`):** `frost_panel` keeps the
+  same resolved translucent frost RGB throughout `0.0..=1.0` via
+  `emerge_frost_fill` and clips content with `.overflow_hidden()`. Under
+  `reduced_motion`, `emerge_progress` snaps to `1.0`.
+- **Compositor blur tags (`meniscus_core::theme::SurfaceTag`):** Attach a
+  stable role tag (`None`, `Glass`, `Frost`, `DarkFrost`, `Paper`) instead of
+  hand-rolling blur per widget. `as_str()` returns the wire identifier
+  (`"none"`, `"glass"`, `"frost"`, `"dark-frost"`, `"paper"`).
+  `effective(preferences)` downgrades blur tags to `SurfaceTag::None` when
+  `reduced_transparency` or `power_saver` is enabled.
+- **Layered preference overlay (`meniscus_core::policy::PreferenceOverlay`):**
+  Resolve boolean preferences in order `EnforcedPolicy > Preview > UserOverride
+  > ManagedDefault > BuiltIn`. Store only user overrides in a sparse JSON file
+  with `save_atomic`. Call `revert_reduced_motion` to fall back to the newest
+  managed default or built-in value.
