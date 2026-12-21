@@ -1,15 +1,15 @@
 //! Shared tab item and coupled content-panel press component.
 //!
-//! Pressing a tab item recedes and tilts the tab from the pointer's
-//! interaction point and mirrors that live [`PressVisual`] into its linked
-//! [`TabPress`] handle so the paired [`tab_panel`] responds with a shallower
-//! coupled projection. An optional close button inside the tab is hit-test
-//! isolated so clicking or pressing it never selects or depresses the tab or
-//! its panel.
-use super::Tokens;
+//! Pressing a tab item recedes and tilts the tab and its paired [`tab_panel`]
+//! together using the same [`TabPress`] handle and `(depth, tilt)` plane, so
+//! the tab ear and content panel move visually as one folder sheet. An optional
+//! close button inside the tab is hit-test isolated so clicking or pressing it
+//! never selects or depresses the tab or its panel.
 use super::controls::{
-    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, focus_ring, projected_content,
+    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, focus_ring, ghost_style,
+    projected_content,
 };
+use super::{ControlState, Tokens};
 use gpui::{
     App, ClickEvent, ElementId, MouseButton, Role, SharedString, Window, div, prelude::*, px,
 };
@@ -76,6 +76,10 @@ pub fn tab_item(
     let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
     let close_size = tokens.controls.target.min(24.);
+    let (close_hover_bg, _, _) = ghost_style(ControlState::Hovered, tokens);
+    let tab_progress = press.0.clone();
+    let (depth, tilt) = panel_press_params(tokens);
+    let prefs = tokens.preferences();
 
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -120,6 +124,7 @@ pub fn tab_item(
             .min_w(px(close_size))
             .min_h(px(close_size))
             .rounded(px(radius))
+            .hover(move |style| style.bg(close_hover_bg))
             .focusable()
             .tab_index(0)
             .child("×")
@@ -136,7 +141,16 @@ pub fn tab_item(
     }
 
     let tab = focus_ring(tab, radius, tokens);
-    projected_content(tab, pressure.projection(tokens, padding))
+    projected_content(
+        tab,
+        (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
+            pose: Box::new(move || tab_progress.get()),
+            depth,
+            tilt,
+            padding,
+            face: None,
+        }),
+    )
 }
 
 /// Wraps a tab's content panel with a shallow coupled `ProjectedPressure`
