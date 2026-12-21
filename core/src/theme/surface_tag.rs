@@ -48,6 +48,41 @@ impl SurfaceTag {
             self
         }
     }
+
+    /// Recommended bevel refraction and chromatic fringe parameters for this role.
+    ///
+    /// Both values drop to `0.0` for opaque roles or under `reduced_transparency`
+    /// and `power_saver`.
+    pub fn optics(self, preferences: Preferences) -> SurfaceOptics {
+        match self.effective(preferences) {
+            Self::Glass => SurfaceOptics {
+                refraction_px: 18.0,
+                chromatic_fringe: 0.28,
+            },
+            Self::Frost | Self::DarkFrost => SurfaceOptics {
+                refraction_px: 6.0,
+                chromatic_fringe: 0.12,
+            },
+            Self::None | Self::Paper => SurfaceOptics::NONE,
+        }
+    }
+}
+
+/// Bevel edge-refraction and chromatic-aberration parameters exported for compositors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceOptics {
+    /// Maximum UV displacement in logical pixels along the rounded bevel normal.
+    pub refraction_px: f32,
+    /// Fractional per-channel RGB scale delta at the bevel (`0.0` disables fringing).
+    pub chromatic_fringe: f32,
+}
+
+impl SurfaceOptics {
+    /// Disabled optics for opaque surfaces, `reduced_transparency`, or `power_saver`.
+    pub const NONE: Self = Self {
+        refraction_px: 0.0,
+        chromatic_fringe: 0.0,
+    };
 }
 
 #[cfg(test)]
@@ -86,5 +121,31 @@ mod tests {
             ..normal
         };
         assert_eq!(SurfaceTag::Glass.effective(opaque), SurfaceTag::None);
+    }
+
+    #[test]
+    fn test_surface_tag_optics_defaults_and_fallbacks() {
+        let normal = Preferences::default();
+        assert_eq!(
+            SurfaceTag::Glass.optics(normal),
+            SurfaceOptics {
+                refraction_px: 18.0,
+                chromatic_fringe: 0.28,
+            }
+        );
+        assert_eq!(
+            SurfaceTag::Frost.optics(normal),
+            SurfaceOptics {
+                refraction_px: 6.0,
+                chromatic_fringe: 0.12,
+            }
+        );
+        assert_eq!(SurfaceTag::Paper.optics(normal), SurfaceOptics::NONE);
+
+        let power_saver = Preferences {
+            power_saver: true,
+            ..normal
+        };
+        assert_eq!(SurfaceTag::Glass.optics(power_saver), SurfaceOptics::NONE);
     }
 }

@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meniscus — Tactile Pebble &amp; Sea-Glass Mock</title>
+<style>
+:root {
+	--paper: #f7f5f0;
+	--paper-ink: #1a242c;
+	--paper-muted: #52616e;
+	--glass: rgba(235, 244, 249, 0.42);
+	--frost: rgba(238, 245, 249, 0.62);
+	--dark-frost: rgba(26, 38, 48, 0.78);
+	--rim: rgba(255, 255, 255, 0.68);
+	--rim-subtle: rgba(255, 255, 255, 0.34);
+	--shadow-soft: 0 10px 30px rgba(24, 42, 56, 0.14), 0 2px 6px rgba(24, 42, 56, 0.08);
+	--accent: #3a7ca5;
+	--accent-soft: rgba(58, 124, 165, 0.16);
+	--danger: #b84a56;
+	--lx: 50%;
+	--ly: 35%;
+}
+
+* { box-sizing: border-box; }
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+	color: var(--paper-ink);
+	background:
+		radial-gradient(circle at 18% 22%, #dcebf2 0%, transparent 45%),
+		radial-gradient(circle at 82% 78%, #d4e6e1 0%, transparent 48%),
+		linear-gradient(135deg, #c9dce6 0%, #dbe6ea 50%, #c8dce2 100%);
+	padding: 28px;
+}
+
+body.high-contrast {
+	--paper: #ffffff;
+	--paper-ink: #0c1216;
+	--paper-muted: #26323a;
+	--glass: #edf2f5;
+	--frost: #f3f6f8;
+	--dark-frost: #131d24;
+	--rim: rgba(12, 18, 22, 0.45);
+	--rim-subtle: rgba(12, 18, 22, 0.25);
+}
+
+body.reduced-transparency {
+	--glass: #e3edf2;
+	--frost: #edf2f5;
+	--dark-frost: #1b2832;
+}
+
+.global-light {
+	position: fixed;
+	inset: 0;
+	pointer-events: none;
+	z-index: 50;
+	background: radial-gradient(
+		260px circle at var(--lx) var(--ly),
+		rgba(255, 255, 255, 0.16) 0%,
+		rgba(255, 255, 255, 0.04) 45%,
+		transparent 75%
+	);
+}
+
+body.reduced-motion .global-light { display: none; }
+
+.shell {
+	max-width: 980px;
+	margin: 0 auto;
+	display: grid;
+	gap: 18px;
+}
+
+.header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 20px;
+	border-radius: 16px;
+	background: var(--glass);
+	backdrop-filter: blur(18px);
+	border: 1px solid var(--rim-subtle);
+	box-shadow: var(--shadow-soft);
+}
+
+.header h1 {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.header .sub {
+	font-size: 12.5px;
+	color: var(--paper-muted);
+	margin-top: 2px;
+}
+
+.controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.tag {
+	font-size: 11px;
+	font-family: ui-monospace, SFMono-Regular, monospace;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: rgba(26, 36, 44, 0.08);
+	color: var(--paper-muted);
+}
+
+.grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+	gap: 18px;
+}
+
+.card {
+	border-radius: 16px;
+	padding: 18px;
+	box-shadow: var(--shadow-soft);
+	border: 1px solid var(--rim-subtle);
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.card.paper { background: var(--paper); }
+.card.frost { background: var(--frost); backdrop-filter: blur(22px); }
+.card.dark-frost {
+	background: var(--dark-frost);
+	backdrop-filter: blur(22px);
+	color: #e8f1f5;
+	border-color: rgba(255, 255, 255, 0.16);
+}
+.card.dark-frost .muted { color: #a9bdc9; }
+.card.dark-frost .tag { background: rgba(255, 255, 255, 0.12); color: #cde0ea; }
+
+.card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.card-head h2 {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.muted {
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--paper-muted);
+	line-height: 1.45;
+}
+
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+}
+
+/* Base hit-target wrapper: layout never moves during press. */
+.pebble-btn {
+	position: relative;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--paper-ink);
+	cursor: pointer;
+	border-radius: 999px;
+	outline: none;
+}
+
+.pebble-btn .face {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 8px 16px;
+	border-radius: 999px;
+	position: relative;
+	overflow: hidden;
+	transition:
+		transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+		background 180ms ease,
+		box-shadow 180ms ease,
+		border-color 180ms ease;
+	transform: perspective(260px)
+		translateZ(var(--tz, 0px))
+		rotateX(var(--rx, 0deg))
+		rotateY(var(--ry, 0deg));
+}
+
+body.reduced-motion .pebble-btn .face {
+	transform: none;
+	transition: background 100ms ease, border-color 100ms ease;
+}
+
+.pebble-btn:focus-visible .face {
+	box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px rgba(58, 124, 165, 0.65);
+}
+
+/* Sea-glass stone pebble (calm, matte, denser center, translucent rim). */
+.pebble-btn.seaglass .face {
+	background:
+		radial-gradient(ellipse at center, rgba(247, 250, 252, 0.88) 0%, rgba(226, 237, 242, 0.56) 72%, rgba(205, 222, 230, 0.30) 100%);
+	border: 1px solid rgba(255, 255, 255, 0.45);
+	box-shadow:
+		0 2px 6px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.pebble-btn.seaglass.accent .face {
+	background:
+		radial-gradient(ellipse at center, rgba(64, 126, 162, 0.82) 0%, rgba(74, 134, 168, 0.62) 72%, rgba(92, 146, 176, 0.38) 100%);
+	color: #f6fafc;
+	border-color: rgba(255, 255, 255, 0.35);
+}
+
+.pebble-btn.seaglass:hover .face {
+	box-shadow:
+		0 4px 12px rgba(24, 42, 56, 0.14),
+		inset 0 1px 0 rgba(255, 255, 255, 0.70);
+}
+
+/* Optical clear pebble (transparent at rest, revealed by global cursor light). */
+.pebble-btn.optical .face {
+	background: transparent;
+	border: 1px solid transparent;
+	box-shadow: none;
+}
+
+.pebble-btn.optical:hover .face,
+.pebble-btn.optical:focus-visible .face {
+	background:
+		radial-gradient(ellipse at var(--mx, 50%) var(--my, 40%), rgba(255, 255, 255, 0.58) 0%, rgba(235, 244, 249, 0.28) 65%, rgba(220, 234, 242, 0.10) 100%);
+	border-color: rgba(255, 255, 255, 0.52);
+	box-shadow:
+		0 2px 8px rgba(24, 42, 56, 0.08),
+		inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.card.dark-frost .pebble-btn.optical .face { color: #e8f1f5; }
+.card.dark-frost .pebble-btn.optical:hover .face {
+	background:
+		radial-gradient(ellipse at var(--mx, 50%) var(--my, 40%), rgba(255, 255, 255, 0.24) 0%, rgba(190, 218, 234, 0.10) 70%, transparent 100%);
+	border-color: rgba(255, 255, 255, 0.26);
+}
+
+/* Old glossy candy pebble (for side-by-side comparison). */
+.pebble-btn.candy .face {
+	background:
+		linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(110, 178, 224, 0.92) 48%, rgba(44, 128, 196, 0.95) 100%);
+	color: #fff;
+	border: 1px solid rgba(255, 255, 255, 0.9);
+	box-shadow:
+		0 6px 14px rgba(44, 128, 196, 0.35),
+		inset 0 2px 0 rgba(255, 255, 255, 0.95),
+		inset 0 -2px 4px rgba(10, 50, 90, 0.25);
+}
+
+/* Recessed paper & sea-glass composer input. */
+.chat-messages {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.msg {
+	max-width: 82%;
+	padding: 8px 12px;
+	border-radius: 12px;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.msg.in {
+	align-self: flex-start;
+	background: rgba(26, 36, 44, 0.05);
+}
+
+.msg.out {
+	align-self: flex-end;
+	background: var(--accent-soft);
+}
+
+.composer-frost {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px;
+	border-radius: 16px;
+	background: var(--frost);
+	border: 1px solid var(--rim-subtle);
+	backdrop-filter: blur(18px);
+}
+
+.sea-field {
+	flex: 1;
+	min-width: 0;
+	border-radius: 12px;
+	padding: 8px 12px;
+	background:
+		radial-gradient(ellipse at center, rgba(255, 254, 253, 0.96) 0%, rgba(244, 248, 250, 0.72) 78%, rgba(226, 236, 242, 0.42) 100%);
+	border: 1px solid rgba(255, 255, 255, 0.55);
+	box-shadow: inset 0 1px 3px rgba(24, 42, 56, 0.14);
+	transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.sea-field:focus-within {
+	border-color: var(--accent);
+	box-shadow: inset 0 1px 3px rgba(24, 42, 56, 0.12), 0 0 0 2px rgba(58, 124, 165, 0.25);
+}
+
+.sea-field input {
+	width: 100%;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	background: transparent;
+	font: inherit;
+	font-size: 13.5px;
+	color: var(--paper-ink);
+	outline: none;
+}
+
+.toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+	padding: 5px 10px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.55);
+	border: 1px solid rgba(26, 36, 44, 0.12);
+	cursor: pointer;
+	user-select: none;
+}
+
+.toggle input { margin: 0; }
+
+/* Draggable refraction lab. */
+.refract-stage {
+	position: relative;
+	height: 220px;
+	border-radius: 14px;
+	overflow: hidden;
+	border: 1px solid rgba(26, 36, 44, 0.14);
+	background:
+		linear-gradient(90deg, rgba(26, 36, 44, 0.08) 1px, transparent 1px) 0 0 / 28px 28px,
+		linear-gradient(0deg, rgba(26, 36, 44, 0.08) 1px, transparent 1px) 0 0 / 28px 28px,
+		linear-gradient(135deg, #f3f1ea 0%, #e4eff3 55%, #d6e7e3 100%);
+	user-select: none;
+	touch-action: none;
+}
+
+.stage-art {
+	position: absolute;
+	inset: 0;
+	padding: 18px 22px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	pointer-events: none;
+}
+
+.stage-bars {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+}
+
+.stage-bar {
+	height: 18px;
+	border-radius: 6px;
+}
+
+.stage-text {
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	color: #1f3340;
+}
+
+.refract-lens {
+	position: absolute;
+	left: 110px;
+	top: 56px;
+	width: 190px;
+	height: 92px;
+	border-radius: 999px;
+	cursor: grab;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 13px;
+	font-weight: 600;
+	color: #13222b;
+	backdrop-filter: url(#pebble-refract) blur(2px) saturate(1.12);
+	-webkit-backdrop-filter: blur(8px) saturate(1.12);
+	background:
+		radial-gradient(ellipse at center, rgba(248, 251, 253, 0.30) 0%, rgba(226, 238, 245, 0.14) 72%, rgba(255, 255, 255, 0.08) 100%);
+	border: 1px solid rgba(255, 255, 255, 0.65);
+	box-shadow:
+		0 8px 24px rgba(20, 38, 52, 0.16),
+		inset 0 1px 0 rgba(255, 255, 255, 0.85),
+		inset 0 -1px 0 rgba(20, 38, 52, 0.12);
+}
+
+.refract-lens:active { cursor: grabbing; }
+
+body.reduced-transparency .refract-lens,
+body.high-contrast .refract-lens {
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	background: var(--frost);
+}
+
+.refract-controls {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 12.5px;
+	color: var(--paper-muted);
+}
+
+.refract-controls input[type="range"] { width: 150px; }
+
+/* Liquid slider & tide loading bar. */
+.tide-track {
+	position: relative;
+	height: 18px;
+	border-radius: 999px;
+	overflow: hidden;
+	background: rgba(26, 36, 44, 0.08);
+	box-shadow: inset 0 1px 3px rgba(20, 38, 52, 0.16);
+}
+
+.tide-fill {
+	position: absolute;
+	inset: 0 auto 0 0;
+	border-radius: 999px;
+	background: linear-gradient(90deg, rgba(58, 124, 165, 0.62) 0%, rgba(78, 154, 154, 0.84) 100%);
+	transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.tide-fill::after {
+	content: "";
+	position: absolute;
+	top: -2px;
+	right: -6px;
+	width: 14px;
+	height: 22px;
+	border-radius: 50%;
+	background: radial-gradient(circle at 30% 45%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.1) 70%, transparent);
+}
+
+.tide-fill.moving { opacity: 0.74; }
+
+.liquid-range {
+	width: 100%;
+	margin: 0;
+	accent-color: #3a7ca5;
+}
+
+@keyframes tide-sweep {
+	0% { width: 18%; }
+	50% { width: 78%; }
+	100% { width: 18%; }
+}
+
+.tide-loading {
+	animation: tide-sweep 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+body.reduced-motion .tide-loading { animation: none; width: 55%; }
+</style>
+</head>
+<body>
+<div class="global-light" aria-hidden="true"></div>
+
+<main class="shell">
+	<header class="header">
+		<div>
+			<h1>Meniscus — Tactile Pebble &amp; Sea-Glass Mock</h1>
+			<div class="sub">Move the pointer across windows to see the single global light reveal clear pebbles.</div>
+		</div>
+		<div class="controls">
+			<label class="toggle"><input type="checkbox" id="opt-motion"> Reduce motion</label>
+			<label class="toggle"><input type="checkbox" id="opt-transparency"> Reduce transparency</label>
+			<label class="toggle"><input type="checkbox" id="opt-contrast"> High contrast</label>
+		</div>
+	</header>
+
+	<section class="grid">
+		<article class="card paper">
+			<div class="card-head">
+				<h2>Sea-glass stone vs candy pebble</h2>
+				<span class="tag">paper</span>
+			</div>
+			<p class="muted">Sea-glass uses a broad matte sheen and radial opacity (denser center, translucent rim) instead of a glossy plastic dome.</p>
+			<div class="row">
+				<button class="pebble-btn seaglass" type="button"><span class="face">Sea-glass</span></button>
+				<button class="pebble-btn seaglass accent" type="button"><span class="face">Apply</span></button>
+				<button class="pebble-btn candy" type="button"><span class="face">Old candy</span></button>
+			</div>
+		</article>
+
+		<article class="card frost">
+			<div class="card-head">
+				<h2>Optical clear pebbles</h2>
+				<span class="tag">frost</span>
+			</div>
+			<p class="muted">Transparent at rest—no dark hover box. Passing the global cursor light reveals the polished rim and bevel.</p>
+			<div class="row">
+				<button class="pebble-btn optical" type="button"><span class="face">+ New tab</span></button>
+				<button class="pebble-btn optical" type="button"><span class="face">Pin</span></button>
+				<button class="pebble-btn optical" type="button"><span class="face">Split</span></button>
+			</div>
+		</article>
+
+		<article class="card dark-frost">
+			<div class="card-head">
+				<h2>Optical pebbles on dark frost</h2>
+				<span class="tag">dark-frost</span>
+			</div>
+			<p class="muted">Same global cursor light sweeps seamlessly onto elevated dark menus and popovers.</p>
+			<div class="row">
+				<button class="pebble-btn optical" type="button"><span class="face">Settings</span></button>
+				<button class="pebble-btn optical" type="button"><span class="face">Reload</span></button>
+				<button class="pebble-btn optical" type="button"><span class="face">Close</span></button>
+			</div>
+		</article>
+	</section>
+
+	<section class="card paper">
+		<div class="card-head">
+			<h2>Sea-glass color palette</h2>
+			<span class="tag">mineral tones</span>
+		</div>
+		<p class="muted">Same matte radial sea-glass recipe across seven muted tones—denser center for crisp text, translucent rounded rim.</p>
+		<div class="row">
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(108,125,138,0.84) 0%, rgba(108,125,138,0.62) 72%, rgba(108,125,138,0.34) 100%);color:#f6fafc">Slate</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(58,124,165,0.84) 0%, rgba(58,124,165,0.62) 72%, rgba(58,124,165,0.34) 100%);color:#f6fafc">Ocean</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(78,154,129,0.84) 0%, rgba(78,154,129,0.62) 72%, rgba(78,154,129,0.34) 100%);color:#f6fafc">Sage</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(186,136,62,0.84) 0%, rgba(186,136,62,0.62) 72%, rgba(186,136,62,0.34) 100%);color:#fffdf7">Amber</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(184,92,102,0.84) 0%, rgba(184,92,102,0.62) 72%, rgba(184,92,102,0.34) 100%);color:#fff8f9">Rose</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(132,104,158,0.84) 0%, rgba(132,104,158,0.62) 72%, rgba(132,104,158,0.34) 100%);color:#faf8fc">Plum</span></button>
+			<button class="pebble-btn seaglass" type="button"><span class="face" style="background:radial-gradient(ellipse at center, rgba(52,66,76,0.88) 0%, rgba(52,66,76,0.68) 72%, rgba(52,66,76,0.38) 100%);color:#f2f6f9">Graphite</span></button>
+		</div>
+	</section>
+
+	<section class="card paper">
+		<div class="card-head">
+			<h2>Draggable edge-refraction lab</h2>
+			<span class="tag">glass bevel</span>
+		</div>
+		<p class="muted">Drag the clear glass pebble over the grid, color bars, and text to inspect rim displacement. Chromium applies the SVG <code>feDisplacementMap</code> via <code>backdrop-filter</code>.</p>
+		<div class="refract-controls">
+			<label for="refract-strength">Refraction</label>
+			<input id="refract-strength" type="range" min="0" max="36" value="18">
+			<span id="refract-val">18 px</span>
+			<label for="disp-strength" style="margin-left:10px">Chromatic fringe</label>
+			<input id="disp-strength" type="range" min="0" max="60" value="28">
+			<span id="disp-val">28%</span>
+		</div>
+		<div class="refract-stage" id="refract-stage">
+			<div class="stage-art">
+				<div class="stage-bars">
+					<div class="stage-bar" style="width:90px;background:#3a7ca5"></div>
+					<div class="stage-bar" style="width:120px;background:#4e9a81"></div>
+					<div class="stage-bar" style="width:76px;background:#c46a6e"></div>
+					<div class="stage-bar" style="width:110px;background:#d19c4d"></div>
+				</div>
+				<div class="stage-text">The quick brown fox jumps over the lazy dog — 0123456789</div>
+				<div class="stage-bars">
+					<div class="stage-bar" style="width:160px;background:#243846"></div>
+					<div class="stage-bar" style="width:84px;background:#5e8fa8"></div>
+					<div class="stage-bar" style="width:140px;background:#7eb39d"></div>
+				</div>
+			</div>
+			<div class="refract-lens" id="refract-lens">Drag me</div>
+		</div>
+	</section>
+
+	<section class="card paper">
+		<div class="card-head">
+			<h2>Liquid slider &amp; loading bar</h2>
+			<span class="tag">tide / meniscus</span>
+		</div>
+		<p class="muted">Drag the slider to watch the leading meniscus crest and velocity-reactive translucency. Under reduced motion, the loading bar holds steady.</p>
+		<div class="tide-track" aria-hidden="true">
+			<div class="tide-fill" id="liquid-fill" style="width:62%"></div>
+		</div>
+		<input class="liquid-range" id="liquid-slider" type="range" min="4" max="100" value="62" aria-label="Liquid slider">
+		<div class="tide-track" aria-label="Loading progress">
+			<div class="tide-fill tide-loading"></div>
+		</div>
+	</section>
+
+	<section class="card paper">
+		<div class="card-head">
+			<h2>Chat sheet &amp; sea-glass composer</h2>
+			<span class="tag">paper + frost</span>
+		</div>
+		<div class="chat-messages">
+			<div class="msg in">The background stays calm opaque paper so reading is effortless.</div>
+			<div class="msg out">And the input field uses the same radial sea-glass pebble: denser center for text, translucent rounded edges.</div>
+		</div>
+		<div class="composer-frost">
+			<div class="sea-field">
+				<input id="chat-input" type="text" placeholder="Type a message..." aria-label="Chat message">
+			</div>
+			<button class="pebble-btn seaglass accent" type="button"><span class="face">Send</span></button>
+		</div>
+	</section>
+</main>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<defs>
+		<filter id="pebble-refract" x="-12%" y="-12%" width="124%" height="124%" color-interpolation-filters="sRGB">
+			<feImage id="pebble-disp-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+			<feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r-src"/>
+			<feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g-src"/>
+			<feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b-src"/>
+			<feDisplacementMap id="pebble-disp-r" in="r-src" in2="map" scale="23" xChannelSelector="R" yChannelSelector="G" result="r"/>
+			<feDisplacementMap id="pebble-disp-g" in="g-src" in2="map" scale="18" xChannelSelector="R" yChannelSelector="G" result="g"/>
+			<feDisplacementMap id="pebble-disp-b" in="b-src" in2="map" scale="13" xChannelSelector="R" yChannelSelector="G" result="b"/>
+			<feBlend in="r" in2="g" mode="screen" result="rg"/>
+			<feBlend in="rg" in2="b" mode="screen"/>
+		</filter>
+	</defs>
+</svg>
+
+<script>
+(() => {
+	const root = document.documentElement;
+	const bind = (id, cls) => {
+		const el = document.getElementById(id);
+		el.addEventListener("change", () => document.body.classList.toggle(cls, el.checked));
+	};
+	bind("opt-motion", "reduced-motion");
+	bind("opt-transparency", "reduced-transparency");
+	bind("opt-contrast", "high-contrast");
+
+	window.addEventListener("pointermove", (e) => {
+		root.style.setProperty("--lx", `${e.clientX}px`);
+		root.style.setProperty("--ly", `${e.clientY}px`);
+	});
+
+	for (const btn of document.querySelectorAll(".pebble-btn")) {
+		const face = btn.querySelector(".face");
+		const reset = () => {
+			face.style.setProperty("--tz", "0px");
+			face.style.setProperty("--rx", "0deg");
+			face.style.setProperty("--ry", "0deg");
+		};
+		btn.addEventListener("pointermove", (e) => {
+			const r = btn.getBoundingClientRect();
+			const px = ((e.clientX - r.left) / r.width) * 100;
+			const py = ((e.clientY - r.top) / r.height) * 100;
+			face.style.setProperty("--mx", `${px}%`);
+			face.style.setProperty("--my", `${py}%`);
+			if (e.buttons === 1) {
+				const nx = (e.clientX - r.left) / r.width - 0.5;
+				const ny = (e.clientY - r.top) / r.height - 0.5;
+				face.style.setProperty("--tz", "-4px");
+				face.style.setProperty("--ry", `${(nx * 10).toFixed(2)}deg`);
+				face.style.setProperty("--rx", `${(-ny * 10).toFixed(2)}deg`);
+			}
+		});
+		btn.addEventListener("pointerdown", (e) => {
+			const r = btn.getBoundingClientRect();
+			const nx = (e.clientX - r.left) / r.width - 0.5;
+			const ny = (e.clientY - r.top) / r.height - 0.5;
+			face.style.setProperty("--tz", "-4px");
+			face.style.setProperty("--ry", `${(nx * 10).toFixed(2)}deg`);
+			face.style.setProperty("--rx", `${(-ny * 10).toFixed(2)}deg`);
+		});
+		btn.addEventListener("pointerup", reset);
+		btn.addEventListener("pointerleave", reset);
+		btn.addEventListener("pointercancel", reset);
+	}
+
+	// Build a rounded-pill bevel normal map for edge refraction (R=dx, G=dy).
+	const buildBevelMap = (w, h) => {
+		const c = document.createElement("canvas");
+		c.width = w;
+		c.height = h;
+		const ctx = c.getContext("2d");
+		const img = ctx.createImageData(w, h);
+		const r = Math.min(w, h) / 2;
+		const bevel = r * 0.42;
+		for (let y = 0; y < h; y++) {
+			for (let x = 0; x < w; x++) {
+				const cx = Math.max(r, Math.min(w - r, x));
+				const cy = Math.max(r, Math.min(h - r, y));
+				const dx = x - cx;
+				const dy = y - cy;
+				const dist = Math.hypot(dx, dy);
+				let nx = 0, ny = 0;
+				const edge = r - dist;
+				if (dist > 0.001 && edge < bevel) {
+					const t = 1 - Math.max(0, edge) / bevel;
+					const mag = t * t;
+					nx = (dx / dist) * mag;
+					ny = (dy / dist) * mag;
+				}
+				const i = (y * w + x) * 4;
+				img.data[i] = Math.round(128 + nx * 127);
+				img.data[i + 1] = Math.round(128 + ny * 127);
+				img.data[i + 2] = 128;
+				img.data[i + 3] = 255;
+			}
+		}
+		ctx.putImageData(img, 0, 0);
+		return c.toDataURL("image/png");
+	};
+
+	const dispMap = document.getElementById("pebble-disp-map");
+	const dispR = document.getElementById("pebble-disp-r");
+	const dispG = document.getElementById("pebble-disp-g");
+	const dispB = document.getElementById("pebble-disp-b");
+	const strength = document.getElementById("refract-strength");
+	const strengthVal = document.getElementById("refract-val");
+	const dispSlider = document.getElementById("disp-strength");
+	const dispVal = document.getElementById("disp-val");
+	const updateOptics = () => {
+		const s = Number(strength.value);
+		const d = Number(dispSlider.value) / 100;
+		dispR.setAttribute("scale", (s * (1 + d)).toFixed(2));
+		dispG.setAttribute("scale", s.toFixed(2));
+		dispB.setAttribute("scale", (s * Math.max(0, 1 - d)).toFixed(2));
+		strengthVal.textContent = `${s} px`;
+		dispVal.textContent = `${dispSlider.value}%`;
+	};
+	if (dispMap && dispR && dispG && dispB && strength && dispSlider) {
+		dispMap.setAttribute("href", buildBevelMap(190, 92));
+		strength.addEventListener("input", updateOptics);
+		dispSlider.addEventListener("input", updateOptics);
+		updateOptics();
+	}
+
+	const stage = document.getElementById("refract-stage");
+	const lens = document.getElementById("refract-lens");
+	if (stage && lens) {
+		let drag = null;
+		lens.addEventListener("pointerdown", (e) => {
+			const lr = lens.getBoundingClientRect();
+			drag = { ox: e.clientX - lr.left, oy: e.clientY - lr.top };
+			lens.setPointerCapture(e.pointerId);
+		});
+		lens.addEventListener("pointermove", (e) => {
+			if (!drag) return;
+			const sr = stage.getBoundingClientRect();
+			const maxX = Math.max(0, sr.width - lens.offsetWidth);
+			const maxY = Math.max(0, sr.height - lens.offsetHeight);
+			const x = Math.max(0, Math.min(maxX, e.clientX - sr.left - drag.ox));
+			const y = Math.max(0, Math.min(maxY, e.clientY - sr.top - drag.oy));
+			lens.style.left = `${x}px`;
+			lens.style.top = `${y}px`;
+		});
+		const endDrag = () => { drag = null; };
+		lens.addEventListener("pointerup", endDrag);
+		lens.addEventListener("pointercancel", endDrag);
+	}
+
+	const liquidSlider = document.getElementById("liquid-slider");
+	const liquidFill = document.getElementById("liquid-fill");
+	if (liquidSlider && liquidFill) {
+		let settleTimer = null;
+		liquidSlider.addEventListener("input", () => {
+			liquidFill.style.width = `${liquidSlider.value}%`;
+			liquidFill.classList.add("moving");
+			clearTimeout(settleTimer);
+			settleTimer = setTimeout(() => liquidFill.classList.remove("moving"), 160);
+		});
+	}
+})();
+</script>
+</body>
+</html>

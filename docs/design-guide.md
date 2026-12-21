@@ -154,3 +154,41 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
   > ManagedDefault > BuiltIn`. Store only user overrides in a sparse JSON file
   with `save_atomic`. Call `revert_reduced_motion` to fall back to the newest
   managed default or built-in value.
+
+## Tactile sea-glass, global cursor light, and optics
+
+The goal is a tactile UI that invites touch while preserving crisp readability
+and stable hit targets.
+
+- **Decouple face from hit target:** Projective press transforms only the
+  visual face (`depth`, `tilt`, `recede`). Layout boxes and pointer bounds stay
+  stationary.
+- **Sea-glass stone pebbles (buttons and inputs):** Replace glossy,
+  high-saturation "candy" highlights with a broad matte sheen and a radial
+  opacity gradient—denser in the center for readable text (4.5:1+), tapering
+  slightly translucent at the rounded rim. Use muted mineral tones (`Slate`,
+  `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`).
+- **Recessed paper motif:** Reading and editing surfaces use opaque warm paper
+  (light mode) or matte dark slate (dark mode). Floating composers sit on subtle
+  `Frost` and hold a recessed sea-glass input well.
+- **Optical clear pebbles and global cursor light:** Borderless toolbar buttons
+  stay optically clear at rest instead of showing dark hover boxes. One global
+  cursor-light position owned by `rcomp` sweeps seamlessly across windows so
+  passing the pointer catches the rim and reveals the pebble. Keyboard focus
+  and `reduced_motion` reveal the same rim and fill without pointer motion.
+- **Edge refraction and chromatic fringe:** Sample the blurred backdrop with a
+  single UV displacement along the rounded-rect edge normal inside a thin bevel
+  band, keeping the center undistorted. Add subtle per-channel RGB scale
+  dispersion at the bevel for warm/cool optical fringing. Gate both off on
+  opaque `Paper`, `reduced_transparency`, and `power_saver`.
+- **Interactive mock:** Reference implementation lives in
+  [docs/mocks/tactile-pebble.html](mocks/tactile-pebble.html) (includes the
+  draggable glass-pebble refraction lab, `Refraction` and `Chromatic fringe`
+  sliders, seven-tone sea-glass palette, optical pebbles, and chat composer).
+
+## Native-first suite philosophy
+
+Treat applications from other desktop environments (for example GNOME or KDE)
+as temporary placeholders. Long term, every application in the suite should be
+built on Meniscus frameworks so visuals, physics, accessibility, and compositor
+effects remain cohesive across the entire desktop.
