@@ -4,12 +4,22 @@
  * - Wires accessible toggle (.mn-toggle) and tab (.mn-tabs > button) state switching.
  */
 
+let globalLightBound = false;
+
+function motionReduced() {
+	return document.body.classList.contains("reduced") ||
+		document.body.classList.contains("reduced-motion");
+}
+
 export function bindPressLight(root = document) {
-	const docRoot = document.documentElement;
-	window.addEventListener("pointermove", (event) => {
-		docRoot.style.setProperty("--lx", `${event.clientX}px`);
-		docRoot.style.setProperty("--ly", `${event.clientY}px`);
-	});
+	if (!globalLightBound) {
+		globalLightBound = true;
+		const docRoot = document.documentElement;
+		window.addEventListener("pointermove", (event) => {
+			docRoot.style.setProperty("--lx", `${event.clientX}px`);
+			docRoot.style.setProperty("--ly", `${event.clientY}px`);
+		});
+	}
 
 	for (const el of root.querySelectorAll(".mn-pebble")) {
 		const target = el.querySelector(":scope > .face") ?? el;
@@ -19,6 +29,7 @@ export function bindPressLight(root = document) {
 			target.style.setProperty("--ry", "0deg");
 		};
 		const applyTilt = (event) => {
+			if (motionReduced()) return;
 			const rect = el.getBoundingClientRect();
 			if (rect.width === 0 || rect.height === 0) return;
 			const nx = (event.clientX - rect.left) / rect.width - 0.5;

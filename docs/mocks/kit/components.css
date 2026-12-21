@@ -58,7 +58,7 @@
 	align-items: center;
 	justify-content: center;
 	gap: var(--mn-space-3, 8px);
-	min-height: var(--mn-control-target, 28px);
+	min-height: var(--mn-control-target, 30px);
 	padding: 0 var(--mn-space-3, 8px);
 	border: 1px solid transparent;
 	border-radius: var(--mn-radius-button, 10px);
@@ -75,7 +75,7 @@
 	align-items: center;
 	justify-content: center;
 	gap: var(--mn-droplet-gap, 8px);
-	min-height: 30px;
+	min-height: var(--mn-control-target, 30px);
 	padding: 0 var(--mn-space-6, 14px);
 	border: 1px solid rgba(255, 255, 255, 0.45);
 	border-radius: 999px;
@@ -134,7 +134,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--mn-space-5, 12px);
-	min-height: 30px;
+	min-height: var(--mn-control-target, 30px);
 	padding: 0 var(--mn-space-3, 8px);
 	border: none;
 	background: none;
@@ -145,18 +145,21 @@
 
 .mn-toggle::after {
 	content: "";
+	flex: 0 0 auto;
 	width: 36px;
 	height: 20px;
 	border-radius: 10px;
 	background:
 		radial-gradient(circle 7px at 10px center, white 95%, transparent),
 		#e6e5e3;
+	box-shadow: inset 0 1px 2px rgba(24, 42, 56, 0.14);
 }
 
 .mn-toggle[aria-checked="true"]::after {
 	background:
 		radial-gradient(circle 7px at 26px center, white 95%, transparent),
 		var(--mn-accent);
+	box-shadow: none;
 }
 
 .mn-tabs {
@@ -173,26 +176,12 @@
 	border-radius: 9px;
 }
 
-.mn-tabs > button[aria-pressed="true"],
-.mn-tabs > button[aria-selected="true"] {
-	background: radial-gradient(
-		ellipse at center,
-		rgba(255, 254, 253, 0.96) 0%,
-		rgba(244, 248, 250, 0.82) 100%
-	);
-	color: var(--mn-accent-ink);
-	font-weight: 600;
-	box-shadow:
-		0 1px 4px rgba(24, 42, 56, 0.10),
-		inset 0 1px 0 rgba(255, 255, 255, 0.65);
-}
-
 /* Recessed sea-glass input well (denser center for crisp text, translucent rim). */
 .mn-field,
 .mn-sea-field {
 	display: flex;
 	align-items: center;
-	height: 34px;
+	min-height: 34px;
 	padding: 0 var(--mn-space-3, 8px);
 	border: 1px solid rgba(255, 255, 255, 0.55);
 	border-radius: 12px;
@@ -230,8 +219,9 @@
 .mn-well {
 	display: flex;
 	flex-direction: column;
-	height: 58px;
-	padding: 7px 10px 0;
+	min-height: 58px;
+	padding: 8px 12px;
+	gap: 2px;
 	border-radius: var(--mn-radius-button, 10px);
 	background: #fcfbf8;
 	box-shadow: 0 1px 4px rgba(35, 59, 76, 0.15), inset 0 1px 0 #ffffff;
@@ -240,7 +230,8 @@
 .mn-well-line {
 	display: flex;
 	justify-content: space-between;
-	height: 21px;
+	gap: var(--mn-space-3, 8px);
+	min-height: 21px;
 	line-height: 21px;
 	font-weight: 600;
 }
@@ -254,6 +245,8 @@
  */
 .mn-pebble {
 	position: relative;
+	font: inherit;
+	color: inherit;
 	border: 1px solid rgba(255, 255, 255, 0.45);
 	border-radius: 999px;
 	background: radial-gradient(
@@ -275,6 +268,14 @@
 		translateZ(var(--tz, 0px))
 		rotateX(var(--rx, 0deg))
 		rotateY(var(--ry, 0deg));
+}
+
+.mn-pebble:not(.mn-btn):not(.mn-pill):not(:has(> .face)) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 8px 16px;
 }
 
 .mn-pebble:has(> .face) {
@@ -344,6 +345,43 @@
 	color: #fff8f9;
 }
 
+/* Segmented tab buttons inside .mn-tabs stay transparent at rest even when
+ * paired with .mn-pebble, so only the active tab wears a filled surface.
+ */
+.mn-tabs > button.mn-pebble,
+.mn-tabs > button.mn-pebble > .face,
+.mn-tabs > button:not([aria-pressed="true"]):not([aria-selected="true"]) {
+	border-radius: 9px;
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+}
+
+.mn-tabs > button:not([aria-pressed="true"]):not([aria-selected="true"]):is(:hover, :focus-visible):not(:disabled),
+.mn-tabs > button.mn-pebble:not([aria-pressed="true"]):not([aria-selected="true"]):is(:hover, :focus-visible):not(:disabled) > .face {
+	background: rgba(255, 255, 255, 0.32);
+	border-color: transparent;
+	box-shadow: none;
+}
+
+.mn-tabs > button[aria-pressed="true"],
+.mn-tabs > button[aria-selected="true"],
+.mn-tabs > button.mn-pebble[aria-pressed="true"] > .face,
+.mn-tabs > button.mn-pebble[aria-selected="true"] > .face {
+	border-radius: 9px;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(255, 254, 253, 0.96) 0%,
+		rgba(244, 248, 250, 0.82) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.55);
+	color: var(--mn-accent-ink);
+	font-weight: 600;
+	box-shadow:
+		0 1px 4px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
 /* Optical clear pebble (transparent at rest, revealed softly by pointer light). */
 .mn-pebble.optical:not(:has(> .face)),
 .mn-pebble.optical > .face {
@@ -364,6 +402,12 @@
 	box-shadow:
 		0 2px 8px rgba(24, 42, 56, 0.08),
 		inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* Keep neutral sea-glass pills readable inside dark frost containers. */
+.mn-dark-frost .mn-pebble:not(.optical):not(.primary):not(.accent):not(.danger),
+.mn-dark-frost .mn-pill:not(.primary):not(.accent):not(.danger) {
+	color: var(--mn-ink);
 }
 
 .mn-dark-frost .mn-pebble.optical:not(:has(> .face)),

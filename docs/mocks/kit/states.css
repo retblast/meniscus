@@ -4,9 +4,15 @@ body.contrast button,
 body.contrast .mn-btn,
 body.contrast .mn-pill,
 body.contrast .mn-pebble,
+body.contrast .mn-toggle,
+body.contrast .mn-tabs,
 body.contrast .mn-field,
 body.contrast .mn-sea-field,
 body.contrast .mn-card {
+	outline: 1px solid currentColor;
+}
+
+body.contrast .mn-toggle::after {
 	outline: 1px solid currentColor;
 }
 
@@ -15,6 +21,51 @@ body.solid .mn-tools,
 body.solid main,
 body.solid .tools {
 	background: var(--mn-fallback-glass);
+}
+
+body.solid .mn-dark-frost {
+	background: var(--mn-dark-frost-tint);
+}
+
+body.solid .mn-tabs {
+	background: var(--mn-fallback-utility);
+}
+
+body.solid .mn-field,
+body.solid .mn-sea-field {
+	background: var(--mn-paper-field-fill);
+}
+
+body.solid .mn-pill,
+body.solid .mn-pebble:not(.optical):not(:has(> .face)),
+body.solid .mn-pebble:not(.optical) > .face {
+	background: var(--mn-fallback-utility);
+}
+
+body.solid .mn-pill:where(.primary, .accent),
+body.solid .mn-pebble:where(.primary, .accent):not(:has(> .face)),
+body.solid .mn-pebble:where(.primary, .accent) > .face {
+	background: var(--mn-accent);
+	color: var(--mn-ink-inverse);
+}
+
+body.solid .mn-pill.danger,
+body.solid .mn-pebble.danger:not(:has(> .face)),
+body.solid .mn-pebble.danger > .face {
+	background: var(--mn-danger);
+	color: var(--mn-ink-inverse);
+}
+
+body.solid .mn-tabs > button:not([aria-pressed="true"]):not([aria-selected="true"]),
+body.solid .mn-tabs > button.mn-pebble:not([aria-pressed="true"]):not([aria-selected="true"]) > .face {
+	background: transparent;
+}
+
+body.solid .mn-tabs > button[aria-pressed="true"],
+body.solid .mn-tabs > button[aria-selected="true"],
+body.solid .mn-tabs > button.mn-pebble[aria-pressed="true"] > .face,
+body.solid .mn-tabs > button.mn-pebble[aria-selected="true"] > .face {
+	background: var(--mn-paper);
 }
 
 body.reduced *,
