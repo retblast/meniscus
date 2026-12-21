@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub const SYSTEM_POLICY: &str = "/etc/meniscus/policy.json";
 pub const REDUCED_MOTION_OPTION: &str = "programs.meniscus.reducedMotion";
+pub const HIGH_CONTRAST_OPTION: &str = "programs.meniscus.highContrast";
+pub const REDUCED_TRANSPARENCY_OPTION: &str = "programs.meniscus.reducedTransparency";
 
 /// Precedence layer that supplied an effective preference value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,8 +81,14 @@ pub fn resolve_bool(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreferenceOverlay {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduced_motion: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_contrast: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduced_transparency: Option<bool>,
 }
 
 impl PreferenceOverlay {
@@ -128,13 +136,70 @@ impl PreferenceOverlay {
     pub fn revert_reduced_motion(&mut self) {
         self.reduced_motion = None;
     }
+
+    /// Resolve `high_contrast` across enforced policy, preview, user overlay,
+    /// managed default, and built-in fallback.
+    pub fn resolve_high_contrast(
+        &self,
+        policy: &Policy,
+        preview: Option<bool>,
+        managed_default: Option<bool>,
+        built_in: bool,
+    ) -> Resolved<bool> {
+        resolve_bool(
+            policy.high_contrast,
+            preview,
+            self.high_contrast,
+            managed_default,
+            built_in,
+            HIGH_CONTRAST_OPTION,
+        )
+    }
+
+    /// Clear only the user's `high_contrast` override so it reverts to the
+    /// newest managed default or built-in fallback.
+    pub fn revert_high_contrast(&mut self) {
+        self.high_contrast = None;
+    }
+
+    /// Resolve `reduced_transparency` across enforced policy, preview, user overlay,
+    /// managed default, and built-in fallback.
+    pub fn resolve_reduced_transparency(
+        &self,
+        policy: &Policy,
+        preview: Option<bool>,
+        managed_default: Option<bool>,
+        built_in: bool,
+    ) -> Resolved<bool> {
+        resolve_bool(
+            policy.reduced_transparency,
+            preview,
+            self.reduced_transparency,
+            managed_default,
+            built_in,
+            REDUCED_TRANSPARENCY_OPTION,
+        )
+    }
+
+    /// Clear only the user's `reduced_transparency` override so it reverts to the
+    /// newest managed default or built-in fallback.
+    pub fn revert_reduced_transparency(&mut self) {
+        self.reduced_transparency = None;
+    }
 }
 
 /// Ignore new keys so older applications can use a newer system policy.
 #[derive(Default, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
+    #[serde(default)]
     reduced_motion: Option<bool>,
+
+    #[serde(default)]
+    high_contrast: Option<bool>,
+
+    #[serde(default)]
+    reduced_transparency: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -266,6 +331,7 @@ mod tests {
 
         let mut overlay = PreferenceOverlay {
             reduced_motion: Some(false),
+            ..Default::default()
         };
         overlay.save_atomic(&path)?;
         let loaded = PreferenceOverlay::load(&path)?;
@@ -292,6 +358,42 @@ mod tests {
         assert_eq!(r.source, Source::ManagedDefault);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn test_policy_overlay_additional_keys_and_revert() -> Result<(), Box<dyn std::error::Error>> {
+        let mut overlay = PreferenceOverlay {
+            high_contrast: Some(true),
+            reduced_transparency: Some(false),
+            ..Default::default()
+        };
+        let policy: Policy = serde_json::from_str(r#"{"highContrast":false}"#)?;
+
+        // Enforced highContrast wins over user override.
+        let hc = overlay.resolve_high_contrast(&policy, Some(true), Some(true), false);
+        assert!(!hc.value);
+        assert_eq!(hc.source, Source::EnforcedPolicy);
+        assert_eq!(hc.option, Some(HIGH_CONTRAST_OPTION));
+        assert!(!hc.editable());
+
+        // User override for reducedTransparency wins over managed default.
+        let rt = overlay.resolve_reduced_transparency(&policy, None, Some(true), false);
+        assert!(!rt.value);
+        assert_eq!(rt.source, Source::UserOverride);
+        assert!(rt.editable());
+
+        // Reverting only one key leaves the other intact.
+        overlay.revert_reduced_transparency();
+        assert_eq!(overlay.reduced_transparency, None);
+        assert_eq!(overlay.high_contrast, Some(true));
+        let rt = overlay.resolve_reduced_transparency(&policy, None, Some(true), false);
+        assert!(rt.value);
+        assert_eq!(rt.source, Source::ManagedDefault);
+        assert_eq!(rt.option, Some(REDUCED_TRANSPARENCY_OPTION));
+
+        overlay.revert_high_contrast();
+        assert_eq!(overlay.high_contrast, None);
         Ok(())
     }
 }

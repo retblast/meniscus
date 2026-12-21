@@ -4,7 +4,7 @@
 //! subscribe to `org.meniscus.Appearance1`, pass incoming snapshots through
 //! [`AppearanceState::apply`], and fall back to standalone defaults when no
 //! provider is running.
-use crate::theme::Color;
+use crate::theme::{Color, Preferences};
 use serde::{Deserialize, Serialize};
 
 /// Well-known D-Bus interface name for Meniscus live appearance updates.
@@ -46,6 +46,16 @@ impl Default for AppearanceSnapshot {
             reduced_transparency: false,
             power_saver: false,
         }
+    }
+}
+
+impl AppearanceSnapshot {
+    /// Apply the snapshot's boolean preference flags onto `preferences`.
+    pub fn apply_to(&self, preferences: &mut Preferences) {
+        preferences.reduced_motion = self.reduced_motion;
+        preferences.high_contrast = self.high_contrast;
+        preferences.reduced_transparency = self.reduced_transparency;
+        preferences.power_saver = self.power_saver;
     }
 }
 
@@ -137,5 +147,23 @@ mod tests {
         state.mark_disconnected();
         assert!(!state.is_connected());
         assert!(state.snapshot().high_contrast);
+    }
+
+    #[test]
+    fn test_appearance_snapshot_apply_to_preferences() {
+        let snap = AppearanceSnapshot {
+            generation: 3,
+            reduced_motion: true,
+            high_contrast: true,
+            reduced_transparency: false,
+            power_saver: true,
+            ..Default::default()
+        };
+        let mut prefs = Preferences::default();
+        snap.apply_to(&mut prefs);
+        assert!(prefs.reduced_motion);
+        assert!(prefs.high_contrast);
+        assert!(!prefs.reduced_transparency);
+        assert!(prefs.power_saver);
     }
 }
