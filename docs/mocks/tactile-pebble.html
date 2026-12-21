@@ -459,23 +459,37 @@ body.high-contrast .refract-lens {
 	left: 0;
 	height: 100%;
 	border-radius: 999px;
-	background: linear-gradient(90deg, rgba(58, 124, 165, 0.72) 0%, rgba(78, 154, 154, 0.92) 100%);
-	transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+	background: linear-gradient(
+		90deg,
+		rgba(58, 124, 165, 0.78) 0%,
+		rgba(92, 168, 168, 0.90) 38%,
+		rgba(130, 196, 200, 0.94) 52%,
+		rgba(72, 148, 160, 0.88) 72%,
+		rgba(58, 124, 165, 0.78) 100%
+	);
+	background-size: 200% 100%;
+	animation: liquid-flow 3.6s linear infinite;
+	transform-origin: left center;
+	transition:
+		width 140ms cubic-bezier(0.22, 1, 0.36, 1),
+		transform 180ms cubic-bezier(0.22, 1.4, 0.36, 1),
+		opacity 140ms ease;
+	box-shadow:
+		inset 0 1px 1px rgba(255, 255, 255, 0.62),
+		inset 0 -2px 4px rgba(20, 56, 76, 0.20);
 }
 
-.tide-fill::after {
-	content: "";
-	position: absolute;
-	top: -2px;
-	right: -6px;
-	width: 14px;
-	height: 22px;
-	border-radius: 50%;
-	background: radial-gradient(circle at 30% 45%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.1) 70%, transparent);
+.tide-fill.moving {
+	opacity: 0.86;
+	transform: scaleY(1.14);
 }
 
-.tide-fill.moving { opacity: 0.74; }
+@keyframes liquid-flow {
+	0% { background-position: 0% 0%; }
+	100% { background-position: 200% 0%; }
+}
+
+body.reduced-motion .tide-fill { animation: none; }
 
 .liquid-range {
 	width: 100%;
@@ -490,7 +504,7 @@ body.high-contrast .refract-lens {
 }
 
 .tide-loading {
-	animation: tide-sweep 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+	animation: tide-sweep 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite, liquid-flow 2.8s linear infinite;
 }
 
 body.reduced-motion .tide-loading { animation: none; width: 55%; }
