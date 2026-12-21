@@ -13,11 +13,17 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::SyncSender};
 type Boxes = BTreeMap<&'static str, [f32; 4]>;
 
 #[derive(Clone, Default)]
-struct Probe(Rc<RefCell<Boxes>>);
+struct Probe(Option<Rc<RefCell<Boxes>>>);
 
 impl Probe {
+    fn new(enabled: bool) -> Self {
+        Self(enabled.then(Default::default))
+    }
+
     fn group(&self, node: Div, names: &'static [&'static str]) -> Div {
-        let boxes = self.0.clone();
+        let Some(boxes) = self.0.clone() else {
+            return node;
+        };
         node.on_children_prepainted(move |bounds, _, _| {
             assert_eq!(names.len(), bounds.len(), "Gallery probe is out of sync");
             let mut boxes = boxes.borrow_mut();
@@ -66,6 +72,7 @@ struct Gallery {
     scroll: controls::PageScroll,
     dump: Option<SyncSender<serde_json::Value>>,
     preferences: Preferences,
+    tokens: Tokens,
     pinned: bool,
     count: usize,
 }
@@ -76,11 +83,10 @@ fn row() -> Div {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let probe = Probe::default();
-        let mut tokens = Tokens::default();
-        tokens.set_preferences(self.preferences);
-        let (frost, ink, secondary) = materials::frost_palette(&tokens);
-        let mut nav = controls::segmented("navigation", &tokens);
+        let probe = Probe::new(self.dump.is_some());
+        let tokens = &self.tokens;
+        let (frost, ink, secondary) = materials::frost_palette(tokens);
+        let mut nav = controls::segmented("navigation", tokens);
         for page in Page::ALL {
             nav = nav.with_choice(
                 page.label(),
@@ -93,10 +99,10 @@ impl Render for Gallery {
             );
         }
         let examples = match self.demo.page {
-            Page::Buttons => self.buttons(&probe, &tokens, cx),
-            Page::Inputs => self.inputs(&probe, &tokens, window, cx),
-            Page::Materials => self.materials(&probe, &tokens, cx),
-            Page::Type => self.typography(&probe, &tokens, cx),
+            Page::Buttons => self.buttons(&probe, tokens, cx),
+            Page::Inputs => self.inputs(&probe, tokens, window, cx),
+            Page::Materials => self.materials(&probe, tokens, cx),
+            Page::Type => self.typography(&probe, tokens, cx),
         };
         let mut options = probe
             .group(div(), &["motion", "contrast", "transparency"])
@@ -119,16 +125,17 @@ impl Render for Gallery {
             ),
         ] {
             let toggle =
-                controls::projective_toggle(id, label, *field(&mut self.preferences), &tokens)
+                controls::projective_toggle(id, label, *field(&mut self.preferences), tokens)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let value = field(&mut this.preferences);
                         *value = !*value;
+                        this.tokens.set_preferences(this.preferences);
                         cx.notify();
                     }));
-            options = options.child(controls::projective_press(toggle, &tokens));
+            options = options.child(controls::projective_press(toggle, tokens));
         }
         let action =
-            controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, &tokens)
+            controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, tokens)
                 .aria_label("Reset gallery")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.demo = Demo::default();
@@ -136,15 +143,16 @@ impl Render for Gallery {
                     this.count = 0;
                     this.pinned = false;
                     this.preferences = Preferences::default();
+                    this.tokens.set_preferences(this.preferences);
                     cx.notify();
                 }));
         let dump = self.dump.clone();
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
         let boxes = probe.0.clone();
-        controls::reveal_focus(
+        let root = if let (Some(tx), Some(boxes)) = (dump, boxes) {
             div().on_children_prepainted(move |bounds, window, _| {
-                if let Some(tx) = &dump && let [b] = bounds.as_slice() {
+                if let [b] = bounds.as_slice() {
                     let mut layout = boxes.take();
                     layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
                     let (count, pinned, prefs) = state;
@@ -154,10 +162,19 @@ impl Render for Gallery {
                     }));
                 }
             })
-            .id("gallery").track_focus(&self.focus)
-            .on_key_down(|event,window,cx| {
+        } else {
+            div()
+        };
+        controls::reveal_focus(
+            root.id("gallery")
+                .track_focus(&self.focus)
+                .on_key_down(|event, window, cx| {
                 if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift { window.focus_prev(cx); } else { window.focus_next(cx); }
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
                     cx.stop_propagation();
                 }
             })
@@ -173,7 +190,18 @@ impl Render for Gallery {
             .text_color(ink)
             .p_8()
             .child(
-                probe.group(div(), &["title","navigation","caption","examples","paper","actions"])
+                probe
+                    .group(
+                        div(),
+                        &[
+                            "title",
+                            "navigation",
+                            "caption",
+                            "examples",
+                            "paper",
+                            "actions",
+                        ],
+                    )
                     .mx_auto()
                     .max_w(px(640.))
                     .flex()
@@ -190,14 +218,10 @@ impl Render for Gallery {
                             .child("Meniscus Gallery"),
                     )
                     .child(nav.finish().w_full())
-                    .child(
-                        div()
-                            .text_color(secondary)
-                            .child(self.demo.page.caption()),
-                    )
+                    .child(div().text_color(secondary).child(self.demo.page.caption()))
                     .child(examples)
                     .child(
-                        materials::paper_card(&tokens)
+                        materials::paper_card(tokens)
                             .p_4()
                             .flex()
                             .flex_col()
@@ -206,7 +230,8 @@ impl Render for Gallery {
                             .child(options),
                     )
                     .child(
-                        probe.group(row(), &["","reset"])
+                        probe
+                            .group(row(), &["", "reset"])
                             .justify_between()
                             .child("Droplet  /  Primary action")
                             .child(action),
@@ -232,6 +257,7 @@ fn main() {
                     scroll: controls::PageScroll::default(),
                     dump: dump_channel(),
                     preferences: Preferences::default(),
+                    tokens: Tokens::default(),
                     pinned: false,
                     count: 0,
                 }

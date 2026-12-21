@@ -185,3 +185,15 @@ git diff --cached --check
 Keep the framework usable without a running shell. Verify downstream Cargo
 patches in an isolated consumer before claiming compatibility. Do not release
 from a library-only check.
+
+### Performance reference
+
+Keep [sekka](https://github.com/bitemyapp/sekka) (and its Rust compositor/toolkit
+stack, Aizome and Sukumo) in mind for rendering and system performance ideas:
+
+- Target tight frame budgets (Aizome aims for 4 ms per frame).
+- Prefer opaque surfaces where possible to reduce overdraw and blur cost.
+- Use damage-only redraws: do not repaint at idle, and cache resolved token
+  snapshots across renders instead of recomputing them every frame.
+- Snap geometry cleanly to the device grid and avoid avoidable allocations in
+  hot render paths.
