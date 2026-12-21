@@ -454,10 +454,14 @@ body.high-contrast .refract-lens {
 
 .tide-fill {
 	position: absolute;
-	inset: 0 auto 0 0;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	height: 100%;
 	border-radius: 999px;
-	background: linear-gradient(90deg, rgba(58, 124, 165, 0.62) 0%, rgba(78, 154, 154, 0.84) 100%);
+	background: linear-gradient(90deg, rgba(58, 124, 165, 0.72) 0%, rgba(78, 154, 154, 0.92) 100%);
 	transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .tide-fill::after {
@@ -608,9 +612,12 @@ body.reduced-motion .tide-loading { animation: none; width: 55%; }
 		<div class="tide-track" aria-hidden="true">
 			<div class="tide-fill" id="liquid-fill" style="width:62%"></div>
 		</div>
-		<input class="liquid-range" id="liquid-slider" type="range" min="4" max="100" value="62" aria-label="Liquid slider">
+		<div class="row" style="justify-content:space-between">
+			<input class="liquid-range" id="liquid-slider" type="range" min="4" max="100" value="62" aria-label="Liquid slider" style="flex:1">
+			<span class="tag" id="liquid-val">62%</span>
+		</div>
 		<div class="tide-track" aria-label="Loading progress">
-			<div class="tide-fill tide-loading"></div>
+			<div class="tide-fill tide-loading" style="width:45%"></div>
 		</div>
 	</section>
 
@@ -783,10 +790,12 @@ body.reduced-motion .tide-loading { animation: none; width: 55%; }
 
 	const liquidSlider = document.getElementById("liquid-slider");
 	const liquidFill = document.getElementById("liquid-fill");
+	const liquidVal = document.getElementById("liquid-val");
 	if (liquidSlider && liquidFill) {
 		let settleTimer = null;
 		liquidSlider.addEventListener("input", () => {
 			liquidFill.style.width = `${liquidSlider.value}%`;
+			if (liquidVal) liquidVal.textContent = `${liquidSlider.value}%`;
 			liquidFill.classList.add("moving");
 			clearTimeout(settleTimer);
 			settleTimer = setTimeout(() => liquidFill.classList.remove("moving"), 160);
