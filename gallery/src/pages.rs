@@ -249,30 +249,26 @@ impl Gallery {
             ("Berry", Color::from_rgb(172, 55, 107)),
         ] {
             let selected = self.preferences.accent.unwrap_or(tokens.accent) == accent;
-            let state = if selected {
-                ControlState::Selected
-            } else {
-                ControlState::Resting
-            };
-            let button = materials::projective_control(label, tokens, state)
-                .role(Role::Button)
-                .aria_label(label)
-                .aria_toggled(controls::toggled(selected))
+            let swatch = row()
                 .child(
-                    row()
-                        .child(
-                            div()
-                                .size(px(14.))
-                                .rounded_full()
-                                .bg(materials::to_rgba(accent)),
-                        )
-                        .child(label),
+                    div()
+                        .size(px(14.))
+                        .rounded_full()
+                        .bg(materials::to_rgba(accent)),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .child(label);
+            colors = colors.child(pebble::button(
+                label,
+                label,
+                swatch,
+                Some(selected),
+                true,
+                tokens,
+                cx.listener(move |this, _, _, cx| {
                     this.preferences.accent = Some(accent);
                     cx.notify();
-                }));
-            colors = colors.child(controls::projective_press(button, tokens));
+                }),
+            ));
         }
         probe
             .group(

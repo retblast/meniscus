@@ -2,8 +2,7 @@
 //! Reference: docs/design-guide.md, docs/mocks/tactile-pebble.html.
 //! The stable outer hit area contains the projected face and its contents.
 use super::controls::{
-    FOCUS_MARK, HoverFade, button_press, focus_ring, maybe_projective_press, press_position,
-    toggled,
+    FOCUS_MARK, HoverFade, block_panel_press, button_press, focus_ring, press_position, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::sea_glass_fill;
@@ -249,7 +248,7 @@ pub fn button(
     } else {
         control.opacity(0.5)
     };
-    maybe_projective_press(control, tokens, enabled)
+    block_panel_press(control).into_any_element()
 }
 
 #[cfg(test)]

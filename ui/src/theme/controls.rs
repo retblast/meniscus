@@ -35,8 +35,8 @@ use gpui::{
 
 use crate::theme::color::Opacity;
 use crate::theme::materials::{
-    SurfaceLight, THUMB_REST, ThumbLight, bar_edge, blend_toward, light_angle, lit_edge,
-    paint_soft_light, radius, resolve_style, to_rgba,
+    SurfaceLight, THUMB_REST, ThumbLight, bar_edge, blend_toward, lit_edge, paint_soft_light,
+    radius, resolve_style, to_rgba,
 };
 use crate::theme::meniscus::{
     DropletFocus, FocusRing, InputFocus, Segmented, ShadowLayer, Slider, Toggle,
@@ -639,6 +639,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         .id(id)
         .relative()
         .flex_shrink_0()
+        .px_3()
         .rounded(px(radius))
         .bg(to_rgba(if high_contrast {
             tokens.paper.background
@@ -1039,6 +1040,7 @@ fn segment(
         .tab_index(0);
     let face = div()
         .id("projective-segment-face")
+        .w_full()
         .h_full()
         .px_3()
         .flex()
@@ -1524,10 +1526,13 @@ impl PressVisual {
         strength: f32,
     ) -> gpui::ProjectiveTransform {
         let [x, y] = press_position(face, self.position);
-        let tilt = 14. * self.amount * strength;
+        let width = f32::from(face.size.width).max(1.);
+        let max_tilt = (14_f32).min(960. / width);
+        let tilt = max_tilt * self.amount * strength;
+        let scaled_depth = depth * (max_tilt / 14.).max(0.25);
         gpui::ProjectiveTransform {
             perspective: px(180.),
-            recession: px(depth * self.amount),
+            recession: px(scaled_depth * self.amount),
             rotate_x: gpui::Radians(((0.5 - y) * tilt).to_radians()),
             rotate_y: gpui::Radians(((x - 0.5) * tilt).to_radians()),
         }
@@ -1908,46 +1913,7 @@ impl Pressure {
                         BorderStyle::Solid,
                     ));
                 }
-                if amount > 0. {
-                    let depth = Rgba {
-                        a: shade.a * amount,
-                        ..shade
-                    };
-                    let position = press_position(bounds, press.position);
-                    if !reduced && thumb.is_none() {
-                        // Like the comparison's pressure gradient, darken the
-                        // pressed area and let the shade fade into the face.
-                        paint_soft_light(
-                            window,
-                            bounds,
-                            f32::from(corner.top_left),
-                            position,
-                            [
-                                f32::from(bounds.size.width) * 0.8,
-                                f32::from(bounds.size.height) * 0.8,
-                            ],
-                            depth,
-                        );
-                    } else {
-                        let fill = if reduced {
-                            depth.into()
-                        } else {
-                            linear_gradient(
-                                light_angle(position),
-                                linear_color_stop(depth, 0.),
-                                linear_color_stop(Rgba { a: 0., ..depth }, 0.85),
-                            )
-                        };
-                        window.paint_quad(quad(
-                            bounds,
-                            corner,
-                            fill,
-                            px(0.),
-                            transparent_black(),
-                            BorderStyle::Solid,
-                        ));
-                    }
-                }
+                let _ = (amount, reduced, shade);
             },
         )
         .absolute()
