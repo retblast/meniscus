@@ -61,6 +61,10 @@ repository.
   consumer apps.
 - `docs/mocks/kit/tokens.css` is generated from `core/src/theme/` and verified
   by a `meniscus-core` unit test.
+- `docs/mocks/kit/` implements the adopted matte sea-glass and optical clear
+  pebble recipes from `docs/design-guide.md` and `docs/mocks/tactile-pebble.html`.
+  Do not reintroduce the legacy glossy/candy highlights from
+  `docs/mocks/gallery.html`.
 - When editing shared meniscus tokens or controls, update the kit and regenerate
   `docs/mocks/kit/tokens.css`.
 - Consumer apps should reuse `docs/mocks/kit/` (referencing the source meniscus

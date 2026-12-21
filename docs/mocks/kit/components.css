@@ -1,4 +1,8 @@
 /* Shared component classes for Meniscus HTML mocks.
+ * Implements the adopted tactile sea-glass and optical clear pebble rules from
+ * docs/design-guide.md and docs/mocks/tactile-pebble.html (not the legacy
+ * glossy/candy highlights from docs/mocks/gallery.html).
+ *
  * Requires tokens.css (and optionally states.css).
  */
 
@@ -42,6 +46,12 @@
 	box-shadow: var(--mn-shadow-paper);
 }
 
+.mn-dark-frost {
+	background: rgba(24, 34, 42, 0.78);
+	color: #e8f1f5;
+	border-color: rgba(255, 255, 255, 0.14);
+}
+
 .mn-btn {
 	position: relative;
 	display: inline-flex;
@@ -50,13 +60,15 @@
 	gap: var(--mn-space-3, 8px);
 	min-height: var(--mn-control-target, 28px);
 	padding: 0 var(--mn-space-3, 8px);
-	border: none;
+	border: 1px solid transparent;
 	border-radius: var(--mn-radius-button, 10px);
-	background: none;
+	background: transparent;
 	color: inherit;
 	font: inherit;
+	cursor: pointer;
 }
 
+/* Sea-glass stone pill (calm, matte, denser center, translucent rim). */
 .mn-pill {
 	position: relative;
 	display: inline-flex;
@@ -65,23 +77,55 @@
 	gap: var(--mn-droplet-gap, 8px);
 	min-height: 30px;
 	padding: 0 var(--mn-space-6, 14px);
-	border: none;
-	border-radius: 18px;
-	background: #f9fcff;
-	box-shadow: 0 1px 6px rgba(0, 0, 0, 0.13);
+	border: 1px solid rgba(255, 255, 255, 0.45);
+	border-radius: 999px;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(247, 250, 252, 0.88) 0%,
+		rgba(226, 237, 242, 0.56) 72%,
+		rgba(205, 222, 230, 0.30) 100%
+	);
+	box-shadow:
+		0 2px 6px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
 	font: inherit;
-	font-weight: 600;
+	font-weight: 500;
 	color: inherit;
+	cursor: pointer;
+	transition:
+		transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+		background 180ms ease,
+		box-shadow 180ms ease,
+		border-color 180ms ease;
 }
 
-.mn-pill.primary {
-	background: var(--mn-selection);
-	color: var(--mn-accent-ink);
+.mn-pill:hover:not(:disabled) {
+	box-shadow:
+		0 4px 12px rgba(24, 42, 56, 0.14),
+		inset 0 1px 0 rgba(255, 255, 255, 0.70);
+}
+
+.mn-pill.primary,
+.mn-pill.accent {
+	background: radial-gradient(
+		ellipse at center,
+		rgba(64, 126, 162, 0.82) 0%,
+		rgba(74, 134, 168, 0.62) 72%,
+		rgba(92, 146, 176, 0.38) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.35);
+	color: #f6fafc;
 }
 
 .mn-pill.danger {
-	background: var(--mn-danger-wash);
-	color: var(--mn-danger);
+	background: radial-gradient(
+		ellipse at center,
+		rgba(184, 92, 102, 0.84) 0%,
+		rgba(184, 92, 102, 0.62) 72%,
+		rgba(184, 92, 102, 0.34) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.35);
+	color: #fff8f9;
 }
 
 .mn-toggle {
@@ -96,6 +140,7 @@
 	background: none;
 	color: inherit;
 	font: inherit;
+	cursor: pointer;
 }
 
 .mn-toggle::after {
@@ -130,23 +175,47 @@
 
 .mn-tabs > button[aria-pressed="true"],
 .mn-tabs > button[aria-selected="true"] {
-	background: #ffffff;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(255, 254, 253, 0.96) 0%,
+		rgba(244, 248, 250, 0.82) 100%
+	);
 	color: var(--mn-accent-ink);
 	font-weight: 600;
+	box-shadow:
+		0 1px 4px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 
-.mn-field {
+/* Recessed sea-glass input well (denser center for crisp text, translucent rim). */
+.mn-field,
+.mn-sea-field {
 	display: flex;
 	align-items: center;
 	height: 34px;
 	padding: 0 var(--mn-space-3, 8px);
-	border: 1px solid var(--mn-paper-field-edge);
-	border-radius: var(--mn-radius-chip, 8px);
-	background: var(--mn-paper-field-fill);
-	box-shadow: var(--mn-shadow-field-inset);
+	border: 1px solid rgba(255, 255, 255, 0.55);
+	border-radius: 12px;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(255, 254, 253, 0.96) 0%,
+		rgba(244, 248, 250, 0.72) 78%,
+		rgba(226, 236, 242, 0.42) 100%
+	);
+	box-shadow: inset 0 1px 3px rgba(24, 42, 56, 0.14);
+	transition: box-shadow 140ms ease, border-color 140ms ease;
 }
 
-.mn-field input {
+.mn-field:focus-within,
+.mn-sea-field:focus-within {
+	border-color: var(--mn-accent);
+	box-shadow:
+		inset 0 1px 3px rgba(24, 42, 56, 0.12),
+		0 0 0 2px rgba(58, 124, 165, 0.25);
+}
+
+.mn-field input,
+.mn-sea-field input {
 	flex: 1;
 	min-width: 0;
 	height: 30px;
@@ -155,6 +224,7 @@
 	padding: 0;
 	font: inherit;
 	color: inherit;
+	outline: none;
 }
 
 .mn-well {
@@ -175,98 +245,182 @@
 	font-weight: 600;
 }
 
-/* Tactile river-pebble hover/active lighting driven by --press-light-x / --press-light-y. */
+/* Tactile sea-glass stone pebble (default for .mn-pebble).
+ * Uses a broad matte sheen and radial opacity (denser center, translucent rim)
+ * instead of glossy plastic/candy highlights.
+ *
+ * For stationary hit targets during projective tilt, wrap the label inside
+ * <span class="face">...</span>. Direct buttons without .face also work.
+ */
 .mn-pebble {
+	position: relative;
+	border: 1px solid rgba(255, 255, 255, 0.45);
+	border-radius: 999px;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(247, 250, 252, 0.88) 0%,
+		rgba(226, 237, 242, 0.56) 72%,
+		rgba(205, 222, 230, 0.30) 100%
+	);
+	box-shadow:
+		0 2px 6px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
+	cursor: pointer;
+	transition:
+		transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+		background 180ms ease,
+		box-shadow 180ms ease,
+		border-color 180ms ease;
+	transform: perspective(260px)
+		translateZ(var(--tz, 0px))
+		rotateX(var(--rx, 0deg))
+		rotateY(var(--ry, 0deg));
+}
+
+.mn-pebble:has(> .face) {
+	padding: 0;
 	border: 0;
-	border-radius: var(--mn-radius-button, 10px);
 	background: transparent;
 	box-shadow: none;
-	isolation: isolate;
+	transform: none;
+}
+
+.mn-pebble > .face {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 8px 16px;
+	border-radius: inherit;
+	border: 1px solid rgba(255, 255, 255, 0.45);
+	background: radial-gradient(
+		ellipse at center,
+		rgba(247, 250, 252, 0.88) 0%,
+		rgba(226, 237, 242, 0.56) 72%,
+		rgba(205, 222, 230, 0.30) 100%
+	);
+	box-shadow:
+		0 2px 6px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
 	transition:
-		transform 160ms cubic-bezier(0.33, 1, 0.68, 1),
-		background-color 160ms cubic-bezier(0.33, 1, 0.68, 1),
-		box-shadow 160ms ease-out;
+		transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+		background 180ms ease,
+		box-shadow 180ms ease,
+		border-color 180ms ease;
+	transform: perspective(260px)
+		translateZ(var(--tz, 0px))
+		rotateX(var(--rx, 0deg))
+		rotateY(var(--ry, 0deg));
 }
 
-.mn-pebble::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	opacity: 0;
-	z-index: -1;
-	background:
-		radial-gradient(
-			120% 160% at var(--press-light-x, 30%) var(--press-light-y, 10%),
-			rgba(255, 255, 255, 0.7) 0%,
-			rgba(255, 255, 255, 0.3) 34%,
-			transparent 70%
-		),
-		linear-gradient(
-			172deg,
-			color-mix(in srgb, var(--mn-accent) 14%, rgba(255, 255, 255, 0.45)) 0%,
-			color-mix(in srgb, var(--mn-accent) 24%, rgba(219, 229, 240, 0.4)) 100%
-		);
+.mn-pebble:not(:has(> .face)):hover:not(:disabled),
+.mn-pebble:hover:not(:disabled) > .face {
 	box-shadow:
-		inset 0 1px 0.5px rgba(255, 255, 255, 0.7),
-		inset 0 -1px 1px color-mix(in srgb, var(--mn-accent) 30%, rgba(109, 135, 158, 0.5));
-	transition: opacity 160ms ease-out, background 160ms ease-out, box-shadow 160ms ease-out;
+		0 4px 12px rgba(24, 42, 56, 0.14),
+		inset 0 1px 0 rgba(255, 255, 255, 0.70);
 }
 
-.mn-pebble::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	opacity: 0;
-	z-index: 1;
-	background:
-		radial-gradient(
-			56% 52% at var(--press-light-x, 30%) var(--press-light-y, 12%),
-			rgba(255, 255, 255, 0.65) 0%,
-			rgba(255, 255, 255, 0.18) 38%,
-			transparent 72%
-		),
-		linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, transparent 46%);
-	transition: opacity 160ms ease-out;
+.mn-pebble:where(.primary, .accent):not(:has(> .face)),
+.mn-pebble:where(.primary, .accent) > .face {
+	background: radial-gradient(
+		ellipse at center,
+		rgba(64, 126, 162, 0.82) 0%,
+		rgba(74, 134, 168, 0.62) 72%,
+		rgba(92, 146, 176, 0.38) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.35);
+	color: #f6fafc;
 }
 
-.mn-pebble:where(.selected, .active, [aria-expanded="true"]):not(:hover):not(:active):not([data-pressing])::before {
-	opacity: 0.55;
+.mn-pebble.danger:not(:has(> .face)),
+.mn-pebble.danger > .face {
+	background: radial-gradient(
+		ellipse at center,
+		rgba(184, 92, 102, 0.84) 0%,
+		rgba(184, 92, 102, 0.62) 72%,
+		rgba(184, 92, 102, 0.34) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.35);
+	color: #fff8f9;
 }
 
-.mn-pebble:is(:hover, :focus-visible):not(:disabled) {
+/* Optical clear pebble (transparent at rest, revealed softly by pointer light). */
+.mn-pebble.optical:not(:has(> .face)),
+.mn-pebble.optical > .face {
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+}
+
+.mn-pebble.optical:not(:has(> .face)):is(:hover, :focus-visible):not(:disabled),
+.mn-pebble.optical:is(:hover, :focus-visible):not(:disabled) > .face {
+	background: radial-gradient(
+		ellipse at var(--mx, 50%) var(--my, 40%),
+		rgba(255, 255, 255, 0.58) 0%,
+		rgba(235, 244, 249, 0.28) 65%,
+		rgba(220, 234, 242, 0.10) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.52);
 	box-shadow:
-		0 1px 2px rgba(18, 40, 58, 0.12),
-		0 4px 8px -4px color-mix(in srgb, var(--mn-accent) 30%, rgba(18, 40, 58, 0.22));
+		0 2px 8px rgba(24, 42, 56, 0.08),
+		inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
-.mn-pebble:is(:hover, :focus-visible):not(:disabled)::before {
-	opacity: 1;
+.mn-dark-frost .mn-pebble.optical:not(:has(> .face)),
+.mn-dark-frost .mn-pebble.optical > .face {
+	color: #e8f1f5;
 }
 
-.mn-pebble:is(:hover, :focus-visible):not(:disabled)::after {
-	opacity: 0.85;
+.mn-dark-frost .mn-pebble.optical:not(:has(> .face)):is(:hover, :focus-visible):not(:disabled),
+.mn-dark-frost .mn-pebble.optical:is(:hover, :focus-visible):not(:disabled) > .face {
+	background: radial-gradient(
+		ellipse at var(--mx, 50%) var(--my, 40%),
+		rgba(255, 255, 255, 0.24) 0%,
+		rgba(190, 218, 234, 0.10) 70%,
+		transparent 100%
+	);
+	border-color: rgba(255, 255, 255, 0.26);
 }
 
-.mn-pebble:is(:active, [data-pressing]):not(:disabled)::before {
-	opacity: 1;
-	background:
-		radial-gradient(
-			120% 150% at var(--press-x, 50%) var(--press-y, 50%),
-			rgba(255, 255, 255, 0.65) 0%,
-			rgba(255, 255, 255, 0.3) 28%,
-			transparent 62%
-		),
-		linear-gradient(
-			172deg,
-			color-mix(in srgb, var(--mn-accent) 12%, rgba(223, 232, 240, 0.65)) 0%,
-			color-mix(in srgb, var(--mn-accent) 26%, rgba(195, 210, 224, 0.6)) 100%
-		);
+/* Seven muted mineral sea-glass tones from docs/design-guide.md. */
+.mn-tone-slate:not(:has(> .face)),
+.mn-tone-slate > .face {
+	background: radial-gradient(ellipse at center, rgba(108, 125, 138, 0.84) 0%, rgba(108, 125, 138, 0.62) 72%, rgba(108, 125, 138, 0.34) 100%);
+	color: #f6fafc;
 }
 
-.mn-pebble:is(:active, [data-pressing]):not(:disabled)::after {
-	opacity: 0.35;
+.mn-tone-ocean:not(:has(> .face)),
+.mn-tone-ocean > .face {
+	background: radial-gradient(ellipse at center, rgba(58, 124, 165, 0.84) 0%, rgba(58, 124, 165, 0.62) 72%, rgba(58, 124, 165, 0.34) 100%);
+	color: #f6fafc;
+}
+
+.mn-tone-sage:not(:has(> .face)),
+.mn-tone-sage > .face {
+	background: radial-gradient(ellipse at center, rgba(78, 154, 129, 0.84) 0%, rgba(78, 154, 129, 0.62) 72%, rgba(78, 154, 129, 0.34) 100%);
+	color: #f6fafc;
+}
+
+.mn-tone-amber:not(:has(> .face)),
+.mn-tone-amber > .face {
+	background: radial-gradient(ellipse at center, rgba(186, 136, 62, 0.84) 0%, rgba(186, 136, 62, 0.62) 72%, rgba(186, 136, 62, 0.34) 100%);
+	color: #fffdf7;
+}
+
+.mn-tone-rose:not(:has(> .face)),
+.mn-tone-rose > .face {
+	background: radial-gradient(ellipse at center, rgba(184, 92, 102, 0.84) 0%, rgba(184, 92, 102, 0.62) 72%, rgba(184, 92, 102, 0.34) 100%);
+	color: #fff8f9;
+}
+
+.mn-tone-plum:not(:has(> .face)),
+.mn-tone-plum > .face {
+	background: radial-gradient(ellipse at center, rgba(132, 104, 158, 0.84) 0%, rgba(132, 104, 158, 0.62) 72%, rgba(132, 104, 158, 0.34) 100%);
+	color: #faf8fc;
+}
+
+.mn-tone-graphite:not(:has(> .face)),
+.mn-tone-graphite > .face {
+	background: radial-gradient(ellipse at center, rgba(52, 66, 76, 0.88) 0%, rgba(52, 66, 76, 0.68) 72%, rgba(52, 66, 76, 0.38) 100%);
+	color: #f2f6f9;
 }

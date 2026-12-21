@@ -2,12 +2,18 @@
 
 Shared HTML, CSS, and optional JavaScript for Meniscus and R-suite consumer mocks.
 
+The kit implements the adopted **matte sea-glass** and **optical clear pebble** recipes from [docs/design-guide.md](../../design-guide.md) and [docs/mocks/tactile-pebble.html](../tactile-pebble.html). Do not use the legacy glossy/candy highlights from `docs/mocks/gallery.html`.
+
 ## Files
 
 - `tokens.css` — Generated CSS custom properties (`--mn-*`) from `core/src/theme/css.rs`. Do not edit by hand.
-- `states.css` — State modifiers (`body.contrast`, `body.solid`, `body.reduced`, focus-visible ring, disabled opacity).
-- `components.css` — Reusable layout and control classes (`.mn-frame`, `.mn-tools`, `.mn-actions`, `.mn-card`, `.mn-btn`, `.mn-pill`, `.mn-toggle`, `.mn-tabs`, `.mn-field`, `.mn-well`, `.mn-pebble`).
-- `controls.js` — Optional ES module helper for pointer press-light tracking and accessible toggle/tab state switching.
+- `states.css` — State modifiers (`body.contrast`, `body.solid`, `body.reduced`, `body.reduced-motion`, focus-visible ring, disabled opacity).
+- `components.css` — Reusable layout and control classes:
+  - Layout: `.mn-frame`, `.mn-tools`, `.mn-actions`, `.mn-card`, `.mn-dark-frost`.
+  - Sea-glass buttons: `.mn-pebble` (matte sea-glass stone by default), `.mn-pebble.primary` / `.mn-pebble.accent`, `.mn-pebble.danger`, `.mn-pebble.optical` (clear at rest, revealed by pointer light), and `.mn-pill` (`.primary`, `.danger`).
+  - Mineral tones: `.mn-tone-slate`, `.mn-tone-ocean`, `.mn-tone-sage`, `.mn-tone-amber`, `.mn-tone-rose`, `.mn-tone-plum`, `.mn-tone-graphite`.
+  - Inputs and switches: `.mn-field` / `.mn-sea-field` (recessed sea-glass input well), `.mn-toggle`, `.mn-tabs`, `.mn-well`.
+- `controls.js` — Optional ES module helper for global cursor light (`--lx`, `--ly`), sea-glass pebble pointer tilt/recede (`--mx`, `--my`, `--tz`, `--rx`, `--ry`), and accessible toggle/tab state switching.
 
 ## Usage
 
@@ -17,6 +23,14 @@ Link the stylesheets in order from your mock HTML:
 <link rel="stylesheet" href="path/to/docs/mocks/kit/tokens.css">
 <link rel="stylesheet" href="path/to/docs/mocks/kit/states.css">
 <link rel="stylesheet" href="path/to/docs/mocks/kit/components.css">
+```
+
+For stationary hit targets during projective tilt, wrap the button label in `<span class="face">`:
+
+```html
+<button class="mn-pebble primary" type="button">
+	<span class="face">Apply</span>
+</button>
 ```
 
 Optional interaction helper:
