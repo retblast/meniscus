@@ -169,74 +169,74 @@ impl Render for Gallery {
             root.id("gallery")
                 .track_focus(&self.focus)
                 .on_key_down(|event, window, cx| {
-                if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
+                    if event.keystroke.key == "tab" {
+                        if event.keystroke.modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        cx.stop_propagation();
                     }
-                    cx.stop_propagation();
-                }
-            })
-            .size_full()
-            .overflow_y_scroll(),
+                })
+                .size_full()
+                .overflow_y_scroll(),
             &self.scroll,
-            &tokens,
+            tokens,
         )
-            .bg(rgb(0xc8dce6))
-            .font(materials::ui_font(cx))
-            .text_size(px(14.))
-            .line_height(px(21.))
-            .text_color(ink)
-            .p_8()
-            .child(
-                probe
-                    .group(
-                        div(),
-                        &[
-                            "title",
-                            "navigation",
-                            "caption",
-                            "examples",
-                            "paper",
-                            "actions",
-                        ],
-                    )
-                    .mx_auto()
-                    .max_w(px(640.))
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .bg(frost)
-                    .rounded_xl()
-                    .p_6()
-                    .child(
-                        div()
-                            .text_size(px(26.))
-                            .line_height(px(39.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Meniscus Gallery"),
-                    )
-                    .child(nav.finish().w_full())
-                    .child(div().text_color(secondary).child(self.demo.page.caption()))
-                    .child(examples)
-                    .child(
-                        materials::paper_card(tokens)
-                            .p_4()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
-                            .child(options),
-                    )
-                    .child(
-                        probe
-                            .group(row(), &["", "reset"])
-                            .justify_between()
-                            .child("Droplet  /  Primary action")
-                            .child(action),
-                    ),
-            )
+        .bg(rgb(0xc8dce6))
+        .font(materials::ui_font(cx))
+        .text_size(px(14.))
+        .line_height(px(21.))
+        .text_color(ink)
+        .p_8()
+        .child(
+            probe
+                .group(
+                    div(),
+                    &[
+                        "title",
+                        "navigation",
+                        "caption",
+                        "examples",
+                        "paper",
+                        "actions",
+                    ],
+                )
+                .mx_auto()
+                .max_w(px(640.))
+                .flex()
+                .flex_col()
+                .gap_5()
+                .bg(frost)
+                .rounded_xl()
+                .p_6()
+                .child(
+                    div()
+                        .text_size(px(26.))
+                        .line_height(px(39.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Meniscus Gallery"),
+                )
+                .child(nav.finish().w_full())
+                .child(div().text_color(secondary).child(self.demo.page.caption()))
+                .child(examples)
+                .child(
+                    materials::paper_card(tokens)
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
+                        .child(options),
+                )
+                .child(
+                    probe
+                        .group(row(), &["", "reset"])
+                        .justify_between()
+                        .child("Droplet  /  Primary action")
+                        .child(action),
+                ),
+        )
     }
 }
 

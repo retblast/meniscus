@@ -1,10 +1,12 @@
-//! River pebble tool buttons. Reference: rterm 0eea4c3, rcode-rterm.html.
+//! Matte sea-glass and optical clear pebble buttons.
+//! Reference: docs/design-guide.md, docs/mocks/tactile-pebble.html.
 //! The stable outer hit area contains the projected face and its contents.
 use super::controls::{
     FOCUS_MARK, HoverFade, button_press, focus_ring, maybe_projective_press, press_position,
     toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
+use super::optics::sea_glass_fill;
 use super::{ControlState, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, Hsla, Pixels,
@@ -46,49 +48,47 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
 struct Face {
     top: Rgba,
     bottom: Rgba,
+    edge: Rgba,
     shadows: Vec<BoxShadow>,
     highlight: f32,
 }
 
 fn face(state: ControlState, a: Rgba) -> Option<Face> {
     use ControlState::*;
-    let (top, bottom, shadows, highlight) = match state {
+    let (base, edge, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Selected => (
-            tint(rgba(0xffffff8c), a, 0.12),
-            tint(rgba(0xd5e0ea80), a, 0.20),
+            tint(rgba(0xf4f8fae0), a, 0.14),
+            rgba(0xffffff73),
             vec![
-                shadow(tint(rgba(0x66829b8c), a, 0.30), 0., 1., 1.5, 0., true),
-                shadow(rgba(0xffffff99), 0., -1., 0.5, 0., true),
+                shadow(tint(rgba(0x182a3822), a, 0.20), 0., 1., 2., 0., true),
+                shadow(rgba(0xffffff66), 0., 1., 0., 0., true),
             ],
             0.,
         ),
         Hovered | Focused => (
-            tint(rgba(0xffffff73), a, 0.14),
-            tint(rgba(0xdbe5f066), a, 0.24),
+            tint(rgba(0xf7fafce0), a, 0.08),
+            rgba(0xffffff8c),
             vec![
-                shadow(rgba(0x12283a1f), 0., 1., 2., 0., false),
-                shadow(tint(rgba(0x12283a38), a, 0.30), 0., 4., 8., -4., false),
-                shadow(rgba(0xffffffb3), 0., 1., 0.5, 0., true),
-                shadow(tint(rgba(0x6d879e80), a, 0.30), 0., -1., 1., 0., true),
+                shadow(rgba(0x182a381a), 0., 2., 6., 0., false),
+                shadow(rgba(0xffffff8c), 0., 1., 0., 0., true),
             ],
-            0.85,
+            0.22,
         ),
         Pressed => (
-            tint(rgba(0xdfe8f0a6), a, 0.12),
-            tint(rgba(0xc3d2e099), a, 0.26),
+            tint(rgba(0xe0ebf0d4), a, 0.18),
+            rgba(0xffffff59),
             vec![
-                shadow(tint(rgba(0x4c6880b3), a, 0.34), 0., 1.5, 2.5, 0., true),
-                shadow(rgba(0xffffffb3), 0., -1., 0.5, 0., true),
-                shadow(tint(rgba(0x6d879eb3), a, 0.22), 1., 0., 1.5, 0., true),
-                shadow(rgba(0xffffff8c), -1., 0., 1.5, 0., true),
+                shadow(tint(rgba(0x182a382e), a, 0.24), 0., 1.5, 3., 0., true),
+                shadow(rgba(0xffffff59), 0., -1., 0.5, 0., true),
             ],
-            0.35,
+            0.,
         ),
     };
     Some(Face {
-        top,
-        bottom,
+        top: sea_glass_fill(base, 0.0),
+        bottom: sea_glass_fill(base, 1.0),
+        edge,
         shadows,
         highlight,
     })
@@ -107,31 +107,29 @@ impl Face {
         }
         window.paint_drop_shadows(bounds, corner, &shadows);
         let fill = linear_gradient(
-            172.,
+            180.,
             linear_color_stop(fade(self.top), 0.),
             linear_color_stop(fade(self.bottom), 1.),
         );
         window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(RADIUS)));
+        window.paint_quad(
+            outline(bounds, fade(self.edge), BorderStyle::Solid).corner_radii(px(RADIUS)),
+        );
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
-            for (reach, strength) in [
-                ([w * 0.84, h * 1.12], 0.7),
-                ([w * 0.40, h * 0.37], 0.65 * self.highlight),
-            ] {
-                paint_soft_light(
-                    window,
-                    bounds,
-                    RADIUS,
-                    light,
-                    reach,
-                    fade(Rgba {
-                        a: strength,
-                        ..rgb(0xffffff)
-                    }),
-                );
-            }
+            paint_soft_light(
+                window,
+                bounds,
+                RADIUS,
+                light,
+                [w * 0.90, h * 1.10],
+                fade(Rgba {
+                    a: self.highlight,
+                    ..rgb(0xffffff)
+                }),
+            );
         }
     }
 }
@@ -269,7 +267,9 @@ mod tests {
         assert!(raised.shadows.iter().any(|s| !s.inset));
         assert!(pressed.shadows.iter().all(|s| s.inset));
         assert_eq!(selected.highlight, 0.);
-        assert!(raised.highlight > pressed.highlight);
+        assert_eq!(pressed.highlight, 0.);
+        assert!(raised.top.a > raised.bottom.a);
+        assert!(raised.highlight > pressed.highlight && raised.highlight < 0.35);
         assert_eq!(
             face(ControlState::Focused, accent)
                 .ok_or("Missing focus")?

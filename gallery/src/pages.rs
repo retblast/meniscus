@@ -21,7 +21,7 @@ impl Page {
     }
     pub fn caption(self) -> &'static str {
         match self {
-            Self::Buttons => "River pebble / Toolbar on glass",
+            Self::Buttons => "Sea-glass pebble / Toolbar on glass",
             Self::Inputs => "Fields, sliders and a live level indicator",
             Self::Materials => "Surface materials and accent colours",
             Self::Type => "System font families / Edit the sample on Inputs",
