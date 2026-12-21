@@ -77,8 +77,22 @@ repository.
 
 - Follow `rust10x` style for new and rewritten Rust code: small modules with
   explicit ownership, narrow public APIs, typed errors, and focused tests.
-  Match surrounding style when editing legacy code lightly so restyles stay
-  in separate commits.
+  Before writing error types, module layout, tests, or constructors, consult
+  the matching guide in `https://github.com/rust10x/rust10x/tree/main/pack/guide/base`:
+  `best-practices-error.md`, `best-practices-code-structure.md`,
+  `best-practices-test.md`, and `best-practices-general.md`. Match surrounding
+  style when editing legacy code lightly so restyles stay in separate commits.
+- Depart from `rust10x` in one place: an error's `Display` prints its readable
+  message instead of `{self:?}`, because UI surfaces show error text to users.
+- Build zero-argument values through `Default` (derived when right). Keep
+  `new(...)` for constructors with arguments, `from_...(...)` for conversions,
+  `with_...(self, ...) -> Self` for consuming builders, and `set_...(&mut self, ...)`
+  for setters. Take `impl Into<...>` when callers pass more than one string or
+  path type.
+- Implement `Default`, `From`, `FromStr`, and other standard traits in their
+  own `impl` blocks, not as inherent methods reusing the trait's method name.
+- Import macros with `use` and call them unqualified. Put a blank line before
+  a field or variant that carries a comment or attribute, unless it comes first.
 - Delete dead code or gate test-only helpers behind `#[cfg(test)]`. Prefer
   `forbid(dead_code)` and `forbid(unused_imports)`. Keep items in `main.rs`
   private so dead code is not hidden at the crate root.
