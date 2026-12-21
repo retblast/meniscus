@@ -63,6 +63,7 @@ struct Gallery {
     sample: String,
     sample_focus: FocusHandle,
     focus: FocusHandle,
+    scroll: controls::PageScroll,
     dump: Option<SyncSender<serde_json::Value>>,
     preferences: Preferences,
     pinned: bool,
@@ -141,17 +142,18 @@ impl Render for Gallery {
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
         let boxes = probe.0.clone();
-        div().on_children_prepainted(move |bounds, window, _| {
-            if let Some(tx) = &dump && let [b] = bounds.as_slice() {
-                let mut layout = boxes.take();
-                layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
-                let (count, pinned, prefs) = state;
-                let _ = tx.try_send(serde_json::json!({
-                    "page":demo.page.label(),"volume":demo.volume,"steps":demo.steps,"details":demo.details,"action":demo.action,"boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
-                    "motion":prefs.reduced_motion,"transparency":prefs.reduced_transparency,"contrast":prefs.high_contrast
-                }));
-            }
-        })
+        controls::reveal_focus(
+            div().on_children_prepainted(move |bounds, window, _| {
+                if let Some(tx) = &dump && let [b] = bounds.as_slice() {
+                    let mut layout = boxes.take();
+                    layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
+                    let (count, pinned, prefs) = state;
+                    let _ = tx.try_send(serde_json::json!({
+                        "page":demo.page.label(),"volume":demo.volume,"steps":demo.steps,"details":demo.details,"action":demo.action,"boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
+                        "motion":prefs.reduced_motion,"transparency":prefs.reduced_transparency,"contrast":prefs.high_contrast
+                    }));
+                }
+            })
             .id("gallery").track_focus(&self.focus)
             .on_key_down(|event,window,cx| {
                 if event.keystroke.key == "tab" {
@@ -160,7 +162,10 @@ impl Render for Gallery {
                 }
             })
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scroll(),
+            &self.scroll,
+            &tokens,
+        )
             .bg(rgb(0xc8dce6))
             .font(materials::ui_font(cx))
             .text_size(px(14.))
@@ -224,6 +229,7 @@ fn main() {
                     sample: String::new(),
                     sample_focus: cx.focus_handle(),
                     focus,
+                    scroll: controls::PageScroll::default(),
                     dump: dump_channel(),
                     preferences: Preferences::default(),
                     pinned: false,
