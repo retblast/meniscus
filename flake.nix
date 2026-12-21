@@ -98,6 +98,7 @@
         program = "${self.packages.${system}.default}/bin/meniscus-gallery";
       };
       nixosModules.default = ./module.nix;
+      homeManagerModules.default = ./home-manager.nix;
       devShells.${system}.default = pkgs.mkShell {
         LD_LIBRARY_PATH = runtimePath;
         packages = with pkgs; [
@@ -130,6 +131,16 @@
         assert !(etc { } ? "meniscus/policy.json");
         assert builtins.fromJSON (policy true) == { reducedMotion = true; };
         assert builtins.fromJSON (policy false) == { reducedMotion = false; };
+        assert
+          builtins.fromJSON (
+            (etc {
+              highContrast = true;
+              reducedTransparency = false;
+            })."meniscus/policy.json".text
+          ) == {
+            highContrast = true;
+            reducedTransparency = false;
+          };
         pkgs.rustPlatform.buildRustPackage {
           pname = "meniscus-core";
           version = (builtins.fromTOML (builtins.readFile ./core/Cargo.toml)).package.version;
