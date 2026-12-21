@@ -280,7 +280,7 @@ fn coverage(
         .map(|&[x, y]| [x * scale, y * scale + down])
         .collect();
     let edges = || points.iter().zip(points.iter().cycle().skip(1));
-    let mut crossings = Vec::new();
+    let mut crossings = Vec::with_capacity(8);
     for row in 0..height {
         needed().then_some(())?;
         let cells = &mut cover[row * width..(row + 1) * width];
@@ -316,7 +316,7 @@ fn blur(cells: &mut [f32], size: [usize; 2], sigma: f32, needed: &impl Fn() -> b
     if sigma <= 0. || width == 0 || height == 0 {
         return Some(());
     }
-    let mut line = Vec::new();
+    let mut line = Vec::with_capacity(width.max(height));
     for radius in box_radii(sigma) {
         for row in cells.chunks_exact_mut(width) {
             needed().then_some(())?;
