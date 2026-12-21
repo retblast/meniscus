@@ -55,6 +55,17 @@ repository.
   any unresolved mismatch. Do not relax thresholds, silently update a golden
   image or claim parity from a visual estimate. Keep private data out of dumps.
 
+### Shared HTML mock kit
+
+- `docs/mocks/kit/` is the shared HTML/CSS/JS mock kit for meniscus and R-suite
+  consumer apps.
+- `docs/mocks/kit/tokens.css` is generated from `core/src/theme/` and verified
+  by a `meniscus-core` unit test.
+- When editing shared meniscus tokens or controls, update the kit and regenerate
+  `docs/mocks/kit/tokens.css`.
+- Consumer apps should reuse `docs/mocks/kit/` (referencing the source meniscus
+  revision) instead of rebuilding control styles from scratch.
+
 ### Shared behavior
 
 - Inherit the user's interface (system UI or sans), serif, monospace and emoji

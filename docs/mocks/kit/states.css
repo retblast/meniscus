@@ -1,0 +1,32 @@
+/* Shared interaction and appearance state modifiers for Meniscus mocks. */
+
+body.contrast button,
+body.contrast .mn-btn,
+body.contrast .mn-pill,
+body.contrast .mn-field,
+body.contrast .mn-card {
+	outline: 1px solid currentColor;
+}
+
+body.solid .mn-frame,
+body.solid .mn-tools,
+body.solid main,
+body.solid .tools {
+	background: var(--mn-fallback-glass);
+}
+
+body.reduced * {
+	transition: none !important;
+	transform: none !important;
+}
+
+:where(button, .mn-btn, .mn-pill, .mn-toggle):disabled,
+:where(button, .mn-btn, .mn-pill, .mn-toggle)[aria-disabled="true"] {
+	opacity: var(--mn-droplet-disabled, 50%);
+	pointer-events: none;
+}
+
+:where(button, input, .mn-btn, .mn-pill, .mn-toggle):focus-visible {
+	outline: var(--mn-focus-width, 2px) solid var(--mn-accent-ink);
+	outline-offset: var(--mn-focus-gap, 3px);
+}

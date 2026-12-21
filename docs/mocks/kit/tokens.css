@@ -1,0 +1,82 @@
+/* Generated from core/src/theme/css.rs — do not edit by hand.
+ * Regenerate with: MENISCUS_UPDATE_TOKENS_CSS=1 cargo test -p meniscus-core --locked test_core_theme_css_tokens_file_matches_generated
+ */
+
+:root {
+	/* Palette */
+	--mn-paper: #fffefc;
+	--mn-paper-tab: #eae8e2;
+	--mn-paper-empty: #f5f3ef;
+	--mn-ink: #2e3436;
+	--mn-ink-2: #656769;
+	--mn-ink-3: #939799;
+	--mn-ink-glass: #4b5052;
+	--mn-ink-glass-2: #6e7274;
+	--mn-ink-inverse: #ffffff;
+	--mn-accent: #3584e4;
+	--mn-accent-ink: #1a5fb4;
+	--mn-selection: #d4e3f6;
+	--mn-current-line: #f1f6fc;
+	--mn-danger: #c01c28;
+	--mn-danger-wash: #f8e3e4;
+	--mn-success: #1b7d3b;
+	--mn-warning: #9a5f10;
+	--mn-terminal: #242424;
+	--mn-terminal-text: #e4e4e0;
+
+	/* Surfaces and borders */
+	--mn-glass-tint: #fafaf9;
+	--mn-glass-opacity: 52%;
+	--mn-glass-utility-tint: #eceef2;
+	--mn-glass-utility-opacity: 27%;
+	--mn-glass-hairline: rgba(0, 0, 0, 0.102);
+	--mn-paper-edge: rgba(0, 0, 0, 0.078);
+	--mn-paper-field-fill: #f5f7fa;
+	--mn-paper-field-edge: rgba(130, 144, 156, 0.451);
+	--mn-frost-tint: #fdfffd;
+	--mn-frost-menu-opacity: 50%;
+	--mn-frost-popover-opacity: 54%;
+	--mn-dark-frost-tint: #2e3436;
+	--mn-dark-frost-opacity: 90%;
+	--mn-droplet-body: #cfe2f9;
+	--mn-droplet-disabled: 50%;
+
+	/* Solid fallbacks */
+	--mn-fallback-glass: #eceef2;
+	--mn-fallback-utility: #e6e9ee;
+	--mn-fallback-frost: #f6f8fb;
+	--mn-fallback-edge: #2e3436;
+
+	/* Radii */
+	--mn-radius-chip: 8px;
+	--mn-radius-button: 10px;
+	--mn-radius-field: 11px;
+	--mn-radius-group: 14px;
+	--mn-radius-container: 16px;
+	--mn-radius-min: 6px;
+
+	/* Spacing */
+	--mn-space-1: 4px;
+	--mn-space-2: 6px;
+	--mn-space-3: 8px;
+	--mn-space-4: 10px;
+	--mn-space-5: 12px;
+	--mn-space-6: 14px;
+	--mn-space-7: 18px;
+	--mn-space-8: 24px;
+	--mn-panel-padding: 16px;
+
+	/* Controls and typography */
+	--mn-control-target: 30px;
+	--mn-focus-width: 2px;
+	--mn-focus-gap: 3px;
+	--mn-droplet-label-size: 13px;
+	--mn-droplet-icon-size: 16px;
+	--mn-droplet-gap: 8px;
+
+	/* Elevation shadows */
+	--mn-shadow-paper: 0 10px 32px rgba(0, 0, 0, 0.259), 0 1.5px 6px rgba(0, 0, 0, 0.2);
+	--mn-shadow-frost: 0 12px 32px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.161);
+	--mn-shadow-droplet: 0 1px 6px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.129);
+	--mn-shadow-field-inset: inset 0 1px 2px rgba(0, 0, 0, 0.078);
+}

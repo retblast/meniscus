@@ -1,0 +1,272 @@
+/* Shared component classes for Meniscus HTML mocks.
+ * Requires tokens.css (and optionally states.css).
+ */
+
+.mn-frame {
+	display: flex;
+	flex-direction: column;
+	margin: auto;
+	max-width: 640px;
+	padding: var(--mn-space-8, 24px);
+	gap: 20px;
+	border-radius: var(--mn-radius-group, 14px);
+	background: #e0ecf2;
+}
+
+.mn-tools,
+.mn-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--mn-space-5, 12px);
+	flex-wrap: wrap;
+}
+
+.mn-tools {
+	padding: var(--mn-space-5, 12px);
+	border-radius: var(--mn-radius-chip, 8px);
+	background: #e5eff5;
+}
+
+.mn-actions {
+	justify-content: space-between;
+}
+
+.mn-card {
+	display: flex;
+	flex-direction: column;
+	padding: var(--mn-panel-padding, 16px);
+	gap: var(--mn-space-5, 12px);
+	border: 1px solid var(--mn-paper-edge);
+	border-radius: var(--mn-radius-container, 16px);
+	background: var(--mn-paper);
+	box-shadow: var(--mn-shadow-paper);
+}
+
+.mn-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--mn-space-3, 8px);
+	min-height: var(--mn-control-target, 28px);
+	padding: 0 var(--mn-space-3, 8px);
+	border: none;
+	border-radius: var(--mn-radius-button, 10px);
+	background: none;
+	color: inherit;
+	font: inherit;
+}
+
+.mn-pill {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--mn-droplet-gap, 8px);
+	min-height: 30px;
+	padding: 0 var(--mn-space-6, 14px);
+	border: none;
+	border-radius: 18px;
+	background: #f9fcff;
+	box-shadow: 0 1px 6px rgba(0, 0, 0, 0.13);
+	font: inherit;
+	font-weight: 600;
+	color: inherit;
+}
+
+.mn-pill.primary {
+	background: var(--mn-selection);
+	color: var(--mn-accent-ink);
+}
+
+.mn-pill.danger {
+	background: var(--mn-danger-wash);
+	color: var(--mn-danger);
+}
+
+.mn-toggle {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--mn-space-5, 12px);
+	min-height: 30px;
+	padding: 0 var(--mn-space-3, 8px);
+	border: none;
+	background: none;
+	color: inherit;
+	font: inherit;
+}
+
+.mn-toggle::after {
+	content: "";
+	width: 36px;
+	height: 20px;
+	border-radius: 10px;
+	background:
+		radial-gradient(circle 7px at 10px center, white 95%, transparent),
+		#e6e5e3;
+}
+
+.mn-toggle[aria-checked="true"]::after {
+	background:
+		radial-gradient(circle 7px at 26px center, white 95%, transparent),
+		var(--mn-accent);
+}
+
+.mn-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: var(--mn-space-1, 4px);
+	border-radius: var(--mn-radius-group, 14px);
+	background: #c8dae5;
+}
+
+.mn-tabs > button {
+	flex: 1;
+	border-radius: 9px;
+}
+
+.mn-tabs > button[aria-pressed="true"],
+.mn-tabs > button[aria-selected="true"] {
+	background: #ffffff;
+	color: var(--mn-accent-ink);
+	font-weight: 600;
+}
+
+.mn-field {
+	display: flex;
+	align-items: center;
+	height: 34px;
+	padding: 0 var(--mn-space-3, 8px);
+	border: 1px solid var(--mn-paper-field-edge);
+	border-radius: var(--mn-radius-chip, 8px);
+	background: var(--mn-paper-field-fill);
+	box-shadow: var(--mn-shadow-field-inset);
+}
+
+.mn-field input {
+	flex: 1;
+	min-width: 0;
+	height: 30px;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	font: inherit;
+	color: inherit;
+}
+
+.mn-well {
+	display: flex;
+	flex-direction: column;
+	height: 58px;
+	padding: 7px 10px 0;
+	border-radius: var(--mn-radius-button, 10px);
+	background: #fcfbf8;
+	box-shadow: 0 1px 4px rgba(35, 59, 76, 0.15), inset 0 1px 0 #ffffff;
+}
+
+.mn-well-line {
+	display: flex;
+	justify-content: space-between;
+	height: 21px;
+	line-height: 21px;
+	font-weight: 600;
+}
+
+/* Tactile river-pebble hover/active lighting driven by --press-light-x / --press-light-y. */
+.mn-pebble {
+	border: 0;
+	border-radius: var(--mn-radius-button, 10px);
+	background: transparent;
+	box-shadow: none;
+	isolation: isolate;
+	transition:
+		transform 160ms cubic-bezier(0.33, 1, 0.68, 1),
+		background-color 160ms cubic-bezier(0.33, 1, 0.68, 1),
+		box-shadow 160ms ease-out;
+}
+
+.mn-pebble::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: 0;
+	z-index: -1;
+	background:
+		radial-gradient(
+			120% 160% at var(--press-light-x, 30%) var(--press-light-y, 10%),
+			rgba(255, 255, 255, 0.7) 0%,
+			rgba(255, 255, 255, 0.3) 34%,
+			transparent 70%
+		),
+		linear-gradient(
+			172deg,
+			color-mix(in srgb, var(--mn-accent) 14%, rgba(255, 255, 255, 0.45)) 0%,
+			color-mix(in srgb, var(--mn-accent) 24%, rgba(219, 229, 240, 0.4)) 100%
+		);
+	box-shadow:
+		inset 0 1px 0.5px rgba(255, 255, 255, 0.7),
+		inset 0 -1px 1px color-mix(in srgb, var(--mn-accent) 30%, rgba(109, 135, 158, 0.5));
+	transition: opacity 160ms ease-out, background 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.mn-pebble::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: 0;
+	z-index: 1;
+	background:
+		radial-gradient(
+			56% 52% at var(--press-light-x, 30%) var(--press-light-y, 12%),
+			rgba(255, 255, 255, 0.65) 0%,
+			rgba(255, 255, 255, 0.18) 38%,
+			transparent 72%
+		),
+		linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, transparent 46%);
+	transition: opacity 160ms ease-out;
+}
+
+.mn-pebble:where(.selected, .active, [aria-expanded="true"]):not(:hover):not(:active):not([data-pressing])::before {
+	opacity: 0.55;
+}
+
+.mn-pebble:is(:hover, :focus-visible):not(:disabled) {
+	box-shadow:
+		0 1px 2px rgba(18, 40, 58, 0.12),
+		0 4px 8px -4px color-mix(in srgb, var(--mn-accent) 30%, rgba(18, 40, 58, 0.22));
+}
+
+.mn-pebble:is(:hover, :focus-visible):not(:disabled)::before {
+	opacity: 1;
+}
+
+.mn-pebble:is(:hover, :focus-visible):not(:disabled)::after {
+	opacity: 0.85;
+}
+
+.mn-pebble:is(:active, [data-pressing]):not(:disabled)::before {
+	opacity: 1;
+	background:
+		radial-gradient(
+			120% 150% at var(--press-x, 50%) var(--press-y, 50%),
+			rgba(255, 255, 255, 0.65) 0%,
+			rgba(255, 255, 255, 0.3) 28%,
+			transparent 62%
+		),
+		linear-gradient(
+			172deg,
+			color-mix(in srgb, var(--mn-accent) 12%, rgba(223, 232, 240, 0.65)) 0%,
+			color-mix(in srgb, var(--mn-accent) 26%, rgba(195, 210, 224, 0.6)) 100%
+		);
+}
+
+.mn-pebble:is(:active, [data-pressing]):not(:disabled)::after {
+	opacity: 0.35;
+}
