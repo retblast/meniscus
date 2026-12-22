@@ -26,6 +26,12 @@ body.contrast button,body.contrast .tab-strip,body.contrast .field { outline:1px
 body.solid main,body.solid .tools { background:#f5f7fa }
 body.reduced * { transition:none!important; transform:none!important }
 /* Matte sea-glass & optical clear pebble recipe from docs/design-guide.md and docs/mocks/tactile-pebble.html. */
+:is(.tools,#ghost,#accent-row) button {
+  padding:0 14px;
+  border:0;
+  border-radius:999px;
+  font-weight:600
+}
 :is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):hover {
   background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%);
   border-color:rgba(255,255,255,.40);
@@ -49,14 +55,18 @@ body.reduced * { transition:none!important; transform:none!important }
   border-bottom-color:transparent;
   border-radius:10px 10px 0 0;
   color:#1a5fb4;
-  font-weight:600
+  font-weight:600;
+  position:relative;
+  z-index:2;
+  margin-bottom:-1px;
+  padding-bottom:1px
 }
-.options button:hover { background:rgba(247,250,252,.47) }
+.options button:hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
 nav { background:#c8dae5; border-radius:14px; padding:4px; gap:2px }
 nav button { flex:1; border-radius:9px }
-nav button:hover:not([aria-pressed=true]) { background:rgba(255,255,255,.32) }
-nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
+nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%); border-color:rgba(255,255,255,.40); box-shadow:0 2px 6px rgba(24,42,56,.07) }
+nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
 .sample { padding:12px; border-radius:10px; background:#ffffff60 }
@@ -90,20 +100,27 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 #accent-row { justify-content:flex-start }
 #accent-row button { font-size:12px }
 .page[data-tabs] { gap:0 }
-.tab-strip { display:flex; align-items:center; gap:4px; min-height:30px }
-.tab-list { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow:hidden }
+.tab-folder { display:flex; flex-direction:column; gap:0 }
+.tab-strip { display:flex; align-items:flex-end; gap:4px; min-height:30px }
+.tab-list { display:flex; align-items:flex-end; gap:4px; flex:1; min-width:0; overflow:hidden }
 .tab-item { gap:8px; padding:0 12px; min-width:0; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0 }
 .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:8px; border:0; background:transparent }
 .tab-close:hover { background:rgba(255,255,255,.45) }
 .tab-panel-title { font-weight:600 }
 .tab-panel-note { color:#656769 }
-#tab-panel { gap:8px }
-#tab-panel.first-tab { border-top-left-radius:0 }
+.tab-panel { gap:8px; position:relative; z-index:1 }
+.tab-panel.first-tab { border-top-left-radius:0 }
+#panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
+.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
+.panel-rows { display:flex; flex-direction:column; gap:4px }
+.panel-rows button { width:100%; justify-content:space-between; gap:8px; padding:0 8px; border-radius:10px }
+.panel-rows button[aria-pressed="true"] { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 2px 6px rgba(24,42,56,.09); color:#1a5fb4; font-weight:600 }
+.panel-rows button:not([aria-pressed="true"]):hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 </style>
 <body>
 <main id="frame">
 <h1 id="title">Meniscus Gallery</h1>
-<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button><button>Tabs</button></nav>
+<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button><button>Tabs</button><button>Panels</button></nav>
 <div id="caption">Sea-glass pebble / Toolbar on glass</div>
 <div class="page" id="examples"><div class="page" data-page>
 <div id="toolbar" class="tools">
@@ -130,14 +147,27 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
 </section></div>
 <div class="page" data-page data-tabs hidden>
-<div class="tab-strip" id="tab-strip">
+<div class="tab-folder" id="tab-folder">
+<div class="tab-strip">
 <div class="tab-list" role="tablist" aria-label="Demo tabs"></div>
-<button type="button" class="tab-add" aria-label="Add tab">+</button>
+<button type="button" class="tab-add pill" aria-label="Add tab">+</button>
 </div>
-<section id="tab-panel" class="first-tab">
+<section class="tab-panel first-tab">
 <div class="tab-panel-title">Overview</div>
-<div class="tab-panel-note">Press and hold a tab face to see the coupled panel press. Click × to close a tab without selecting or depressing it.</div>
+<div class="tab-panel-note">Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.</div>
 </section>
+</div>
+</div>
+<div class="page" data-page hidden>
+<div class="line" id="panel-controls"><button class="pill panel-emerge" aria-pressed="false">Emerge 100%</button><span class="panel-ping-count">Inner pings: 0</span></div>
+<div id="panel-stage"><div class="frost-demo">
+<div class="line"><strong>Audio output</strong><span class="tab-panel-note">Press empty space</span></div>
+<div class="panel-rows">
+<button type="button" aria-pressed="true"><span>Studio Headphones</span><span>Default</span></button>
+<button type="button" aria-pressed="false"><span>Built-in Speakers</span></button>
+</div>
+<div class="line"><span class="tab-panel-note">Isolated inner control</span><button type="button" class="pill panel-ping">Ping</button></div>
+</div></div>
 </div></div>
 <section id="paper"><h2>Appearance</h2>
 <div class="options">
@@ -170,7 +200,8 @@ const names = [
     "Sea-glass field, liquid sliders and tide loading bar",
     "Surface materials and accent colours",
     "System font families / Edit the sample on Inputs",
-    "Coupled sea-glass tabs, panel press and isolated close"
+    "Unified folder tab sheet with shared press physics and isolated close",
+    "Frosted emerging panels, panel press physics and selectable rows"
 ];
 const pages = [...document.querySelectorAll("[data-page]")];
 const buttons = [...document.querySelectorAll("nav button")];
@@ -239,7 +270,7 @@ function renderDemoTabs() {
         tabList.appendChild(btn);
     });
     tabPanelTitle.textContent = demoTabs[activeTab] || "No tabs";
-    $("tab-panel").classList.toggle("first-tab", activeTab === 0);
+    document.querySelector(".tab-panel").classList.toggle("first-tab", activeTab === 0);
 }
 document.querySelector(".tab-add").onclick = () => {
     nextTabId += 1;
@@ -248,6 +279,36 @@ document.querySelector(".tab-add").onclick = () => {
     renderDemoTabs();
 };
 renderDemoTabs();
+let emerge = 100;
+let pings = 0;
+const emergeBtn = document.querySelector(".panel-emerge");
+const frostDemo = document.querySelector(".frost-demo");
+const pingCount = document.querySelector(".panel-ping-count");
+emergeBtn.onclick = () => {
+    emerge = emerge === 100 ? 55 : 100;
+    emergeBtn.textContent = "Emerge " + emerge + "%";
+    emergeBtn.setAttribute("aria-pressed", String(emerge < 100));
+    frostDemo.style.background = `rgba(224,236,242,${(0.88 * emerge / 100).toFixed(3)})`;
+};
+document.querySelector(".panel-ping").onclick = () => {
+    pings += 1;
+    pingCount.textContent = "Inner pings: " + pings;
+};
+const panelRows = [...document.querySelectorAll(".panel-rows button")];
+panelRows.forEach((btn, i) => btn.onclick = () => {
+    panelRows.forEach((other, n) => {
+        other.setAttribute("aria-pressed", String(n === i));
+        const tag = other.querySelector(".default-tag");
+        if (n === i && !tag) {
+            const span = document.createElement("span");
+            span.className = "default-tag";
+            span.textContent = "Default";
+            other.appendChild(span);
+        } else if (n !== i && tag) {
+            tag.remove();
+        }
+    });
+});
 function snapshot() {
     return Object.fromEntries([...document.querySelectorAll("[id]")].filter(el=>el.getClientRects().length).map(el => {
         const {x,y,width,height} = el.getBoundingClientRect();

@@ -8,15 +8,17 @@ pub(super) enum Page {
     Materials,
     Type,
     Tabs,
+    Panels,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Buttons,
         Self::Inputs,
         Self::Materials,
         Self::Type,
         Self::Tabs,
+        Self::Panels,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -25,6 +27,7 @@ impl Page {
             Self::Materials => "Materials",
             Self::Type => "Type",
             Self::Tabs => "Tabs",
+            Self::Panels => "Panels",
         }
     }
     pub fn caption(self) -> &'static str {
@@ -33,7 +36,8 @@ impl Page {
             Self::Inputs => "Sea-glass field, liquid sliders and tide loading bar",
             Self::Materials => "Surface materials and accent colours",
             Self::Type => "System font families / Edit the sample on Inputs",
-            Self::Tabs => "Coupled sea-glass tabs, panel press and isolated close",
+            Self::Tabs => "Unified folder tab sheet with shared press physics and isolated close",
+            Self::Panels => "Frosted emerging panels, panel press physics and selectable rows",
         }
     }
 }
@@ -45,6 +49,9 @@ pub(super) struct Demo {
     pub details: bool,
     pub volume: u8,
     pub steps: u8,
+    pub panel_emerge: u8,
+    pub audio_output: usize,
+    pub panel_pings: usize,
 }
 
 impl Default for Demo {
@@ -55,6 +62,9 @@ impl Default for Demo {
             details: false,
             volume: 65,
             steps: 4,
+            panel_emerge: 100,
+            audio_output: 0,
+            panel_pings: 0,
         }
     }
 }
@@ -417,43 +427,44 @@ impl Gallery {
     pub(super) fn tabs_page(&self, probe: &Probe, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
         let len = self.tabs.len();
         let can_close = len > 1;
-        let mut tab_row = div().flex().items_center().gap_1().min_w_0();
-        for (index, (tab_id, title, press)) in self.tabs.iter().enumerate() {
-            let selected = index == self.active_tab;
-            let on_close = can_close.then(|| {
-                let close_handler: tab::TabCloseHandler =
-                    Box::new(cx.listener(move |this, _, _, cx| {
-                        let current_len = this.tabs.len();
-                        if current_len <= 1 || index >= current_len {
-                            return;
-                        }
-                        this.tabs.remove(index);
-                        if let Some(next) =
-                            meniscus_ui::core::patterns::neighbor_after_close(current_len, index)
-                        {
-                            this.active_tab = next;
-                        } else {
-                            this.active_tab = 0;
-                        }
+        let entries = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, (tab_id, title, _))| {
+                let on_close = can_close.then(|| {
+                    let close_handler: tab::TabCloseHandler =
+                        Box::new(cx.listener(move |this, _, _, cx| {
+                            let current_len = this.tabs.len();
+                            if current_len <= 1 || index >= current_len {
+                                return;
+                            }
+                            this.tabs.remove(index);
+                            if let Some(next) = meniscus_ui::core::patterns::neighbor_after_close(
+                                current_len,
+                                index,
+                            ) {
+                                this.active_tab = next;
+                            } else {
+                                this.active_tab = 0;
+                            }
+                            cx.notify();
+                        }));
+                    close_handler
+                });
+                tab::TabFolderEntry {
+                    id: format!("demo-tab-{tab_id}").into(),
+                    label: title.clone().into(),
+                    content: tab::tab_label(title.clone()).into_any_element(),
+                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                        this.active_tab = index;
                         cx.notify();
-                    }));
-                close_handler
-            });
-            tab_row = tab_row.child(tab::tab_item(
-                format!("demo-tab-{tab_id}"),
-                title.clone(),
-                tab::tab_label(title.clone()),
-                selected,
-                press.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.active_tab = index;
-                    cx.notify();
-                }),
-                on_close,
-                format!("Close {title}"),
-                tokens,
-            ));
-        }
+                    })),
+                    on_close,
+                    close_label: format!("Close {title}").into(),
+                }
+            })
+            .collect();
         let add_btn = pebble::button(
             "add-demo-tab",
             "Add tab",
@@ -470,15 +481,13 @@ impl Gallery {
                 cx.notify();
             }),
         );
-        let strip = tab::tab_strip("gallery-tabs", tab_row, Some(add_btn), |_, _, _| {});
-        let active_entry = self.tabs.get(self.active_tab).or_else(|| self.tabs.first());
         let (_, ink, secondary) = materials::frost_palette(tokens);
-        let (panel_title, panel_press) = match active_entry {
-            Some((_, title, press)) => (title.clone(), press.clone()),
-            None => ("No tabs".to_string(), tab::TabPress::default()),
-        };
-        let panel_body = materials::paper_card(tokens)
-            .when(self.active_tab == 0, |panel| panel.rounded_tl(px(0.)))
+        let panel_title = self
+            .tabs
+            .get(self.active_tab)
+            .or_else(|| self.tabs.first())
+            .map_or_else(|| "No tabs".to_string(), |(_, title, _)| title.clone());
+        let panel_body = div()
             .p_4()
             .flex()
             .flex_col()
@@ -490,16 +499,132 @@ impl Gallery {
                     .child(panel_title),
             )
             .child(div().text_color(secondary).child(
-                "Press and hold a tab face to see the coupled panel press. Click × to close a tab without selecting or depressing it.",
+                "Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.",
             ));
-        let panel = tab::tab_panel(panel_body, &panel_press, tokens);
+        let folder = tab::tab_folder(
+            "gallery-tabs",
+            entries,
+            self.active_tab,
+            Some(add_btn),
+            |_, _, _| {},
+            panel_body,
+            tokens,
+        );
         probe
-            .group(
-                div().flex().flex_col().gap_0().flex_shrink_0(),
-                &["tab-strip", "tab-panel"],
+            .group(div().flex().flex_col().flex_shrink_0(), &["tab-folder"])
+            .child(folder)
+    }
+
+    pub(super) fn panels_page(
+        &self,
+        probe: &Probe,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (_, ink, secondary) = materials::frost_palette(tokens);
+        let emerge_btn = pebble::button(
+            "panel-emerge",
+            "Toggle frost emerge",
+            format!("Emerge {}%", self.demo.panel_emerge),
+            Some(self.demo.panel_emerge < 100),
+            true,
+            tokens,
+            cx.listener(|this, _, _, cx| {
+                this.demo.panel_emerge = if this.demo.panel_emerge == 100 {
+                    55
+                } else {
+                    100
+                };
+                cx.notify();
+            }),
+        );
+        let controls_row = row()
+            .justify_between()
+            .child(emerge_btn)
+            .child(format!("Inner pings: {}", self.demo.panel_pings));
+
+        let mut rows = div().flex().flex_col().gap_1();
+        for (index, label) in ["Studio Headphones", "Built-in Speakers"]
+            .into_iter()
+            .enumerate()
+        {
+            let selected = self.demo.audio_output == index;
+            let state = if selected {
+                meniscus_ui::theme::ControlState::Selected
+            } else {
+                meniscus_ui::theme::ControlState::Resting
+            };
+            rows = rows.child(controls::maybe_projective_press(
+                controls::projective_ghost(format!("panel-audio-{index}"), tokens, state)
+                    .w_full()
+                    .gap_2()
+                    .aria_toggled(controls::toggled(selected))
+                    .aria_label(label)
+                    .child(controls::press_content(
+                        div().flex_1().min_w(px(0.)).truncate().child(label),
+                        tokens,
+                    ))
+                    .children(selected.then_some("Default"))
+                    .when(!selected, |button| {
+                        button.on_click(cx.listener(move |this, _, _, cx| {
+                            this.demo.audio_output = index;
+                            cx.notify();
+                        }))
+                    }),
+                tokens,
+                !selected,
+            ));
+        }
+
+        let ping_btn = pebble::button(
+            "panel-ping",
+            "Ping inner button",
+            "Ping",
+            None,
+            true,
+            tokens,
+            cx.listener(|this, _, _, cx| {
+                this.demo.panel_pings += 1;
+                cx.notify();
+            }),
+        );
+        let inner = div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                row()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child("Audio output"),
+                    )
+                    .child(div().text_color(secondary).child("Press empty space")),
             )
-            .child(strip)
-            .child(panel)
+            .child(rows)
+            .child(
+                row()
+                    .justify_between()
+                    .child(div().text_color(secondary).child("Isolated inner control"))
+                    .child(ping_btn),
+            );
+        let stage = div()
+            .rounded_xl()
+            .p_4()
+            .bg(rgb(0xa8c0ce))
+            .child(panel::pressable_frost_panel(
+                "demo-frost-panel",
+                f32::from(self.demo.panel_emerge) / 100.,
+                inner,
+                tokens,
+            ));
+        probe
+            .group(stack(), &["panel-controls", "panel-stage"])
+            .child(controls_row)
+            .child(stage)
     }
 }
 

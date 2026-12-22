@@ -53,31 +53,43 @@ Rules:
 | River pebble | Toolbar, new-tab, and footer tool buttons | `pebble::button` | Buttons |
 | Droplet | Primary, neutral, and destructive actions | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` | Buttons, footer |
 | Ghost | Quiet secondary action clear at rest | `controls::ghost`, `controls::projective_ghost` | Buttons |
-| Segmented group | Small exclusive view or mode switch | `controls::segmented` | Header nav |
+| Segmented group | Small exclusive view or mode switch | `controls::segmented` (matte sea-glass hover & sliding pill) | Header nav |
 | Toggle / switch | Persistent boolean preference | `controls::switch`, `controls::projective_toggle`, `controls::toggled` | Appearance |
 | Text field | Single-line editable input | `controls::field` | Inputs |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
 | Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
-| Tab / coupled panel | Tab strip items linked to their content panel | `tab::TabPress`, `tab::tab_item`, `tab::tab_panel` | Tabs |
+| Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder`, `tab::TabFolderEntry` (legacy: `tab::tab_item`, `tab::tab_panel`) | Tabs |
+| Pressable frost panel | Translucent emerging card with panel press physics and selectable rows | `panel::pressable_frost_panel`, `panel::frost_panel` | Panels |
 
-### Tabs (coupled press & close isolation)
-- **Coupled press:** Create one `tab::TabPress::default()` handle per tab and
-  pass clones to both `tab::tab_item` and its paired `tab::tab_panel`. Pressing
-  or dragging anywhere on the tab face recedes and tilts the tab from the
-  pointer's interaction point and drives a shallower coupled projection on the
-  panel (`tab::panel_press_params`).
+### Tabs (unified folder sheet & close isolation)
+- **Unified folder sheet:** Use `tab::tab_folder` with `tab::TabFolderEntry` items.
+  The active tab ear and content panel share one continuous `folder_outline`
+  polygon, outer border, drop shadow, and projective press layer, so pressing
+  either the ear or empty panel space moves the entire sheet around one pivot
+  with no seam split. Inactive tabs stay clear at rest and reveal matte
+  sea-glass on hover.
+- **Coupled legacy API:** `tab::TabPress`, `tab::tab_item`, and `tab::tab_panel`
+  remain available for consumers that lay out the tab strip separately from the
+  content area.
 - **Close isolation:** When `on_close` is provided, the inner close (`×`) button
   gets its own `Role::Button`, accessible label, and stable id
-  (`"{tab_id}-close"`). It blocks the tab's press via `block_panel_press` and
+  (`"{tab_id}-close"`). It blocks the sheet's press via `block_panel_press` and
   stops propagation on left `mouse_down` and `click`, so closing a tab never
-  selects it or depresses the tab or its panel.
-- **Accessibility & motion:** `tab_item` sets `Role::Tab`, `aria_label`,
+  selects it or depresses the folder sheet.
+- **Accessibility & motion:** Tabs set `Role::Tab`, `aria_label`,
   `aria_toggled`, `focusable`, `tab_index(0)`, and `controls::focus_ring`.
-  Both `tab_item` and `tab_panel` skip projective warping when `reduced_motion`
-  or `high_contrast` is enabled while keeping layout and hit targets unchanged.
-- **Downstream usage (`rterm`, `rcode`):** Store a `TabPress` alongside each
-  tab model entry, render the tab strip entry with `tab::tab_item`, and wrap the
-  active tab's content view with `tab::tab_panel(&content, &tab.press, &tokens)`.
+  Projective warping is skipped when `reduced_motion` or `high_contrast` is
+  enabled while keeping layout and hit targets unchanged.
+
+### Sea-glass rows and switchers
+- `controls::segmented` uses matte sea-glass hover/press faces on unselected
+  choices and a sea-glass vertical gradient with a white rim on the sliding
+  selected pill.
+- `controls::projective_ghost` and `controls::projective_toggle` use a calm
+  sea-glass row painter (clear at rest, light mineral film with a hairline edge
+  and top sheen on hover, subtle deepened face on press, and settled matte
+  sea-glass stone when selected). Avoid interpolating from transparent black or
+  painting a hard spotlight on flat rows.
 
 ### Control invariants
 - **River pebble vs. Droplet:** River pebble (`pebble::button`) is clear at rest

@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    controls, materials, pebble, tab,
+    controls, materials, panel, pebble, tab,
     theme::{Preferences, Tokens},
 };
 use pages::{Demo, Page};
@@ -115,6 +115,7 @@ impl Render for Gallery {
             Page::Materials => self.materials(&probe, tokens, cx),
             Page::Type => self.typography(&probe, tokens, cx),
             Page::Tabs => self.tabs_page(&probe, tokens, cx),
+            Page::Panels => self.panels_page(&probe, tokens, cx),
         };
         let mut options = probe
             .group(div(), &["motion", "contrast", "transparency"])

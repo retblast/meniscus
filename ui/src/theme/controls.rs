@@ -865,50 +865,166 @@ pub fn ghost_face_projective(
     let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
     let (fill, edge, ink) = ghost_style(state, tokens);
     let selected = state == ControlState::Selected;
-    let (fill, edge) = if plain_fallback {
-        (fill, edge.unwrap_or(fill))
-    } else if selected {
-        (rgba(0xf0f6fad6), rgba(0xffffff8c))
-    } else {
-        (fill, transparent_black().into())
-    };
     let control = control
         .rounded(px(radius))
-        .text_color(ink)
+        .text_color(if selected && !plain_fallback {
+            to_rgba(tokens.accent_ink)
+        } else {
+            ink
+        })
         .border_1()
-        .border_color(edge)
+        .border_color(if plain_fallback {
+            edge.unwrap_or(fill)
+        } else {
+            transparent_black().into()
+        })
         .when(selected, |control| control.font_weight(FontWeight::BOLD));
     match state {
         ControlState::Disabled => control,
-        ControlState::Selected => fade_hover(
-            control,
-            radius,
-            tokens,
-            Some(fill),
-            None,
-            false,
-            move |_| fill,
-        ),
-        _ => {
-            let (hovered, pressed) = if plain_fallback {
-                (
-                    ghost_style(ControlState::Hovered, tokens).0,
-                    ghost_style(ControlState::Pressed, tokens).0,
-                )
-            } else {
-                (rgba(0xf7fafc78), rgba(0xe5eff6c8))
-            };
-            fade_hover(
-                control,
-                radius,
-                tokens,
-                Some(pressed),
-                None,
-                false,
-                move |amount| blend_toward(fill, hovered, amount),
-            )
-        }
+        _ => sea_glass_row_layer(control, radius, tokens, selected),
     }
+}
+
+const HOVER_MARK: Hsla = Hsla {
+    h: 0.2,
+    s: 1.,
+    l: 0.5,
+    a: 0.,
+};
+
+/// Alpha-safe blend that avoids interpolating RGB from transparent black.
+fn blend_alpha_safe(base: Rgba, target: Rgba, factor: f32) -> Rgba {
+    if base.a == 0. {
+        return Rgba {
+            a: target.a * factor,
+            ..target
+        };
+    }
+    if target.a == 0. {
+        return Rgba {
+            a: base.a * (1. - factor),
+            ..base
+        };
+    }
+    blend_toward(base, target, factor)
+}
+
+/// Calm matte sea-glass row fill for projective ghosts and toggles.
+///
+/// Resting unselected rows stay clear with no border. Hover fades in a light
+/// mineral sea-glass film with a subtle hairline and top inner sheen. Pressed
+/// deepens slightly without dark-gray inversion or a spotlight. Selected draws
+/// a settled matte sea-glass stone.
+fn sea_glass_row_layer(
+    control: Stateful<Div>,
+    radius: f32,
+    tokens: &Tokens,
+    selected: bool,
+) -> Stateful<Div> {
+    let prefs = tokens.preferences();
+    let accent = to_rgba(tokens.accent);
+    let motion = tokens.motion;
+    let duration = if prefs.reduced_motion {
+        Duration::ZERO
+    } else {
+        motion.durations.small
+    };
+    let solid_hover = to_rgba(tokens.fallbacks.utility);
+    let solid_selected = to_rgba(tokens.selection.fill);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let selected_face = crate::theme::pebble::face(ControlState::Selected, accent);
+    let hover_base = crate::theme::pebble::tint(rgba(0xe8f1f68c), accent, 0.14);
+    let press_base = crate::theme::pebble::tint(rgba(0xdcebf4bf), accent, 0.22);
+    let layer = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let mark = window.text_style().background_color;
+            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
+            let press = button_press(window, cx, bounds, &motion);
+            let active = press.amount.clamp(0., 1.);
+            let amount = window.with_global_id("row-sea-glass-hover".into(), |id, window| {
+                window.with_element_state(id, |previous: Option<HoverFade>, window| {
+                    let now = Instant::now();
+                    let target = if hovered { 1. } else { 0. };
+                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
+                    if fade.target() != target {
+                        fade = HoverFade::new(fade.amount(now, duration), target, now);
+                    }
+                    let amount = fade.amount(now, duration);
+                    if amount != target {
+                        window.request_animation_frame();
+                    }
+                    (amount, fade)
+                })
+            });
+            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            let corners = Corners::all(corner);
+            if prefs.high_contrast {
+                if selected || hovered || active > 0. {
+                    window.paint_quad(
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
+                    );
+                }
+                return;
+            }
+            if prefs.reduced_transparency {
+                if selected {
+                    window.paint_quad(gpui::fill(bounds, solid_selected).corner_radii(corner));
+                } else if hovered || active > 0. {
+                    window.paint_quad(gpui::fill(bounds, solid_hover).corner_radii(corner));
+                }
+                return;
+            }
+            if selected {
+                if let Some(layer) = &selected_face {
+                    layer.paint(bounds, [0.30, 0.10], 1., radius, window);
+                }
+                return;
+            }
+            let hover_alpha = amount * (1. - active);
+            if hover_alpha > 0. {
+                let fade = |c: Rgba| Rgba {
+                    a: c.a * hover_alpha,
+                    ..c
+                };
+                let top = fade(sea_glass_fill(hover_base, 0.0));
+                let bottom = fade(sea_glass_fill(hover_base, 1.0));
+                window.paint_quad(
+                    gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corner),
+                );
+                window.paint_quad(
+                    outline(bounds, fade(rgba(0x18324714)), BorderStyle::Solid)
+                        .corner_radii(corner),
+                );
+                let sheen = BoxShadow {
+                    color: fade(rgba(0xffffff73)).into(),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: true,
+                };
+                window.paint_inset_shadows(bounds, corners, &[sheen]);
+            }
+            if active > 0. {
+                let fade = |c: Rgba| Rgba {
+                    a: c.a * active,
+                    ..c
+                };
+                let top = fade(sea_glass_fill(press_base, 0.0));
+                let bottom = fade(sea_glass_fill(press_base, 1.0));
+                window.paint_quad(
+                    gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corner),
+                );
+                window.paint_quad(
+                    outline(bounds, fade(rgba(0xffffff99)), BorderStyle::Solid)
+                        .corner_radii(corner),
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    control.hover(|s| s.text_bg(HOVER_MARK)).child(layer)
 }
 
 /// A toggle's pill track and droplet knob, for a control that flips a state.
@@ -1062,14 +1178,18 @@ fn segment(
     let id = id.into();
     let label = label.into();
     let (fill, edge, ink) = segment_style(chosen, tokens);
-    let plain_fallback =
-        tokens.preferences().high_contrast || tokens.preferences().reduced_transparency;
-    let hovered = if plain_fallback {
-        ghost_style(ControlState::Hovered, tokens).0
+    let prefs = tokens.preferences();
+    let accent = to_rgba(tokens.accent);
+    let motion = tokens.motion;
+    let duration = if prefs.reduced_motion {
+        Duration::ZERO
     } else {
-        rgba(0xffffff52)
+        motion.durations.small
     };
-    let (pressed, _, _) = ghost_style(ControlState::Pressed, tokens);
+    let solid_hover = to_rgba(tokens.fallbacks.utility);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let hover_face = crate::theme::pebble::face(ControlState::Hovered, accent);
+    let press_face = crate::theme::pebble::face(ControlState::Pressed, accent);
     let padding = tokens.controls.segmented.padding;
     let radius = tokens.radii.concentric(tokens.radii.group, padding);
     let control = div()
@@ -1082,9 +1202,73 @@ fn segment(
         .flex()
         .flex_shrink_0()
         .focusable()
-        .tab_index(0);
+        .tab_index(0)
+        .when(!chosen, |control| control.hover(|s| s.text_bg(HOVER_MARK)));
+    let layer = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            if chosen {
+                return;
+            }
+            let mark = window.text_style().background_color;
+            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
+            let press = button_press(window, cx, bounds, &motion);
+            let active = press.amount.clamp(0., 1.);
+            let amount = window.with_global_id("segment-sea-glass-hover".into(), |id, window| {
+                window.with_element_state(id, |previous: Option<HoverFade>, window| {
+                    let now = Instant::now();
+                    let target = if hovered { 1. } else { 0. };
+                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
+                    if fade.target() != target {
+                        fade = HoverFade::new(fade.amount(now, duration), target, now);
+                    }
+                    let amount = fade.amount(now, duration);
+                    if amount != target {
+                        window.request_animation_frame();
+                    }
+                    (amount, fade)
+                })
+            });
+            let rest = [0.30, 0.10];
+            let pos = if prefs.reduced_motion || prefs.high_contrast {
+                rest
+            } else if active > 0. {
+                press_position(bounds, press.position)
+            } else if mark == Some(HOVER_MARK) {
+                press_position(bounds, window.mouse_position())
+            } else {
+                rest
+            };
+            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            if prefs.high_contrast {
+                if hovered || active > 0. {
+                    window.paint_quad(
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
+                    );
+                }
+                return;
+            }
+            if prefs.reduced_transparency {
+                if hovered || active > 0. {
+                    window.paint_quad(gpui::fill(bounds, solid_hover).corner_radii(corner));
+                }
+                return;
+            }
+            for (face, opacity) in [(&hover_face, amount * (1. - active)), (&press_face, active)] {
+                if opacity > 0.
+                    && let Some(face) = face
+                {
+                    face.paint(bounds, pos, opacity, radius, window);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    let pressure = Pressure::projective(tokens);
     let face = div()
         .id("projective-segment-face")
+        .relative()
         .w_full()
         .h_full()
         .px_3()
@@ -1096,26 +1280,14 @@ fn segment(
         .text_size(px(LABEL))
         .font_weight(FontWeight::SEMIBOLD)
         .border_1()
-        .border_color(if chosen && !tokens.preferences().high_contrast {
+        .border_color(if chosen && !prefs.high_contrast {
             transparent_black().into()
         } else {
             edge.unwrap_or(fill)
-        });
-    let clear = transparent_black().into();
-    let hovered = if chosen { clear } else { hovered };
-    let pressed = if chosen { clear } else { pressed };
-    let pressure = Pressure::projective(tokens);
-    let face = fade_hover(
-        face,
-        radius,
-        tokens,
-        Some(pressed),
-        None,
-        false,
-        move |amount| blend_toward(clear, hovered, amount),
-    )
-    .child(pressure.layer(radius, tokens))
-    .child(label);
+        })
+        .child(layer)
+        .child(pressure.layer(radius, tokens))
+        .child(label);
     let effect = pressure.projection(tokens, px(1.));
     focus_ring(
         pressure
@@ -1480,8 +1652,12 @@ fn selection_slide(
     let radius = tokens
         .radii
         .concentric(tokens.radii.group, tokens.controls.segmented.padding);
+    let prefs = tokens.preferences();
+    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
     let (fill, _, _) = segment_style(true, tokens);
-    let shadow = (!tokens.preferences().high_contrast).then(|| contact_shadow(tokens));
+    let accent = to_rgba(tokens.accent);
+    let pill_base = crate::theme::pebble::tint(fill, accent, 0.06);
+    let shadow = (!prefs.high_contrast).then(|| contact_shadow(tokens));
     canvas(
         move |_, window, _| {
             window.with_global_id("segmented-highlight".into(), |id, window| {
@@ -1531,17 +1707,43 @@ fn selection_slide(
                 {
                     window.paint_drop_shadows(bounds, corners, shadow);
                 }
-                window.paint_quad(quad(
-                    bounds,
-                    corners,
-                    Rgba {
-                        a: fill.a * opacity,
-                        ..fill
-                    },
-                    px(0.),
-                    transparent_black(),
-                    BorderStyle::Solid,
-                ));
+                if plain_fallback {
+                    window.paint_quad(quad(
+                        bounds,
+                        corners,
+                        Rgba {
+                            a: fill.a * opacity,
+                            ..fill
+                        },
+                        px(0.),
+                        transparent_black(),
+                        BorderStyle::Solid,
+                    ));
+                } else {
+                    let top = Rgba {
+                        a: sea_glass_fill(pill_base, 0.0).a * opacity,
+                        ..sea_glass_fill(pill_base, 0.0)
+                    };
+                    let bottom = Rgba {
+                        a: sea_glass_fill(pill_base, 1.0).a * opacity,
+                        ..sea_glass_fill(pill_base, 1.0)
+                    };
+                    window.paint_quad(
+                        gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corners),
+                    );
+                    let rim = rgba(0xffffff99);
+                    window.paint_quad(
+                        outline(
+                            bounds,
+                            Rgba {
+                                a: rim.a * opacity,
+                                ..rim
+                            },
+                            BorderStyle::Solid,
+                        )
+                        .corner_radii(corners),
+                    );
+                }
             };
             if reduced && progress < 1. {
                 paint(slide.from, 1. - progress);
@@ -1565,7 +1767,7 @@ pub struct PressVisual {
 }
 
 impl PressVisual {
-    fn transform(
+    pub(super) fn transform(
         self,
         face: Bounds<Pixels>,
         depth: f32,
@@ -1573,14 +1775,21 @@ impl PressVisual {
     ) -> gpui::ProjectiveTransform {
         let [x, y] = press_position(face, self.position);
         let width = f32::from(face.size.width).max(1.);
-        let max_tilt = (14_f32).min(960. / width);
-        let tilt = max_tilt * self.amount * strength;
-        let scaled_depth = depth * (max_tilt / 14.).max(0.25);
+        let height = f32::from(face.size.height).max(1.);
+        let max_tilt_y = (14_f32).min(960. / width);
+        let max_tilt_x = (14_f32).min(960. / height);
+        let tilt_x = max_tilt_x * self.amount * strength;
+        let tilt_y = max_tilt_y * self.amount * strength;
+        let scaled_depth = if strength < 1. {
+            depth
+        } else {
+            depth * (max_tilt_x.min(max_tilt_y) / 14.).max(0.35)
+        };
         gpui::ProjectiveTransform {
             perspective: px(180.),
             recession: px(scaled_depth * self.amount),
-            rotate_x: gpui::Radians(((0.5 - y) * tilt).to_radians()),
-            rotate_y: gpui::Radians(((x - 0.5) * tilt).to_radians()),
+            rotate_x: gpui::Radians(((0.5 - y) * tilt_x).to_radians()),
+            rotate_y: gpui::Radians(((x - 0.5) * tilt_y).to_radians()),
         }
     }
 
@@ -2014,6 +2223,14 @@ pub fn press_panel(
     (control, progress)
 }
 
+pub(super) fn project_panel_padding(tokens: &Tokens) -> Pixels {
+    px(
+        crate::theme::depth::Margin::from_shadow(&tokens.meniscus().paper.shadow)
+            .bottom
+            .max(tokens.controls.lighting.press_offset + 2.),
+    )
+}
+
 pub fn project_panel(
     body: impl IntoElement,
     progress: Rc<Cell<PressVisual>>,
@@ -2022,7 +2239,7 @@ pub fn project_panel(
     on_pose: impl Fn(Option<gpui::ProjectiveTransform>) + 'static,
 ) -> impl IntoElement {
     let depth = tokens.controls.lighting.panel_press_offset;
-    let tilt = depth / tokens.controls.lighting.press_offset.max(depth).max(1.);
+    let tilt = 0.75;
     projected_content(
         body,
         (!tokens.preferences().reduced_motion && !tokens.preferences().high_contrast).then_some(
@@ -2034,7 +2251,7 @@ pub fn project_panel(
                 }),
                 depth,
                 tilt,
-                padding: px(0.),
+                padding: project_panel_padding(tokens),
                 face: Some(card),
             },
         ),
@@ -2330,7 +2547,7 @@ fn fade_hover(
                 transparent_black(),
                 BorderStyle::Solid,
             ));
-            if !high_contrast && (amount > 0. || droplet.is_some()) {
+            if !high_contrast && droplet.is_some() {
                 let color = droplet.map_or(glint, |style| {
                     blend_toward(style.sheen, style.glint, amount)
                 });
@@ -3104,7 +3321,7 @@ pub fn control_face(
         Some(pressed),
         None,
         true,
-        move |amount| blend_toward(resting, hovered, amount),
+        move |amount| blend_alpha_safe(resting, hovered, amount),
     );
     press_button(control, radius, tokens)
 }
@@ -3124,7 +3341,7 @@ pub fn control_face_projective(
         Some(pressed),
         None,
         true,
-        move |amount| blend_toward(resting, hovered, amount),
+        move |amount| blend_alpha_safe(resting, hovered, amount),
     )
 }
 
@@ -4015,6 +4232,37 @@ mod tests {
         assert_eq!(snapped.caustic_opacity, 0.);
         assert_eq!(snapped.pinch_opacity, 0.);
         assert_eq!(snapped.swell, 1.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_press_visual_transform_per_axis_and_panel_depth() -> Result<()> {
+        let tokens = Tokens::default();
+        let small = Bounds::new(point(px(0.), px(0.)), size(px(90.), px(34.)));
+        let wide = Bounds::new(point(px(0.), px(0.)), size(px(592.), px(160.)));
+        let corner_small = PressVisual {
+            amount: 1.,
+            position: point(px(0.), px(0.)),
+            pressed_at: None,
+        };
+        let corner_wide = PressVisual {
+            amount: 1.,
+            position: point(px(0.), px(0.)),
+            pressed_at: None,
+        };
+        let small_t = corner_small.transform(small, tokens.controls.lighting.press_offset, 1.0);
+        let wide_t = corner_wide.transform(wide, tokens.controls.lighting.panel_press_offset, 0.75);
+        assert!(small_t.rotate_x.0.abs() > 0. && small_t.rotate_x.0.to_degrees().abs() <= 7.01);
+        assert!(small_t.rotate_y.0.abs() > 0. && small_t.rotate_y.0.to_degrees().abs() <= 7.01);
+        assert!(
+            wide_t.rotate_x.0.abs() > wide_t.rotate_y.0.abs(),
+            "wide panel should tilt more along shorter Y axis than long X axis"
+        );
+        assert!(f32::from(wide_t.recession) >= 0.5);
+        assert_eq!(
+            f32::from(wide_t.recession),
+            tokens.controls.lighting.panel_press_offset
+        );
         Ok(())
     }
 }

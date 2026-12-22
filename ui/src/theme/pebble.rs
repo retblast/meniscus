@@ -23,7 +23,7 @@ const HOVER_MARK: Hsla = Hsla {
 };
 
 /// CSS color-mix in sRGB interpolates premultiplied channels.
-fn tint(base: Rgba, accent: Rgba, share: f32) -> Rgba {
+pub(super) fn tint(base: Rgba, accent: Rgba, share: f32) -> Rgba {
     let alpha = base.a * (1. - share) + accent.a * share;
     if alpha == 0. {
         return Rgba::default();
