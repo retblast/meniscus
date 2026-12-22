@@ -14,6 +14,7 @@
           ./core
           ./ui
           ./gallery
+          ./docs/mocks/kit/tokens.css
         ];
       };
       runtimePath = pkgs.lib.makeLibraryPath (

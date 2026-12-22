@@ -861,13 +861,22 @@ pub fn ghost_face_projective(
     tokens: &Tokens,
     state: ControlState,
 ) -> Stateful<Div> {
+    let prefs = tokens.preferences();
+    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
     let (fill, edge, ink) = ghost_style(state, tokens);
     let selected = state == ControlState::Selected;
+    let (fill, edge) = if plain_fallback {
+        (fill, edge.unwrap_or(fill))
+    } else if selected {
+        (rgba(0xf0f6fad6), rgba(0xffffff8c))
+    } else {
+        (fill, transparent_black().into())
+    };
     let control = control
         .rounded(px(radius))
         .text_color(ink)
         .border_1()
-        .border_color(edge.unwrap_or(fill))
+        .border_color(edge)
         .when(selected, |control| control.font_weight(FontWeight::BOLD));
     match state {
         ControlState::Disabled => control,
@@ -881,8 +890,14 @@ pub fn ghost_face_projective(
             move |_| fill,
         ),
         _ => {
-            let (hovered, _, _) = ghost_style(ControlState::Hovered, tokens);
-            let (pressed, _, _) = ghost_style(ControlState::Pressed, tokens);
+            let (hovered, pressed) = if plain_fallback {
+                (
+                    ghost_style(ControlState::Hovered, tokens).0,
+                    ghost_style(ControlState::Pressed, tokens).0,
+                )
+            } else {
+                (rgba(0xf7fafc78), rgba(0xe5eff6c8))
+            };
             fade_hover(
                 control,
                 radius,
@@ -921,7 +936,6 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         .border_1()
         .border_color(knob_edge)
         .shadow(contact_shadow(tokens));
-    let style = droplet_style(Tone::Neutral, ControlState::Resting, tokens);
     div()
         .flex_shrink_0()
         .w(px(width))
@@ -934,7 +948,7 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         .border_color(edge)
         .flex()
         .items_center()
-        .child(droplet_glint(knob, style, tokens, None))
+        .child(droplet_glint(knob, tokens, None))
 }
 
 /// A toggle built for [`projective_press`], with its label and switch as one
@@ -1048,7 +1062,13 @@ fn segment(
     let id = id.into();
     let label = label.into();
     let (fill, edge, ink) = segment_style(chosen, tokens);
-    let (hovered, _, _) = ghost_style(ControlState::Hovered, tokens);
+    let plain_fallback =
+        tokens.preferences().high_contrast || tokens.preferences().reduced_transparency;
+    let hovered = if plain_fallback {
+        ghost_style(ControlState::Hovered, tokens).0
+    } else {
+        rgba(0xffffff52)
+    };
     let (pressed, _, _) = ghost_style(ControlState::Pressed, tokens);
     let padding = tokens.controls.segmented.padding;
     let radius = tokens.radii.concentric(tokens.radii.group, padding);
@@ -1310,7 +1330,7 @@ pub fn ranged_slider(
         .child(pressure.thumb(thumb_size, style, tokens));
     let light = ThumbLight::default();
     let face = face.when(value.is_some(), |face| {
-        droplet_glint(face, style, tokens, Some((&pressure, light.clone())))
+        droplet_glint(face, tokens, Some((&pressure, light.clone())))
     });
     let margin = [
         tokens.meniscus().droplet.shadow.contact,
@@ -1804,13 +1824,22 @@ impl Pressure {
     }
 
     fn thumb(&self, size: f32, style: DropletStyle, tokens: &Tokens) -> impl IntoElement + use<> {
-        let edge = if tokens.preferences().high_contrast {
+        let prefs = tokens.preferences();
+        let edge = if prefs.high_contrast {
             bar_edge(tokens)
         } else {
             transparent_black().into()
         };
+        let body = if prefs.high_contrast || prefs.reduced_transparency {
+            to_rgba(tokens.paper.background).into()
+        } else {
+            let base = blend_toward(style.body_bottom, style.body_top, 0.5);
+            let center = sea_glass_fill(base, 0.0);
+            let rim = sea_glass_fill(base, 1.0);
+            vertical_gradient(rim, center)
+        };
         let thumb = ThumbPaint {
-            body: droplet_gradient(style),
+            body,
             edge,
             resting: level_shadow_layer(tokens.meniscus().droplet.shadow.contact),
             down: level_shadow_layer(tokens.controls.slider.pressed_thumb_shadow),
@@ -2533,11 +2562,6 @@ pub(super) fn shadow_layer(layer: ShadowLayer) -> BoxShadow {
     }
 }
 
-/// A droplet's body gradient, from its top to its bottom.
-fn droplet_gradient(style: DropletStyle) -> Background {
-    vertical_gradient(style.body_bottom, style.body_top)
-}
-
 /// A vertical gradient, from `bottom` to `top`.
 ///
 /// GPUI's gradient angle of 0 runs from the bottom of the element to its top,
@@ -2941,17 +2965,13 @@ pub fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div
         .child(bar)
 }
 
-/// Shared highlight and lower-edge shading for active switches and levels.
+/// Shared sea-glass mineral fill and subtle upper sheen for active switches.
 fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
-    let Slider {
-        fill_shade,
-        fill_sheen,
-        ..
-    } = tokens.controls.slider;
     let high_contrast = tokens.preferences().high_contrast;
     let accent = to_rgba(tokens.accent);
-    let dark = to_rgba(Color::black().with_opacity(fill_shade).over(tokens.accent));
-    let sheen = to_rgba(Color::white().with_opacity(fill_sheen));
+    let deep = blend_toward(accent, rgba(0x285673e0), 0.18);
+    let mineral = blend_toward(accent, rgba(0x82c4c8f0), 0.35);
+    let sheen = rgba(0xffffff66);
     div()
         .absolute()
         .left_0()
@@ -2962,7 +2982,11 @@ fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
         .bg(if high_contrast {
             accent.into()
         } else {
-            vertical_gradient(dark, accent)
+            linear_gradient(
+                90.,
+                linear_color_stop(deep, 0.),
+                linear_color_stop(mineral, 1.),
+            )
         })
         .when(!high_contrast, |fill| {
             fill.child(
@@ -2991,7 +3015,6 @@ pub fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
 
 fn droplet_glint(
     knob: Stateful<Div>,
-    style: DropletStyle,
     tokens: &Tokens,
     thumb: Option<(&Pressure, ThumbLight)>,
 ) -> Stateful<Div> {
@@ -3055,10 +3078,10 @@ fn droplet_glint(
                 face,
                 height / 2.,
                 [x, y],
-                [height * 0.28; 2],
+                [height * 0.85; 2],
                 Rgba {
-                    a: style.glint.a * light * opacity,
-                    ..style.glint
+                    a: 0.16 * light * opacity,
+                    ..rgb(0xffffff)
                 },
             );
         },

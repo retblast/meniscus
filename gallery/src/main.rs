@@ -165,23 +165,26 @@ impl Render for Gallery {
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
         let boxes = probe.0.clone();
-        let root = if let (Some(tx), Some(boxes)) = (dump, boxes) {
-            div().on_children_prepainted(move |bounds, window, _| {
-                if let [b] = bounds.as_slice() {
-                    let mut layout = boxes.take();
-                    layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
-                    let (count, pinned, prefs) = state;
-                    let _ = tx.try_send(serde_json::json!({
-                        "page":demo.page.label(),"volume":demo.volume,"steps":demo.steps,"details":demo.details,"action":demo.action,"boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
-                        "motion":prefs.reduced_motion,"transparency":prefs.reduced_transparency,"contrast":prefs.high_contrast
-                    }));
-                }
-            })
-        } else {
+        let frame_wrap = if let (Some(tx), Some(boxes)) = (dump, boxes) {
             div()
+                .w_full()
+                .on_children_prepainted(move |bounds, window, _| {
+                    if let [b] = bounds.as_slice() {
+                        let mut layout = boxes.take();
+                        layout.insert("frame", [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]);
+                        let (count, pinned, prefs) = state;
+                        let _ = tx.try_send(serde_json::json!({
+                            "page":demo.page.label(),"volume":demo.volume,"steps":demo.steps,"details":demo.details,"action":demo.action,"boxes":layout,"scale":window.scale_factor(),"count":count,"pinned":pinned,
+                            "motion":prefs.reduced_motion,"transparency":prefs.reduced_transparency,"contrast":prefs.high_contrast
+                        }));
+                    }
+                })
+        } else {
+            div().w_full()
         };
         controls::reveal_focus(
-            root.id("gallery")
+            div()
+                .id("gallery")
                 .track_focus(&self.focus)
                 .on_key_down(|event, window, cx| {
                     if event.keystroke.key == "tab" {
@@ -205,52 +208,54 @@ impl Render for Gallery {
         .text_color(ink)
         .p_8()
         .child(
-            probe
-                .group(
-                    div(),
-                    &[
-                        "title",
-                        "navigation",
-                        "caption",
-                        "examples",
-                        "paper",
-                        "actions",
-                    ],
-                )
-                .mx_auto()
-                .max_w(px(640.))
-                .flex()
-                .flex_col()
-                .gap_5()
-                .bg(frost)
-                .rounded_xl()
-                .p_6()
-                .child(
-                    div()
-                        .text_size(px(26.))
-                        .line_height(px(39.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Meniscus Gallery"),
-                )
-                .child(nav.finish().w_full())
-                .child(div().text_color(secondary).child(self.demo.page.caption()))
-                .child(examples)
-                .child(
-                    materials::paper_card(tokens)
-                        .p_4()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
-                        .child(options),
-                )
-                .child(
-                    probe
-                        .group(row(), &["", "reset"])
-                        .justify_between()
-                        .child("Sea-glass  /  Primary action")
-                        .child(action),
-                ),
+            frame_wrap.child(
+                probe
+                    .group(
+                        div(),
+                        &[
+                            "title",
+                            "navigation",
+                            "caption",
+                            "examples",
+                            "paper",
+                            "actions",
+                        ],
+                    )
+                    .mx_auto()
+                    .max_w(px(640.))
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .bg(frost)
+                    .rounded_xl()
+                    .p_6()
+                    .child(
+                        div()
+                            .text_size(px(26.))
+                            .line_height(px(39.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Meniscus Gallery"),
+                    )
+                    .child(nav.finish().w_full())
+                    .child(div().text_color(secondary).child(self.demo.page.caption()))
+                    .child(examples)
+                    .child(
+                        materials::paper_card(tokens)
+                            .p_4()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
+                            .child(options),
+                    )
+                    .child(
+                        probe
+                            .group(row(), &["", "reset"])
+                            .justify_between()
+                            .child("Sea-glass  /  Primary action")
+                            .child(action),
+                    ),
+            ),
         )
     }
 }
