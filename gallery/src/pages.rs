@@ -340,6 +340,7 @@ impl Gallery {
                 tokens,
                 cx.listener(move |this, _, _, cx| {
                     this.preferences.accent = Some(accent);
+                    this.tokens.set_preferences(this.preferences);
                     cx.notify();
                 }),
             ));
@@ -477,6 +478,7 @@ impl Gallery {
             None => ("No tabs".to_string(), tab::TabPress::default()),
         };
         let panel_body = materials::paper_card(tokens)
+            .when(self.active_tab == 0, |panel| panel.rounded_tl(px(0.)))
             .p_4()
             .flex()
             .flex_col()
@@ -492,7 +494,10 @@ impl Gallery {
             ));
         let panel = tab::tab_panel(panel_body, &panel_press, tokens);
         probe
-            .group(stack(), &["tab-strip", "tab-panel"])
+            .group(
+                div().flex().flex_col().gap_0().flex_shrink_0(),
+                &["tab-strip", "tab-panel"],
+            )
             .child(strip)
             .child(panel)
     }

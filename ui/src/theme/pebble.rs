@@ -9,13 +9,12 @@ use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::sea_glass_fill;
 use super::{ControlState, Tokens};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, Hsla, Pixels,
-    Rgba, Role, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, outline,
-    point, prelude::*, px, rgb, rgba,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, FontWeight,
+    Hsla, Pixels, Rgba, Role, SharedString, Window, canvas, div, linear_color_stop,
+    linear_gradient, outline, point, prelude::*, px, rgb, rgba,
 };
 use std::time::{Duration, Instant};
 
-const RADIUS: f32 = 10.;
 const HOVER_MARK: Hsla = Hsla {
     h: 0.2,
     s: 1.,
@@ -156,6 +155,7 @@ pub fn button(
     let press_face = face(ControlState::Pressed, accent);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
+    let radius = tokens.controls.target / 2.;
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
@@ -194,14 +194,14 @@ pub fn button(
             if prefs.high_contrast {
                 if selected == Some(true) || hovered || active > 0. {
                     window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(RADIUS)),
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
                     );
                 }
                 return;
             }
             if prefs.reduced_transparency {
                 if selected == Some(true) || hovered || active > 0. {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(RADIUS)));
+                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
                 return;
             }
@@ -227,7 +227,7 @@ pub fn button(
                 if opacity > 0.
                     && let Some(layer) = layer
                 {
-                    layer.paint(bounds, pos, opacity, RADIUS, window);
+                    layer.paint(bounds, pos, opacity, radius, window);
                 }
             }
         },
@@ -239,13 +239,14 @@ pub fn button(
         .relative()
         .w_full()
         .h_full()
-        .px_2()
+        .px(px(tokens.spacing.scale[5]))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(RADIUS))
+        .rounded_full()
+        .font_weight(FontWeight::SEMIBOLD)
         .child(layer)
-        .when(enabled, |face| face.child(pressure.layer(RADIUS, tokens)))
+        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
         .child(content);
     let control = div()
         .id(ElementId::from(id.into()))
@@ -255,8 +256,8 @@ pub fn button(
         .relative()
         .flex()
         .items_stretch()
-        .rounded(px(RADIUS))
-        .min_h(px(tokens.controls.target))
+        .rounded_full()
+        .h(px(tokens.controls.target))
         .min_w(px(tokens.controls.target));
     if enabled {
         let padding = px(tokens.controls.lighting.press_offset + 2.);
@@ -269,7 +270,7 @@ pub fn button(
         let control = pressure
             .track(control)
             .child(projected_content(inner_face, effect));
-        focus_ring(control, RADIUS, tokens).into_any_element()
+        focus_ring(control, radius, tokens).into_any_element()
     } else {
         block_panel_press(control.opacity(0.5).child(inner_face)).into_any_element()
     }

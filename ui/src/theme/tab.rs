@@ -177,6 +177,12 @@ pub fn tab_item(
     .absolute()
     .inset_0();
 
+    let selected_bg = to_rgba(tokens.paper.background);
+    let selected_edge = if prefs.high_contrast {
+        edge_color
+    } else {
+        tokens.paper.border.map_or(rgba(0x00000014), to_rgba)
+    };
     let mut tab = div()
         .id(ElementId::from(tab_id))
         .role(Role::Tab)
@@ -192,11 +198,16 @@ pub fn tab_item(
         .min_w_0()
         .overflow_hidden()
         .gap_2()
-        .rounded(px(radius))
+        .rounded_t(px(radius))
         .min_h(px(tokens.controls.target))
-        .px_2()
+        .px_3()
         .when(selected, |tab| {
-            tab.text_color(to_rgba(tokens.accent_ink))
+            tab.bg(selected_bg)
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(selected_edge)
+                .text_color(to_rgba(tokens.accent_ink))
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .focusable()
@@ -211,7 +222,7 @@ pub fn tab_item(
         .track_where(tab, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
-        .child(bg_layer)
+        .when(!selected, |tab| tab.child(bg_layer))
         .child(pressure.shade(radius, tokens, Some(press.0), None))
         .child(content);
 
