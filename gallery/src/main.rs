@@ -1,9 +1,9 @@
 //! Run with cargo run --locked.
 use gpui::{prelude::*, *};
-use meniscus_ui::theme::{Color, ControlState};
+use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    controls, materials, pebble,
+    controls, materials, pebble, tab,
     theme::{Preferences, Tokens},
 };
 use pages::{Demo, Page};
@@ -75,6 +75,17 @@ struct Gallery {
     tokens: Tokens,
     pinned: bool,
     count: usize,
+    tabs: Vec<(usize, String, tab::TabPress)>,
+    active_tab: usize,
+    next_tab_id: usize,
+}
+
+fn default_tabs() -> Vec<(usize, String, tab::TabPress)> {
+    vec![
+        (0, "Overview".into(), tab::TabPress::default()),
+        (1, "Terminal — zsh".into(), tab::TabPress::default()),
+        (2, "Notes".into(), tab::TabPress::default()),
+    ]
 }
 
 fn row() -> Div {
@@ -103,6 +114,7 @@ impl Render for Gallery {
             Page::Inputs => self.inputs(&probe, tokens, window, cx),
             Page::Materials => self.materials(&probe, tokens, cx),
             Page::Type => self.typography(&probe, tokens, cx),
+            Page::Tabs => self.tabs_page(&probe, tokens, cx),
         };
         let mut options = probe
             .group(div(), &["motion", "contrast", "transparency"])
@@ -142,6 +154,9 @@ impl Render for Gallery {
                     this.sample.clear();
                     this.count = 0;
                     this.pinned = false;
+                    this.tabs = default_tabs();
+                    this.active_tab = 0;
+                    this.next_tab_id = 3;
                     this.preferences = Preferences::default();
                     this.tokens.set_preferences(this.preferences);
                     cx.notify();
@@ -233,7 +248,7 @@ impl Render for Gallery {
                     probe
                         .group(row(), &["", "reset"])
                         .justify_between()
-                        .child("Droplet  /  Primary action")
+                        .child("Sea-glass  /  Primary action")
                         .child(action),
                 ),
         )
@@ -260,6 +275,9 @@ fn main() {
                     tokens: Tokens::default(),
                     pinned: false,
                     count: 0,
+                    tabs: default_tabs(),
+                    active_tab: 0,
+                    next_tab_id: 3,
                 }
             })
         });

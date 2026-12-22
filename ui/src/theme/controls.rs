@@ -29,8 +29,8 @@ use gpui::{
     Corners, DispatchPhase, Div, DragMoveEvent, Element, ElementId, FontWeight, Global,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Stateful,
-    Toggled, WeakFocusHandle, Window, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*, px, quad, relative, size, transparent_black,
+    Toggled, WeakFocusHandle, Window, canvas, div, linear_color_stop, linear_gradient, outline,
+    point, prelude::*, px, quad, relative, rgb, rgba, size, transparent_black,
 };
 
 use crate::theme::color::Opacity;
@@ -42,6 +42,7 @@ use crate::theme::meniscus::{
     DropletFocus, FocusRing, InputFocus, Segmented, ShadowLayer, Slider, Toggle,
 };
 use crate::theme::motion::Motion;
+use crate::theme::optics::sea_glass_fill;
 use crate::theme::tokens::FocusToken;
 use crate::theme::{Color, ControlState, CubicBezier, MaterialType, Tokens};
 
@@ -632,26 +633,50 @@ pub fn droplet_focus(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> St
 pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
     let radius = tokens.radii.field;
     let paper = tokens.meniscus().paper;
-    let high_contrast = tokens.preferences().high_contrast;
-    let mut inset = shadow_layer(paper.field_inset);
-    inset.inset = true;
+    let prefs = tokens.preferences();
+    let high_contrast = prefs.high_contrast;
+    let reduced_transparency = prefs.reduced_transparency;
+    let inset = BoxShadow {
+        color: rgba(0x182a3824).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: true,
+    };
     let field = div()
         .id(id)
         .relative()
         .flex_shrink_0()
         .px_3()
         .rounded(px(radius))
-        .bg(to_rgba(if high_contrast {
-            tokens.paper.background
+        .bg(if high_contrast || reduced_transparency {
+            to_rgba(if high_contrast {
+                tokens.paper.background
+            } else {
+                paper.field_fill
+            })
+            .into()
         } else {
-            paper.field_fill
-        }))
+            vertical_gradient(rgba(0xe2ecf26b), rgba(0xfffefcf5))
+        })
         .text_color(to_rgba(tokens.paper.text))
         .border_1()
-        .border_color(transparent_black());
+        .border_color(if high_contrast || reduced_transparency {
+            if focused {
+                to_rgba(tokens.accent)
+            } else {
+                to_rgba(tokens.fallbacks.edge)
+            }
+        } else if focused {
+            to_rgba(tokens.accent)
+        } else {
+            rgba(0xffffff8c)
+        });
     block_panel_press(
         field
-            .when(!high_contrast, |field| field.shadow(vec![inset]))
+            .when(!high_contrast && !reduced_transparency, |field| {
+                field.shadow(vec![inset])
+            })
             .child(field_focus(focused, radius, tokens)),
     )
 }
@@ -1193,6 +1218,7 @@ pub fn ranged_slider(
         thumb: thumb_size,
         ..
     } = tokens.controls.slider;
+    let track = track.max(12.);
     let (min, max) = (*range.start(), *range.end());
     let span = max.saturating_sub(min);
     let value = value.map(|value| value.max(min).min(max));
@@ -1321,7 +1347,7 @@ pub fn ranged_slider(
     });
     let thumb = droplet_focus(thumb, radius(MaterialType::Droplet, tokens), tokens);
 
-    let track = level_body(fraction, tokens)
+    let track = level_body(format!("{id}-level").into(), fraction, tokens)
         .id("slider-track")
         .child(track_bounds)
         .child(thumb);
@@ -1736,7 +1762,7 @@ impl Pressure {
         )
     }
 
-    fn track(&self, control: Stateful<Div>) -> Stateful<Div> {
+    pub(super) fn track(&self, control: Stateful<Div>) -> Stateful<Div> {
         self.track_where(control, true, |_, _, _| true)
     }
 
@@ -1773,7 +1799,7 @@ impl Pressure {
         })
     }
 
-    fn layer(&self, radius: f32, tokens: &Tokens) -> impl IntoElement + use<> {
+    pub(super) fn layer(&self, radius: f32, tokens: &Tokens) -> impl IntoElement + use<> {
         self.shade(radius, tokens, None, None)
     }
 
@@ -2373,37 +2399,117 @@ fn fade_hover(
     )
 }
 
-/// A softly tinted face with a single highlight as the pointer crosses it.
+/// A calm matte sea-glass face with a denser center, translucent rim, and soft sheen.
 fn droplet_body(
     id: SharedString,
     resting: DropletStyle,
     hovered: DropletStyle,
     tokens: &Tokens,
 ) -> Stateful<Div> {
-    let body = div()
+    let prefs = tokens.preferences();
+    let high_contrast = prefs.high_contrast;
+    let reduced_transparency = prefs.reduced_transparency;
+    let duration = if prefs.reduced_motion {
+        tokens.motion.reduced
+    } else {
+        tokens.motion.durations.micro
+    };
+    let press_curve = tokens.motion.ease_out;
+    let radius_px = radius(MaterialType::Droplet, tokens);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let resting_base = blend_toward(resting.body_bottom, resting.body_top, 0.5);
+    let hovered_base = blend_toward(hovered.body_bottom, hovered.body_top, 0.5);
+    let link = Rc::new(RefCell::new(None::<Rc<Cell<HoverFade>>>));
+    let on_hover = link.clone();
+    let fill = canvas(
+        move |_, window, _| {
+            window.with_global_id("droplet-sea-glass".into(), |id, window| {
+                window.with_element_state(id, |state: Option<Rc<Cell<HoverFade>>>, window| {
+                    let now = Instant::now();
+                    let state =
+                        state.unwrap_or_else(|| Rc::new(Cell::new(HoverFade::new(0., 0., now))));
+                    let fade = state.get();
+                    let amount = fade.eased(now, duration, press_curve);
+                    if amount != fade.target {
+                        window.request_animation_frame();
+                    }
+                    link.replace(Some(state.clone()));
+                    (amount, state)
+                })
+            })
+        },
+        move |bounds, amount, window, _| {
+            let corner = px(radius_px).min(bounds.size.width.min(bounds.size.height) / 2.);
+            let corners = Corners::all(corner);
+            let base = blend_toward(resting_base, hovered_base, amount);
+            if high_contrast || reduced_transparency {
+                let solid = Rgba { a: 1., ..base };
+                window.paint_quad(quad(
+                    bounds,
+                    corners,
+                    solid,
+                    px(if high_contrast { EDGE } else { 0. }),
+                    if high_contrast {
+                        edge_color
+                    } else {
+                        transparent_black().into()
+                    },
+                    BorderStyle::Solid,
+                ));
+                return;
+            }
+            let center = sea_glass_fill(base, 0.0);
+            let rim = sea_glass_fill(base, 1.0);
+            window.paint_quad(
+                gpui::fill(bounds, vertical_gradient(rim, center)).corner_radii(corner),
+            );
+            let edge_alpha = 0.45 + 0.15 * amount;
+            let edge = Rgba {
+                a: edge_alpha,
+                ..rgb(0xffffff)
+            };
+            window.paint_quad(outline(bounds, edge, BorderStyle::Solid).corner_radii(corner));
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            if w > 0. && h > 0. {
+                let sheen = 0.08 + 0.10 * amount;
+                paint_soft_light(
+                    window,
+                    bounds,
+                    f32::from(corner),
+                    [0.35, 0.18],
+                    [w * 0.90, h * 1.10],
+                    Rgba {
+                        a: sheen,
+                        ..rgb(0xffffff)
+                    },
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
         .id(ElementId::from(format!("{id}-body")))
         .absolute()
         .inset_0()
         .rounded_full()
-        .border_1()
-        .border_color(if tokens.preferences().high_contrast {
-            to_rgba(tokens.fallbacks.edge)
-        } else {
-            transparent_black().into()
-        });
-    fade_hover(
-        body,
-        radius(MaterialType::Droplet, tokens),
-        tokens,
-        None,
-        Some(resting),
-        false,
-        move |amount| {
-            let resting = blend_toward(resting.body_bottom, resting.body_top, 0.5);
-            let hovered = blend_toward(hovered.body_bottom, hovered.body_top, 0.5);
-            blend_toward(resting, hovered, amount)
-        },
-    )
+        .on_hover(move |is_hovered, window, _| {
+            if let Some(state) = on_hover.borrow().as_ref() {
+                let target = if *is_hovered { 1. } else { 0. };
+                let fade = state.get();
+                if fade.target != target {
+                    let now = Instant::now();
+                    state.set(HoverFade {
+                        from: fade.eased(now, duration, press_curve),
+                        target,
+                        started: now,
+                    });
+                    window.refresh();
+                }
+            }
+        })
+        .child(fill)
 }
 
 /// The action button's diffuse shadow under the body.
@@ -2489,23 +2595,350 @@ fn level_shadow(layer: ShadowLayer, radius: f32) -> impl IntoElement {
     .size_full()
 }
 
-/// The slider and OSD share the same track, including its fill and shadow.
-fn level_body(fraction: Option<f32>, tokens: &Tokens) -> Div {
-    let fraction = fraction.unwrap_or(0.);
+/// Instantaneous visual state computed by [`LiquidSpring`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LiquidVisual {
+    fraction: f32,
+    flow_phase: f32,
+    caustic_phase: f32,
+    caustic_opacity: f32,
+    pinch_opacity: f32,
+    swell: f32,
+    settled: bool,
+}
+
+/// Damped spring matching `docs/mocks/tactile-pebble.html` liquid sliders.
+#[derive(Clone, Copy, Debug)]
+struct LiquidSpring {
+    current: f32,
+    velocity: f32,
+    flow_phase: f32,
+    caustic_phase: f32,
+    last_tick: Instant,
+}
+
+impl LiquidSpring {
+    fn new(initial: f32, now: Instant) -> Self {
+        Self {
+            current: initial.clamp(0., 1.),
+            velocity: 0.,
+            flow_phase: 0.,
+            caustic_phase: 0.,
+            last_tick: now,
+        }
+    }
+
+    fn step(&mut self, target: f32, dt_secs: f32, reduced_motion: bool) -> LiquidVisual {
+        let target = target.clamp(0., 1.);
+        if reduced_motion {
+            self.current = target;
+            self.velocity = 0.;
+            return LiquidVisual {
+                fraction: target,
+                flow_phase: self.flow_phase,
+                caustic_phase: self.caustic_phase,
+                caustic_opacity: 0.,
+                pinch_opacity: 0.,
+                swell: 1.,
+                settled: true,
+            };
+        }
+        let steps = (dt_secs * 60.).clamp(0.25, 4.);
+        let diff = target - self.current;
+        self.velocity = self.velocity * 0.72_f32.powf(steps) + diff * 0.16 * steps;
+        self.current = (self.current + self.velocity * steps).clamp(0., 1.);
+        let speed = (self.velocity.abs() / 0.045).clamp(0., 1.);
+        self.flow_phase = (self.flow_phase + self.velocity * 2.2 * steps).rem_euclid(1.);
+        self.caustic_phase =
+            (self.caustic_phase + (0.008 + self.velocity.abs() * 1.6) * steps).rem_euclid(1.);
+        if (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008 {
+            self.current = target;
+            self.velocity = 0.;
+            return LiquidVisual {
+                fraction: target,
+                flow_phase: self.flow_phase,
+                caustic_phase: self.caustic_phase,
+                caustic_opacity: 0.,
+                pinch_opacity: 0.,
+                swell: 1.,
+                settled: true,
+            };
+        }
+        LiquidVisual {
+            fraction: self.current,
+            flow_phase: self.flow_phase,
+            caustic_phase: self.caustic_phase,
+            caustic_opacity: speed * 0.90,
+            pinch_opacity: speed * 0.85,
+            swell: 1.0 + speed * 0.10,
+            settled: false,
+        }
+    }
+}
+
+fn paint_liquid_fill(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    left_frac: f32,
+    width_frac: f32,
+    visual: LiquidVisual,
+    accent: Rgba,
+    high_contrast: bool,
+) {
+    let total_w = f32::from(bounds.size.width);
+    let total_h = f32::from(bounds.size.height);
+    if total_w <= 0. || total_h <= 0. || width_frac <= 0. {
+        return;
+    }
+    let fill_w = (total_w * width_frac).clamp(total_h.min(total_w), total_w);
+    let max_x = (total_w - fill_w).max(0.);
+    let offset_x = (total_w * left_frac).clamp(0., max_x);
+    let fill_h = (total_h * visual.swell).min(total_h + 2.);
+    let fill_bounds = Bounds::new(
+        point(
+            bounds.origin.x + px(offset_x),
+            bounds.origin.y + px((total_h - fill_h) * 0.5),
+        ),
+        size(px(fill_w), px(fill_h)),
+    );
+    let corner = px(fill_h * 0.5);
+    let corners = Corners::all(corner);
+    if high_contrast {
+        window.paint_quad(gpui::fill(fill_bounds, accent).corner_radii(corner));
+        return;
+    }
+    let mineral = blend_toward(
+        accent,
+        rgba(0x82c4c8f0),
+        0.35 + 0.25 * visual.flow_phase.sin().abs(),
+    );
+    let deep = blend_toward(accent, rgba(0x285673e0), 0.18);
+    window.paint_quad(
+        gpui::fill(
+            fill_bounds,
+            linear_gradient(
+                90.,
+                linear_color_stop(deep, 0.),
+                linear_color_stop(mineral, 1.),
+            ),
+        )
+        .corner_radii(corner),
+    );
+    let inset_top = BoxShadow {
+        color: rgba(0xffffff99).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(1.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let inset_bottom = BoxShadow {
+        color: rgba(0x14384c33).into(),
+        offset: point(px(0.), px(-2.)),
+        blur_radius: px(4.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    window.paint_inset_shadows(fill_bounds, corners, &[inset_top, inset_bottom]);
+    if visual.caustic_opacity > 0. {
+        paint_soft_light(
+            window,
+            fill_bounds,
+            fill_h * 0.5,
+            [visual.caustic_phase, 0.35],
+            [fill_w.max(24.) * 0.55, fill_h * 1.4],
+            Rgba {
+                a: visual.caustic_opacity * 0.42,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+    if visual.pinch_opacity > 0. {
+        paint_soft_light(
+            window,
+            fill_bounds,
+            fill_h * 0.5,
+            [0.92, 0.42],
+            [14., fill_h * 1.05],
+            Rgba {
+                a: visual.pinch_opacity * 0.78,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+}
+
+/// The slider and OSD share the same recessed liquid track.
+fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
+    let target = fraction.unwrap_or(0.).clamp(0., 1.);
     let Slider {
         track, off, shadow, ..
     } = tokens.controls.slider;
-    let high_contrast = tokens.preferences().high_contrast;
+    let track_h = track.max(12.);
+    let prefs = tokens.preferences();
+    let high_contrast = prefs.high_contrast;
+    let reduced_motion = prefs.reduced_motion;
+    let accent = to_rgba(tokens.accent);
+    let track_bg = if high_contrast {
+        to_rgba(off)
+    } else {
+        rgba(0x1a242c14)
+    };
+    let track_inset = BoxShadow {
+        color: rgba(0x14263429).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let liquid = canvas(
+        move |_, window, _| {
+            window.with_global_id("liquid-spring".into(), |id, window| {
+                window.with_element_state(id, |state: Option<LiquidSpring>, window| {
+                    let now = Instant::now();
+                    let mut spring = state.unwrap_or_else(|| LiquidSpring::new(target, now));
+                    let dt = now.duration_since(spring.last_tick).as_secs_f32();
+                    spring.last_tick = now;
+                    let visual = spring.step(target, dt, reduced_motion);
+                    if !visual.settled {
+                        window.request_animation_frame();
+                    }
+                    (visual, spring)
+                })
+            })
+        },
+        move |bounds, visual, window, _| {
+            let corner = px(track_h * 0.5);
+            let corners = Corners::all(corner);
+            window.paint_quad(gpui::fill(bounds, track_bg).corner_radii(corner));
+            if !high_contrast {
+                window.paint_inset_shadows(bounds, corners, &[track_inset]);
+            }
+            if visual.fraction > 0. {
+                paint_liquid_fill(
+                    window,
+                    bounds,
+                    0.,
+                    visual.fraction,
+                    visual,
+                    accent,
+                    high_contrast,
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
     div()
         .relative()
         .w_full()
-        .h(px(track))
+        .h(px(track_h))
         .rounded_full()
-        .bg(to_rgba(off))
         .when(!high_contrast, |body| {
-            body.child(level_shadow(shadow, track / 2.))
+            body.child(level_shadow(shadow, track_h / 2.))
         })
-        .child(level_fill(fraction, tokens))
+        .child(
+            div()
+                .id(ElementId::from(id))
+                .absolute()
+                .inset_0()
+                .child(liquid),
+        )
+}
+
+/// Indeterminate sea-glass tide loading bar sweeping smoothly between 18% and 78%.
+///
+/// Stops animating at a static 55% fill under `reduced_motion`, and renders a
+/// solid accent fill under `high_contrast`.
+pub fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div> {
+    let track_h = tokens.controls.slider.track.max(12.);
+    let prefs = tokens.preferences();
+    let high_contrast = prefs.high_contrast;
+    let reduced_motion = prefs.reduced_motion;
+    let accent = to_rgba(tokens.accent);
+    let track_bg = if high_contrast {
+        to_rgba(tokens.controls.slider.off)
+    } else {
+        rgba(0x1a242c14)
+    };
+    let track_inset = BoxShadow {
+        color: rgba(0x14263429).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let bar = canvas(
+        move |_, window, _| {
+            window.with_global_id("tide-loading".into(), |id, window| {
+                window.with_element_state(id, |started: Option<Instant>, window| {
+                    let now = Instant::now();
+                    let started = started.unwrap_or(now);
+                    if !reduced_motion && !high_contrast {
+                        window.request_animation_frame();
+                    }
+                    (now.duration_since(started).as_secs_f32(), started)
+                })
+            })
+        },
+        move |bounds, elapsed, window, _| {
+            let corner = px(track_h * 0.5);
+            let corners = Corners::all(corner);
+            window.paint_quad(gpui::fill(bounds, track_bg).corner_radii(corner));
+            if !high_contrast {
+                window.paint_inset_shadows(bounds, corners, &[track_inset]);
+            }
+            let (width_frac, visual) = if reduced_motion || high_contrast {
+                (
+                    0.55,
+                    LiquidVisual {
+                        fraction: 0.55,
+                        flow_phase: 0.,
+                        caustic_phase: 0.,
+                        caustic_opacity: 0.,
+                        pinch_opacity: 0.,
+                        swell: 1.,
+                        settled: true,
+                    },
+                )
+            } else {
+                let sweep = 0.5 - 0.5 * (elapsed * std::f32::consts::TAU / 3.2).cos();
+                let width_frac = 0.18 + 0.60 * sweep;
+                let flow_phase = (elapsed / 2.8).rem_euclid(1.);
+                let caustic_phase = (elapsed / 1.9).rem_euclid(1.);
+                (
+                    width_frac,
+                    LiquidVisual {
+                        fraction: width_frac,
+                        flow_phase,
+                        caustic_phase,
+                        caustic_opacity: 0.55,
+                        pinch_opacity: 0.55,
+                        swell: 1.,
+                        settled: false,
+                    },
+                )
+            };
+            paint_liquid_fill(
+                window,
+                bounds,
+                0.,
+                width_frac,
+                visual,
+                accent,
+                high_contrast,
+            );
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .id(ElementId::from(id.into()))
+        .relative()
+        .w_full()
+        .h(px(track_h))
+        .rounded_full()
+        .overflow_hidden()
+        .child(bar)
 }
 
 /// Shared highlight and lower-edge shading for active switches and levels.
@@ -2548,8 +2981,12 @@ fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
 
 /// A read-only level track.
 pub fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
-    level_body(Some(f32::from(percent.min(100)) / 100.), tokens)
-        .debug_selector(|| "osd-level-track".to_owned())
+    level_body(
+        "osd-level-track".into(),
+        Some(f32::from(percent.min(100)) / 100.),
+        tokens,
+    )
+    .debug_selector(|| "osd-level-track".to_owned())
 }
 
 fn droplet_glint(
@@ -3518,6 +3955,43 @@ mod tests {
             assert_eq!(switch_style(true, &tokens).knob.a, 1.);
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_liquid_spring_settles_and_quiets_caustic() -> Result<()> {
+        let now = Instant::now();
+        let mut spring = LiquidSpring::new(0.2, now);
+        let moving = spring.step(0.8, 1. / 60., false);
+        assert!(!moving.settled);
+        assert!(moving.caustic_opacity > 0.);
+        assert!(moving.pinch_opacity > 0.);
+        assert!(moving.swell > 1.);
+
+        let mut last = moving;
+        for _ in 0..240 {
+            last = spring.step(0.8, 1. / 60., false);
+            if last.settled {
+                break;
+            }
+        }
+        assert!(last.settled);
+        assert_eq!(last.fraction, 0.8);
+        assert_eq!(last.caustic_opacity, 0.);
+        assert_eq!(last.pinch_opacity, 0.);
+        assert_eq!(last.swell, 1.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_liquid_spring_reduced_motion_snaps_immediately() -> Result<()> {
+        let mut spring = LiquidSpring::new(0.1, Instant::now());
+        let snapped = spring.step(0.9, 1. / 60., true);
+        assert!(snapped.settled);
+        assert_eq!(snapped.fraction, 0.9);
+        assert_eq!(snapped.caustic_opacity, 0.);
+        assert_eq!(snapped.pinch_opacity, 0.);
+        assert_eq!(snapped.swell, 1.);
         Ok(())
     }
 }

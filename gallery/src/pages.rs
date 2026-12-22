@@ -7,24 +7,33 @@ pub(super) enum Page {
     Inputs,
     Materials,
     Type,
+    Tabs,
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Buttons, Self::Inputs, Self::Materials, Self::Type];
+    pub const ALL: [Self; 5] = [
+        Self::Buttons,
+        Self::Inputs,
+        Self::Materials,
+        Self::Type,
+        Self::Tabs,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Buttons => "Buttons",
             Self::Inputs => "Inputs",
             Self::Materials => "Materials",
             Self::Type => "Type",
+            Self::Tabs => "Tabs",
         }
     }
     pub fn caption(self) -> &'static str {
         match self {
             Self::Buttons => "Sea-glass pebble / Toolbar on glass",
-            Self::Inputs => "Fields, sliders and a live level indicator",
+            Self::Inputs => "Sea-glass field, liquid sliders and tide loading bar",
             Self::Materials => "Surface materials and accent colours",
             Self::Type => "System font families / Edit the sample on Inputs",
+            Self::Tabs => "Coupled sea-glass tabs, panel press and isolated close",
         }
     }
 }
@@ -115,20 +124,18 @@ impl Gallery {
                     })),
             );
         }
-        let state = if self.demo.details {
-            ControlState::Selected
-        } else {
-            ControlState::Resting
-        };
-        let ghost = controls::projective_ghost("details", tokens, state)
-            .role(Role::Button)
-            .aria_label("Show details")
-            .aria_toggled(controls::toggled(self.demo.details))
-            .child("Show details")
-            .on_click(cx.listener(|this, _, _, cx| {
+        let details = pebble::button(
+            "details",
+            "Show details",
+            "Show details",
+            Some(self.demo.details),
+            true,
+            tokens,
+            cx.listener(|this, _, _, cx| {
                 this.demo.details = !this.demo.details;
                 cx.notify();
-            }));
+            }),
+        );
         probe
             .group(stack(), &["toolbar", "droplets", "ghost"])
             .child(toolbar)
@@ -141,11 +148,11 @@ impl Gallery {
             .child(
                 row()
                     .justify_between()
-                    .child(controls::projective_press(ghost, tokens))
+                    .child(details)
                     .child(if self.demo.details {
-                        "Clear until hover"
+                        "Optical sea-glass"
                     } else {
-                        "Ghost button"
+                        "Clear until hover"
                     }),
             )
     }
@@ -158,18 +165,78 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) -> Div {
         let focused = self.sample_focus.is_focused(window);
-        let display = if self.sample.is_empty() {
+        let (_, ink, secondary) = materials::frost_palette(tokens);
+        let empty = self.sample.is_empty();
+        let display = if empty {
             "Type a sample for the Type page".to_string()
         } else {
             self.sample.clone()
         };
+        let make_cursor = || {
+            div()
+                .w(px(2.))
+                .h(px(16.))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(materials::to_rgba(tokens.accent))
+        };
+        let field_content = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .overflow_hidden()
+            .when(focused && empty, |row| row.child(make_cursor()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if empty { secondary } else { ink })
+                    .child(display),
+            )
+            .when(focused && !empty, |row| row.child(make_cursor()));
         let field = controls::field("sample-input".into(), focused, tokens)
             .w_full()
             .h(px(34.))
             .flex()
             .items_center()
+            .focusable()
+            .tab_index(0)
+            .role(Role::TextInput)
+            .aria_label("Sample text")
             .track_focus(&self.sample_focus)
-            .child(div().w_full().child(display));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.sample_focus.focus(window, cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "backspace" => {
+                        this.sample.pop();
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    "escape" | "tab" => {}
+                    _ => {
+                        let mods = &event.keystroke.modifiers;
+                        if !mods.control
+                            && !mods.alt
+                            && !mods.platform
+                            && let Some(ch) = &event.keystroke.key_char
+                            && !ch.is_empty()
+                            && !ch.chars().any(char::is_control)
+                        {
+                            this.sample.push_str(ch);
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    }
+                }
+            }))
+            .child(field_content);
         let entity = cx.weak_entity();
         let volume = controls::slider(
             "volume",
@@ -200,7 +267,13 @@ impl Gallery {
         probe
             .group(
                 stack(),
-                &["field", "volume-well", "volume-level", "steps-well"],
+                &[
+                    "field",
+                    "volume-well",
+                    "volume-level",
+                    "tide-loading",
+                    "steps-well",
+                ],
             )
             .child(field)
             .child(
@@ -214,6 +287,7 @@ impl Gallery {
                     .child(volume),
             )
             .child(controls::level_indicator(self.demo.volume, tokens))
+            .child(controls::loading_bar("tide-loading", tokens))
             .child(
                 controls::level_well("steps-well", tokens)
                     .child(
@@ -337,6 +411,90 @@ impl Gallery {
             );
         }
         card
+    }
+
+    pub(super) fn tabs_page(&self, probe: &Probe, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
+        let len = self.tabs.len();
+        let can_close = len > 1;
+        let mut tab_row = div().flex().items_center().gap_1().min_w_0();
+        for (index, (tab_id, title, press)) in self.tabs.iter().enumerate() {
+            let selected = index == self.active_tab;
+            let on_close = can_close.then(|| {
+                let close_handler: tab::TabCloseHandler =
+                    Box::new(cx.listener(move |this, _, _, cx| {
+                        let current_len = this.tabs.len();
+                        if current_len <= 1 || index >= current_len {
+                            return;
+                        }
+                        this.tabs.remove(index);
+                        if let Some(next) =
+                            meniscus_ui::core::patterns::neighbor_after_close(current_len, index)
+                        {
+                            this.active_tab = next;
+                        } else {
+                            this.active_tab = 0;
+                        }
+                        cx.notify();
+                    }));
+                close_handler
+            });
+            tab_row = tab_row.child(tab::tab_item(
+                format!("demo-tab-{tab_id}"),
+                title.clone(),
+                tab::tab_label(title.clone()),
+                selected,
+                press.clone(),
+                cx.listener(move |this, _, _, cx| {
+                    this.active_tab = index;
+                    cx.notify();
+                }),
+                on_close,
+                format!("Close {title}"),
+                tokens,
+            ));
+        }
+        let add_btn = pebble::button(
+            "add-demo-tab",
+            "Add tab",
+            "+",
+            None,
+            true,
+            tokens,
+            cx.listener(|this, _, _, cx| {
+                let id = this.next_tab_id;
+                this.next_tab_id += 1;
+                this.tabs
+                    .push((id, format!("Tab {}", id + 1), tab::TabPress::default()));
+                this.active_tab = this.tabs.len() - 1;
+                cx.notify();
+            }),
+        );
+        let strip = tab::tab_strip("gallery-tabs", tab_row, Some(add_btn), |_, _, _| {});
+        let active_entry = self.tabs.get(self.active_tab).or_else(|| self.tabs.first());
+        let (_, ink, secondary) = materials::frost_palette(tokens);
+        let (panel_title, panel_press) = match active_entry {
+            Some((_, title, press)) => (title.clone(), press.clone()),
+            None => ("No tabs".to_string(), tab::TabPress::default()),
+        };
+        let panel_body = materials::paper_card(tokens)
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .child(panel_title),
+            )
+            .child(div().text_color(secondary).child(
+                "Press and hold a tab face to see the coupled panel press. Click × to close a tab without selecting or depressing it.",
+            ));
+        let panel = tab::tab_panel(panel_body, &panel_press, tokens);
+        probe
+            .group(stack(), &["tab-strip", "tab-panel"])
+            .child(strip)
+            .child(panel)
     }
 }
 

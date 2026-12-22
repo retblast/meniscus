@@ -2,8 +2,8 @@
 //!
 //! Bridges `meniscus_core::theme::{SurfaceTag, SurfaceOptics}` into GPUI
 //! controls without hardcoding candy highlights or dark hover boxes.
-use super::{ControlState, SurfaceOptics, SurfaceTag, Tokens, controls};
-use gpui::{App, ClickEvent, Rgba, Role, SharedString, Window, prelude::*, px};
+use super::{SurfaceOptics, SurfaceTag, Tokens, pebble};
+use gpui::{App, ClickEvent, Rgba, SharedString, Window, prelude::*};
 
 /// Resolve compositor optics (`refraction_px`, `chromatic_fringe`) from the
 /// active token preferences.
@@ -30,8 +30,8 @@ pub fn sea_glass_fill(base: Rgba, edge: f32) -> Rgba {
 
 /// Borderless optical pebble button: transparent at rest with no dark hover box.
 ///
-/// Uses the shared projective focus ring, lighting, and press physics so
-/// hovering or focusing reveals the pebble cleanly.
+/// Delegates to [`pebble::button`] so hovering or focusing reveals a faint
+/// sea-glass boundary and pressing runs the shared inner-face press motion.
 pub fn optical_pebble(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -39,16 +39,7 @@ pub fn optical_pebble(
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let radius = px(tokens.radii.button);
-    let node = controls::projective_ghost(id.into(), tokens, ControlState::Resting)
-        .role(Role::Button)
-        .aria_label(aria_label)
-        .rounded(radius)
-        .min_w_0()
-        .overflow_hidden()
-        .child(content)
-        .on_click(on_click);
-    controls::projective_press(node, tokens)
+    pebble::button(id, aria_label, content, None, true, tokens, on_click)
 }
 
 #[cfg(test)]

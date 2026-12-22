@@ -6,15 +6,26 @@
 //! close button inside the tab is hit-test isolated so clicking or pressing it
 //! never selects or depresses the tab or its panel.
 use super::controls::{
-    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, focus_ring, ghost_style,
-    projected_content,
+    ButtonLightFocus, FOCUS_MARK, HoverFade, PressVisual, Pressure, ProjectedPressure,
+    block_panel_press, focus_ring, press_position, projected_content,
 };
+use super::materials::to_rgba;
+use super::pebble::face;
 use super::{ControlState, Tokens};
 use gpui::{
-    App, ClickEvent, ElementId, MouseButton, Role, SharedString, Window, div, prelude::*, px,
+    App, BorderStyle, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Role, SharedString,
+    Window, canvas, div, outline, prelude::*, px, rgba,
 };
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+const HOVER_MARK: Hsla = Hsla {
+    h: 0.2,
+    s: 1.,
+    l: 0.5,
+    a: 0.,
+};
 
 /// Shared live press state linking a [`tab_item`] to its paired [`tab_panel`].
 #[derive(Clone, Default)]
@@ -30,33 +41,31 @@ impl TabPress {
 /// Callback invoked when a tab's optional close button is activated.
 pub type TabCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Computes the shallow `(panel_depth, panel_tilt)` used by [`tab_panel`] for
-/// coupled projective press feedback.
+/// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
 pub fn panel_press_params(tokens: &Tokens) -> (f32, f32) {
-    let panel_depth = tokens.controls.lighting.panel_press_offset;
-    let panel_tilt = panel_depth
-        / tokens
-            .controls
-            .lighting
-            .press_offset
-            .max(panel_depth)
-            .max(1.);
-    (panel_depth, panel_tilt)
+    let depth = tokens.controls.lighting.panel_press_offset;
+    let tilt = depth / tokens.controls.lighting.press_offset.max(depth).max(1.);
+    (depth, tilt)
 }
 
-/// Returns `Some(visual)` only when the tab press is active (`amount > 0.`).
+/// Map a live tab press visual to the coupled panel visual.
+///
+/// Returns `None` while idle so panels do not project or repaint at rest.
 pub fn coupled_visual(visual: PressVisual) -> Option<PressVisual> {
     (visual.amount > 0.).then_some(visual)
 }
 
-/// Renders a tab item whose entire face is the select and press target.
+/// Shared tab item matching Meniscus matte sea-glass styling and driving coupled
+/// press state through `press`.
 ///
-/// Pressing or dragging anywhere on the tab except the optional close button
-/// recedes and tilts the tab from the pointer's interaction point and updates
-/// `press` so the paired [`tab_panel`] follows with a shallow coupled press.
+/// Unselected tabs stay optically clear at rest and reveal a faint sea-glass
+/// boundary on hover or focus. Selected tabs wear a matte sea-glass surface.
+/// When `on_close` is provided, the inner close button blocks the tab's press
+/// and stops click propagation so closing never selects or depresses the tab
+/// or its paired panel.
 #[expect(
     clippy::too_many_arguments,
-    reason = "public tab constructor keeps all required accessibility and isolation parameters explicit"
+    reason = "Matches the existing public tab_item API across meniscus consumers"
 )]
 pub fn tab_item(
     id: impl Into<SharedString>,
@@ -76,10 +85,97 @@ pub fn tab_item(
     let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
     let close_size = tokens.controls.target.min(24.);
-    let (close_hover_bg, _, _) = ghost_style(ControlState::Hovered, tokens);
+    let close_hover_bg = rgba(0xffffff73);
     let tab_progress = press.0.clone();
+    let visual_progress = press.0.clone();
     let (depth, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
+    let accent = to_rgba(tokens.accent);
+    let solid_fill = to_rgba(tokens.fallbacks.utility);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let duration = if prefs.reduced_motion {
+        Duration::ZERO
+    } else {
+        tokens.motion.durations.small
+    };
+    let selected_face = face(ControlState::Selected, accent);
+    let hover_face = face(ControlState::Hovered, accent);
+    let press_face = face(ControlState::Pressed, accent);
+
+    let bg_layer = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let mark = window.text_style().background_color;
+            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
+            let active = visual_progress.get().amount.clamp(0., 1.);
+            let amount = window.with_global_id("tab-sea-glass-hover".into(), |id, window| {
+                window.with_element_state(id, |previous: Option<HoverFade>, window| {
+                    let now = Instant::now();
+                    let target = if hovered { 1. } else { 0. };
+                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
+                    if fade.target() != target {
+                        fade = HoverFade::new(fade.amount(now, duration), target, now);
+                    }
+                    let amount = fade.amount(now, duration);
+                    if amount != target {
+                        window.request_animation_frame();
+                    }
+                    (amount, fade)
+                })
+            });
+            let rest = [0.30, 0.10];
+            let pos = if prefs.reduced_motion || prefs.high_contrast {
+                rest
+            } else if active > 0. {
+                press_position(bounds, visual_progress.get().position)
+            } else if mark == Some(HOVER_MARK) {
+                press_position(bounds, window.mouse_position())
+            } else {
+                rest
+            };
+            if prefs.high_contrast {
+                if selected || hovered || active > 0. {
+                    window.paint_quad(
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
+                    );
+                }
+                return;
+            }
+            if prefs.reduced_transparency {
+                if selected || hovered || active > 0. {
+                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
+                }
+                return;
+            }
+            for (layer, opacity) in [
+                (
+                    &selected_face,
+                    if selected {
+                        (1. - active) * (1. - 0.12 * amount)
+                    } else {
+                        0.
+                    },
+                ),
+                (
+                    &hover_face,
+                    if selected {
+                        amount * (1. - active) * 0.35
+                    } else {
+                        amount * (1. - active)
+                    },
+                ),
+                (&press_face, active),
+            ] {
+                if opacity > 0.
+                    && let Some(layer) = layer
+                {
+                    layer.paint(bounds, pos, opacity, radius, window);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
 
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -99,8 +195,13 @@ pub fn tab_item(
         .rounded(px(radius))
         .min_h(px(tokens.controls.target))
         .px_2()
+        .when(selected, |tab| {
+            tab.text_color(to_rgba(tokens.accent_ink))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
         .focusable()
         .tab_index(0)
+        .hover(|s| s.text_bg(HOVER_MARK))
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         })
@@ -110,32 +211,35 @@ pub fn tab_item(
         .track_where(tab, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
+        .child(bg_layer)
         .child(pressure.shade(radius, tokens, Some(press.0), None))
         .child(content);
 
     if let Some(on_close) = on_close {
-        let close = div()
-            .id(ElementId::from(close_id))
-            .role(Role::Button)
-            .aria_label(close_label)
-            .flex()
-            .items_center()
-            .justify_center()
-            .min_w(px(close_size))
-            .min_h(px(close_size))
-            .rounded(px(radius))
-            .hover(move |style| style.bg(close_hover_bg))
-            .focusable()
-            .tab_index(0)
-            .child("×")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.default_global::<ButtonLightFocus>().control_down = true;
-                cx.stop_propagation();
-            })
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                on_close(event, window, cx);
-            });
+        let close = block_panel_press(
+            div()
+                .id(ElementId::from(close_id))
+                .role(Role::Button)
+                .aria_label(close_label)
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(close_size))
+                .min_h(px(close_size))
+                .rounded(px(radius))
+                .hover(move |style| style.bg(close_hover_bg))
+                .focusable()
+                .tab_index(0)
+                .child("×")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = true;
+                    cx.stop_propagation();
+                })
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_close(event, window, cx);
+                }),
+        );
         let close = focus_ring(close, radius, tokens);
         tab = tab.child(close);
     }

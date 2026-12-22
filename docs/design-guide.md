@@ -58,7 +58,7 @@ Rules:
 | Text field | Single-line editable input | `controls::field` | Inputs |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
 | Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
-| Tab / coupled panel | Tab strip items linked to their content panel | `tab::TabPress`, `tab::tab_item`, `tab::tab_panel` | — |
+| Tab / coupled panel | Tab strip items linked to their content panel | `tab::TabPress`, `tab::tab_item`, `tab::tab_panel` | Tabs |
 
 ### Tabs (coupled press & close isolation)
 - **Coupled press:** Create one `tab::TabPress::default()` handle per tab and
