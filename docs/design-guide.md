@@ -33,7 +33,7 @@ let tokens = Tokens::new(Meniscus::default(), Preferences::default());
 | --- | --- | --- | --- |
 | Ambient glass | Persistent bars and status chrome | `bar_background`, `bar_edge`, `bar_inks`, `glass_window_background` | Materials, Buttons |
 | Frost | Temporary panels, menus, popovers | `frost_palette`, `set_frost_backdrop`, `FrostDepth` | Materials |
-| Paper | Sustained reading, editing, settings cards | `paper_card` | Materials, Inputs, Type |
+| Paper | Sustained reading, editing, settings cards (coastal limestone / sea-worn sand `#F7F5F0` in light mode) | `paper_card` | Materials, Inputs, Type |
 | Dark frost | High-contrast dark overlays and OSDs | `dark_frost_palette` | Materials |
 | Utility | Neutral/accented helper buttons on light surfaces | `projective_control`, `resolve_style` | Materials |
 
@@ -168,9 +168,10 @@ and stable hit targets.
   opacity gradient—denser in the center for readable text (4.5:1+), tapering
   slightly translucent at the rounded rim. Use muted mineral tones (`Slate`,
   `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`).
-- **Recessed paper motif:** Reading and editing surfaces use opaque warm paper
-  (light mode) or matte dark slate (dark mode). Floating composers sit on subtle
-  `Frost` and hold a recessed sea-glass input well.
+- **Recessed paper motif:** Reading and editing surfaces use opaque coastal
+  limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
+  mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass
+  input well.
 - **Optical clear pebbles and global cursor light:** Borderless toolbar buttons
   stay optically clear at rest instead of showing dark hover boxes. One global
   cursor-light position owned by `rcomp` sweeps seamlessly across windows so

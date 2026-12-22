@@ -17,7 +17,7 @@ button { position:relative; justify-content:center; color:inherit; border:1px so
 button:disabled { opacity:.5; cursor:default }
 button:focus-visible { outline:2px solid #1769b2; outline-offset:3px }
 output { margin-left:auto }
-section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#fffefd; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
+section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#f7f5f0; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
 .options { gap:8px }
 .options button,.actions { justify-content:space-between }
 .options button::after { content:""; width:36px; height:20px; border-radius:10px; background:radial-gradient(circle 7px at 10px center,white 95%,transparent),#e6e5e3; box-shadow:inset 0 1px 2px rgba(24,42,56,.14) }
@@ -36,11 +36,18 @@ body.reduced * { transition:none!important; transform:none!important }
   border-color:rgba(255,255,255,.60);
   box-shadow:0 1px 3px rgba(24,42,56,.09)
 }
-:is(.tools,#ghost,#accent-row) button[aria-pressed="true"],
-.tab-item[aria-selected="true"] {
+:is(.tools,#ghost,#accent-row) button[aria-pressed="true"] {
   background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%);
   border-color:rgba(255,255,255,.55);
   box-shadow:0 2px 6px rgba(24,42,56,.09);
+  color:#1a5fb4;
+  font-weight:600
+}
+.tab-item[aria-selected="true"] {
+  background:#f7f5f0;
+  border-color:rgba(0,0,0,.08);
+  border-bottom-color:transparent;
+  border-radius:10px 10px 0 0;
   color:#1a5fb4;
   font-weight:600
 }
@@ -53,10 +60,10 @@ nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
 .sample { padding:12px; border-radius:10px; background:#ffffff60 }
-.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:linear-gradient(0deg,rgba(226,236,242,.42),rgba(255,254,253,.96)); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
+.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:linear-gradient(0deg,rgba(226,236,242,.42),rgba(247,245,240,.96)); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
 .field:focus-within { border-color:var(--a); box-shadow:inset 0 1px 3px rgba(24,42,56,.12),0 0 0 2px rgba(58,124,165,.25) }
 .field input { flex:1; min-width:0; height:30px; border:0; background:transparent; padding:0; font:inherit; outline:none }
-.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:#fcfbf8; box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
+.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:#f4f1ea; box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
 .well-line { display:flex; justify-content:space-between; height:21px; line-height:21px; font-weight:600 }
 .well input[type=range] { width:100%; height:30px; margin:0 }
 .level { height:12px; border-radius:6px; background:rgba(26,36,44,.08); box-shadow:inset 0 1px 3px rgba(20,38,52,.16); overflow:hidden }
@@ -82,14 +89,16 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .swatch { width:14px; height:14px; border-radius:50%; flex:none }
 #accent-row { justify-content:flex-start }
 #accent-row button { font-size:12px }
+.page[data-tabs] { gap:0 }
 .tab-strip { display:flex; align-items:center; gap:4px; min-height:30px }
 .tab-list { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow:hidden }
-.tab-item { gap:8px; padding:0 8px; min-width:0; flex-wrap:nowrap; white-space:nowrap }
+.tab-item { gap:8px; padding:0 12px; min-width:0; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0 }
 .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:8px; border:0; background:transparent }
 .tab-close:hover { background:rgba(255,255,255,.45) }
 .tab-panel-title { font-weight:600 }
 .tab-panel-note { color:#656769 }
 #tab-panel { gap:8px }
+#tab-panel.first-tab { border-top-left-radius:0 }
 </style>
 <body>
 <main id="frame">
@@ -120,12 +129,12 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <div class="page" data-page hidden><section>
 <div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
 </section></div>
-<div class="page" data-page hidden>
+<div class="page" data-page data-tabs hidden>
 <div class="tab-strip" id="tab-strip">
 <div class="tab-list" role="tablist" aria-label="Demo tabs"></div>
 <button type="button" class="tab-add" aria-label="Add tab">+</button>
 </div>
-<section id="tab-panel">
+<section id="tab-panel" class="first-tab">
 <div class="tab-panel-title">Overview</div>
 <div class="tab-panel-note">Press and hold a tab face to see the coupled panel press. Click × to close a tab without selecting or depressing it.</div>
 </section>
@@ -230,6 +239,7 @@ function renderDemoTabs() {
         tabList.appendChild(btn);
     });
     tabPanelTitle.textContent = demoTabs[activeTab] || "No tabs";
+    $("tab-panel").classList.toggle("first-tab", activeTab === 0);
 }
 document.querySelector(".tab-add").onclick = () => {
     nextTabId += 1;

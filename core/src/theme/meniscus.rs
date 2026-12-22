@@ -59,13 +59,13 @@ pub struct Contrast {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct Palette {
-    /// Paper, `#FFFEFC`.
+    /// Coastal limestone / sea-worn sand reading surface, `#F7F5F0`.
     pub paper: Color,
 
-    /// Inactive paper tab, `#EAE8E2`.
+    /// Inactive limestone tab, `#E6E2D8`.
     pub paper_tab: Color,
 
-    /// Empty or inactive paper areas, `#F5F3EF`.
+    /// Empty or recessed sea-worn sand areas, `#EFECE4`.
     pub paper_empty: Color,
 
     /// Ink on paper, `#2E3436`.
@@ -759,9 +759,9 @@ impl Palette {
 impl Default for Palette {
     fn default() -> Self {
         Self {
-            paper: Color::from_rgb(0xFF, 0xFE, 0xFC),
-            paper_tab: Color::from_rgb(0xEA, 0xE8, 0xE2),
-            paper_empty: Color::from_rgb(0xF5, 0xF3, 0xEF),
+            paper: Color::from_rgb(0xF7, 0xF5, 0xF0),
+            paper_tab: Color::from_rgb(0xE6, 0xE2, 0xD8),
+            paper_empty: Color::from_rgb(0xEF, 0xEC, 0xE4),
             ink: Color::from_rgb(0x2E, 0x34, 0x36),
             ink_2: Color::from_rgb(0x65, 0x67, 0x69),
             ink_3: Color::from_rgb(0x93, 0x97, 0x99),

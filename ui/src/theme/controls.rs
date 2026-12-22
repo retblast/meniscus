@@ -657,7 +657,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
             })
             .into()
         } else {
-            vertical_gradient(rgba(0xe2ecf26b), rgba(0xfffefcf5))
+            vertical_gradient(rgba(0xe2ecf26b), rgba(0xf7f5f0f5))
         })
         .text_color(to_rgba(tokens.paper.text))
         .border_1()
