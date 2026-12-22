@@ -2,19 +2,19 @@
 //! Reference: docs/design-guide.md, docs/mocks/tactile-pebble.html.
 //! The stable outer hit area contains the projected face and its contents.
 use super::controls::{
-    FOCUS_MARK, HoverFade, block_panel_press, button_press, focus_ring, press_position, toggled,
+    FOCUS_MARK, HoverFade, Pressure, block_panel_press, button_press, focus_ring, press_position,
+    projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::sea_glass_fill;
 use super::{ControlState, Tokens};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, Hsla, Pixels,
-    Rgba, Role, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, outline,
-    point, prelude::*, px, rgb, rgba,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, FontWeight,
+    Hsla, Pixels, Rgba, Role, SharedString, Window, canvas, div, linear_color_stop,
+    linear_gradient, outline, point, prelude::*, px, rgb, rgba,
 };
 use std::time::{Duration, Instant};
 
-const RADIUS: f32 = 10.;
 const HOVER_MARK: Hsla = Hsla {
     h: 0.2,
     s: 1.,
@@ -23,7 +23,7 @@ const HOVER_MARK: Hsla = Hsla {
 };
 
 /// CSS color-mix in sRGB interpolates premultiplied channels.
-fn tint(base: Rgba, accent: Rgba, share: f32) -> Rgba {
+pub(super) fn tint(base: Rgba, accent: Rgba, share: f32) -> Rgba {
     let alpha = base.a * (1. - share) + accent.a * share;
     if alpha == 0. {
         return Rgba::default();
@@ -44,44 +44,35 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
     }
 }
 
-struct Face {
-    top: Rgba,
-    bottom: Rgba,
-    edge: Rgba,
-    shadows: Vec<BoxShadow>,
-    highlight: f32,
+pub(super) struct Face {
+    pub(super) top: Rgba,
+    pub(super) bottom: Rgba,
+    pub(super) edge: Rgba,
+    pub(super) shadows: Vec<BoxShadow>,
+    pub(super) highlight: f32,
 }
 
-fn face(state: ControlState, a: Rgba) -> Option<Face> {
+pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
     use ControlState::*;
     let (base, edge, shadows, highlight) = match state {
         Resting | Disabled => return None,
-        Selected => (
-            tint(rgba(0xf4f8fae0), a, 0.14),
-            rgba(0xffffff73),
-            vec![
-                shadow(tint(rgba(0x182a3822), a, 0.20), 0., 1., 2., 0., true),
-                shadow(rgba(0xffffff66), 0., 1., 0., 0., true),
-            ],
-            0.,
-        ),
         Hovered | Focused => (
-            tint(rgba(0xf7fafce0), a, 0.08),
-            rgba(0xffffff8c),
-            vec![
-                shadow(rgba(0x182a381a), 0., 2., 6., 0., false),
-                shadow(rgba(0xffffff8c), 0., 1., 0., 0., true),
-            ],
+            tint(rgba(0xf7fafc78), a, 0.08),
+            rgba(0xffffff66),
+            vec![shadow(rgba(0x182a3812), 0., 2., 6., 0., false)],
             0.22,
         ),
-        Pressed => (
-            tint(rgba(0xe0ebf0d4), a, 0.18),
-            rgba(0xffffff59),
-            vec![
-                shadow(tint(rgba(0x182a382e), a, 0.24), 0., 1.5, 3., 0., true),
-                shadow(rgba(0xffffff59), 0., -1., 0.5, 0., true),
-            ],
+        Selected => (
+            tint(rgba(0xf0f6fad6), a, 0.20),
+            rgba(0xffffff8c),
+            vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
+        ),
+        Pressed => (
+            tint(rgba(0xe5eff6eb), a, 0.24),
+            rgba(0xffffff99),
+            vec![shadow(rgba(0x182a3816), 0., 1., 3., 0., false)],
+            0.14,
         ),
     };
     Some(Face {
@@ -94,8 +85,15 @@ fn face(state: ControlState, a: Rgba) -> Option<Face> {
 }
 
 impl Face {
-    fn paint(&self, bounds: Bounds<Pixels>, light: [f32; 2], opacity: f32, window: &mut Window) {
-        let corner = Corners::all(px(RADIUS));
+    pub(super) fn paint(
+        &self,
+        bounds: Bounds<Pixels>,
+        light: [f32; 2],
+        opacity: f32,
+        radius: f32,
+        window: &mut Window,
+    ) {
+        let corner = Corners::all(px(radius));
         let fade = |c: Rgba| Rgba {
             a: c.a * opacity,
             ..c
@@ -110,9 +108,9 @@ impl Face {
             linear_color_stop(fade(self.top), 0.),
             linear_color_stop(fade(self.bottom), 1.),
         );
-        window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(RADIUS)));
+        window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
         window.paint_quad(
-            outline(bounds, fade(self.edge), BorderStyle::Solid).corner_radii(px(RADIUS)),
+            outline(bounds, fade(self.edge), BorderStyle::Solid).corner_radii(px(radius)),
         );
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
@@ -121,7 +119,7 @@ impl Face {
             paint_soft_light(
                 window,
                 bounds,
-                RADIUS,
+                radius,
                 light,
                 [w * 0.90, h * 1.10],
                 fade(Rgba {
@@ -155,6 +153,9 @@ pub fn button(
     let selected_face = face(ControlState::Selected, accent);
     let hover_face = face(ControlState::Hovered, accent);
     let press_face = face(ControlState::Pressed, accent);
+    let solid_fill = to_rgba(tokens.fallbacks.utility);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let radius = tokens.controls.target / 2.;
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
@@ -193,8 +194,14 @@ pub fn button(
             if prefs.high_contrast {
                 if selected == Some(true) || hovered || active > 0. {
                     window.paint_quad(
-                        outline(bounds, accent, BorderStyle::Solid).corner_radii(px(RADIUS)),
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
                     );
+                }
+                return;
+            }
+            if prefs.reduced_transparency {
+                if selected == Some(true) || hovered || active > 0. {
+                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
                 return;
             }
@@ -202,24 +209,45 @@ pub fn button(
                 (
                     &selected_face,
                     if selected == Some(true) {
-                        0.55 * (1. - amount) * (1. - active)
+                        (1. - active) * (1. - 0.12 * amount)
                     } else {
                         0.
                     },
                 ),
-                (&hover_face, amount * (1. - active)),
+                (
+                    &hover_face,
+                    if selected == Some(true) {
+                        amount * (1. - active) * 0.35
+                    } else {
+                        amount * (1. - active)
+                    },
+                ),
                 (&press_face, active),
             ] {
                 if opacity > 0.
                     && let Some(layer) = layer
                 {
-                    layer.paint(bounds, pos, opacity, window);
+                    layer.paint(bounds, pos, opacity, radius, window);
                 }
             }
         },
     )
     .absolute()
     .inset_0();
+    let pressure = Pressure::projective(tokens);
+    let inner_face = div()
+        .relative()
+        .w_full()
+        .h_full()
+        .px(px(tokens.spacing.scale[5]))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(layer)
+        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
+        .child(content);
     let control = div()
         .id(ElementId::from(id.into()))
         .role(Role::Button)
@@ -227,28 +255,25 @@ pub fn button(
         .when_some(selected, |d, v| d.aria_toggled(toggled(v)))
         .relative()
         .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS))
-        .min_h(px(tokens.controls.target))
-        .min_w(px(tokens.controls.target))
-        .px_2()
-        .child(layer)
-        .child(content);
-    let control = if enabled {
-        focus_ring(
-            control
-                .focusable()
-                .tab_index(0)
-                .hover(|s| s.text_bg(HOVER_MARK))
-                .on_click(activate),
-            RADIUS,
-            tokens,
-        )
+        .items_stretch()
+        .rounded_full()
+        .h(px(tokens.controls.target))
+        .min_w(px(tokens.controls.target));
+    if enabled {
+        let padding = px(tokens.controls.lighting.press_offset + 2.);
+        let effect = pressure.projection(tokens, padding);
+        let control = control
+            .focusable()
+            .tab_index(0)
+            .hover(|s| s.text_bg(HOVER_MARK))
+            .on_click(activate);
+        let control = pressure
+            .track(control)
+            .child(projected_content(inner_face, effect));
+        focus_ring(control, radius, tokens).into_any_element()
     } else {
-        control.opacity(0.5)
-    };
-    block_panel_press(control).into_any_element()
+        block_panel_press(control.opacity(0.5).child(inner_face)).into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -264,11 +289,16 @@ mod tests {
         let pressed = face(ControlState::Pressed, accent).ok_or("Missing press")?;
         let selected = face(ControlState::Selected, accent).ok_or("Missing selection")?;
         assert!(raised.shadows.iter().any(|s| !s.inset));
-        assert!(pressed.shadows.iter().all(|s| s.inset));
+        assert!(selected.shadows.iter().all(|s| !s.inset));
+        assert!(pressed.shadows.iter().all(|s| !s.inset));
         assert_eq!(selected.highlight, 0.);
-        assert_eq!(pressed.highlight, 0.);
+        assert!(raised.top.a < selected.top.a);
+        assert!(raised.top.a < pressed.top.a);
         assert!(raised.top.a > raised.bottom.a);
-        assert!(raised.highlight > pressed.highlight && raised.highlight < 0.35);
+        assert!(selected.top.a > selected.bottom.a);
+        assert!(pressed.top.a > pressed.bottom.a);
+        assert!(raised.highlight < 0.35);
+        assert!(pressed.highlight < 0.25);
         assert_eq!(
             face(ControlState::Focused, accent)
                 .ok_or("Missing focus")?

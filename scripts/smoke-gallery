@@ -25,12 +25,13 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
     wtype -s 500 -k Tab -s 150 -k Tab -s 150 -k Return -s 500
     sleep 1
     grim "$HOME/Inputs.png"
-    for page in Materials Type; do
+    for page in Materials Type Tabs Panels; do
         wtype -s 500 -k Tab -s 150 -k Return -s 500
         sleep 1
         grim "$HOME/$page.png"
     done
-    wtype -s 500 -k Tab -s 150 -k space -s 500
+    # Advance past the 4 focusable controls on Panels (emerge, 2 audio rows, ping) to motion.
+    wtype -s 400 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k space -s 500
     sleep 1
     grim "$HOME/Reduced.png"
     key_sequence() {
@@ -41,13 +42,13 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
     }
     key_sequence Tab space Tab space Tab Return
     grim "$HOME/Reset.png"
-    key_sequence Tab Tab Tab Tab Tab Return Tab space
+    key_sequence Tab Tab Tab Tab Tab Tab Tab Return Tab space
     grim "$HOME/Pinned.png"
     key_sequence Tab Tab Return Tab Return Tab Return Tab space
     grim "$HOME/Actions.png"
     key_sequence Tab Tab Tab Tab Return
     key_sequence Tab Tab Return
-    key_sequence Tab Tab Tab Right Tab End
+    key_sequence Tab Tab Tab Tab Tab Right Tab End
     grim "$HOME/Levels.png"
     kill -0 "$pid"
     touch "$HOME/complete"
@@ -64,7 +65,7 @@ visited = []
 for frame in frames:
     if not visited or visited[-1] != frame["page"]:
         visited.append(frame["page"])
-expected = ["Buttons", "Inputs", "Materials", "Type"]
+expected = ["Buttons", "Inputs", "Materials", "Type", "Tabs", "Panels"]
 sequence = expected + ["Buttons", "Inputs"]
 if visited != sequence:
     sys.exit(f"Expected {sequence}, got {visited}")
@@ -83,7 +84,7 @@ if last["action"] != "Ready" or any(last[k] for k in
         ("count", "details", "pinned", "contrast", "transparency", "motion")):
     sys.exit("Reset left stale state")
 captures = {(run / (name + ".png")).read_bytes() for name in expected + ["Reduced", "Pinned", "Actions", "Levels"]}
-if len(captures) != 8 or not all(image.startswith(b"\x89PNG") for image in captures):
+if len(captures) != 10 or not all(image.startswith(b"\x89PNG") for image in captures):
     sys.exit("Missing or duplicate gallery captures")
-print("Verified four pages, appearance, reset, toolbar, droplets, ghost selection and slider input.")
+print("Verified six pages, appearance, reset, toolbar, droplets, ghost selection and slider input.")
 PY

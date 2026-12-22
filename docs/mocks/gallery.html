@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="modern">
+<html lang="en">
 <meta charset="utf-8">
 <title>Meniscus Gallery</title>
 <style>
@@ -13,108 +13,115 @@ h1 { font-size:26px; line-height:39px }
 h2 { font-size:14px }
 .tools,.actions,button { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
 .tools { padding:12px; border-radius:8px; background:#e5eff5 }
-button { position:relative; justify-content:center; color:inherit; border:none; font:inherit; min-height:30px; padding:0 8px; background:none }
-button:disabled { opacity:.5 }
+button { position:relative; justify-content:center; color:inherit; border:1px solid transparent; border-radius:10px; font:inherit; min-height:30px; padding:0 8px; background:transparent; cursor:pointer; transition:background 180ms ease,box-shadow 180ms ease,border-color 180ms ease }
+button:disabled { opacity:.5; cursor:default }
 button:focus-visible { outline:2px solid #1769b2; outline-offset:3px }
 output { margin-left:auto }
-section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#fffefd; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
+section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#f7f5f0; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
 .options { gap:8px }
 .options button,.actions { justify-content:space-between }
-.options button::after { content:""; width:36px; height:20px; border-radius:10px; background:radial-gradient(circle 7px at 10px center,white 95%,transparent),#e6e5e3 }
-.options button[aria-checked=true]::after { background:radial-gradient(circle 7px at 26px center,white 95%,transparent),var(--a) }
-#reset { background:#dae9fb; border-radius:20px; color:#1769b2; padding:0 14px; font-weight:600; box-shadow:0 1px 6px #0002 }
-body.contrast button { outline:1px solid currentColor }
+.options button::after { content:""; width:36px; height:20px; border-radius:10px; background:radial-gradient(circle 7px at 10px center,white 95%,transparent),#e6e5e3; box-shadow:inset 0 1px 2px rgba(24,42,56,.14) }
+.options button[aria-checked=true]::after { background:radial-gradient(circle 7px at 26px center,white 95%,transparent),linear-gradient(90deg,color-mix(in srgb,var(--a) 82%,#285673),color-mix(in srgb,var(--a) 65%,#82c4c8)); box-shadow:none }
+body.contrast button,body.contrast .tab-strip,body.contrast .field { outline:1px solid currentColor }
 body.solid main,body.solid .tools { background:#f5f7fa }
-/* River pebble reference from retblast/rterm 0eea4c3. */
-/* River pebble controls: standalone plus (.tabs > button), .tools and footer buttons */
-.modern #frame :is(.tools, footer) button,
-.modern #frame .tabs > button{
-  border:0;border-radius:10px;background:transparent;box-shadow:none;isolation:isolate;
-  transition:transform 160ms cubic-bezier(.33,1,.68,1),background-color 160ms cubic-bezier(.33,1,.68,1),box-shadow 160ms ease-out
-}
-.modern #frame :is(.tools, footer) button::before,
-.modern #frame .tabs > button::before{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;z-index:-1;
-  background:
-    radial-gradient(120% 160% at var(--press-light-x,30%) var(--press-light-y,10%),#ffffffb3 0%,#ffffff4d 34%,transparent 70%),
-    linear-gradient(172deg,color-mix(in srgb,var(--a) 14%,#ffffff73) 0%,color-mix(in srgb,var(--a) 24%,#dbe5f066) 100%);
-  box-shadow:inset 0 1px .5px #ffffffb3,inset 0 -1px 1px color-mix(in srgb,var(--a) 30%,#6d879e80);
-  transition:opacity 160ms ease-out,background 160ms ease-out,box-shadow 160ms ease-out
-}
-.modern #frame :is(.tools, footer) button::after,
-.modern #frame .tabs > button::after{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;z-index:1;
-  background:
-    radial-gradient(56% 52% at var(--press-light-x,30%) var(--press-light-y,12%),#ffffffa6 0%,#ffffff2e 38%,transparent 72%),
-    linear-gradient(180deg,#ffffff3d 0%,transparent 46%);
-  transition:opacity 160ms ease-out
-}
-.modern #frame :is(.tools, footer) button:where(.selected,.active,[aria-expanded="true"]):not(:hover):not(:active):not([data-pressing])::before,
-.modern #frame .tabs > button:where(.selected,.active,[aria-expanded="true"]):not(:hover):not(:active):not([data-pressing])::before{
-  opacity:.55;
-  background:linear-gradient(172deg,color-mix(in srgb,var(--a) 12%,#ffffff8c) 0%,color-mix(in srgb,var(--a) 20%,#d5e0ea80) 100%);
-  box-shadow:inset 0 1px 1.5px color-mix(in srgb,var(--a) 30%,#66829b8c),inset 0 -1px .5px #ffffff99
-}
-.modern #frame :is(.tools, footer) button:is(:hover,:focus-visible):not(:disabled),
-.modern #frame .tabs > button:is(:hover,:focus-visible):not(:disabled){
-  background-color:transparent;
-  box-shadow:0 1px 2px #12283a1f,0 4px 8px -4px color-mix(in srgb,var(--a) 30%,#12283a38)
-}
-.modern #frame :is(.tools, footer) button:is(:hover,:focus-visible):not(:disabled)::before,
-.modern #frame .tabs > button:is(:hover,:focus-visible):not(:disabled)::before{opacity:1}
-.modern #frame :is(.tools, footer) button:is(:hover,:focus-visible):not(:disabled)::after,
-.modern #frame .tabs > button:is(:hover,:focus-visible):not(:disabled)::after{opacity:.85}
-.modern #frame :is(.tools, footer) button:is(:active,[data-pressing]):not(:disabled),
-.modern #frame .tabs > button:is(:active,[data-pressing]):not(:disabled){
-  background-color:transparent;box-shadow:none;
-  transition:transform 90ms cubic-bezier(.33,1,.68,1),background-color 90ms cubic-bezier(.33,1,.68,1),box-shadow 90ms ease-out
-}
-.modern #frame :is(.tools, footer) button:is(:active,[data-pressing]):not(:disabled)::before,
-.modern #frame .tabs > button:is(:active,[data-pressing]):not(:disabled)::before{
-  opacity:1;
-  background:
-    radial-gradient(120% 150% at var(--press-x,50%) var(--press-y,50%),#ffffffa6 0%,#ffffff4d 28%,transparent 62%),
-    linear-gradient(172deg,color-mix(in srgb,var(--a) 12%,#dfe8f0a6) 0%,color-mix(in srgb,var(--a) 26%,#c3d2e099) 100%);
-  box-shadow:
-    inset 0 1.5px 2.5px color-mix(in srgb,var(--a) 34%,#4c6880b3),
-    inset 0 -1px .5px #ffffffb3,
-    inset 1px 0 1.5px color-mix(in srgb,var(--a) 22%,#6d879eb3),
-    inset -1px 0 1.5px #ffffff8c;
-  transition:opacity 90ms ease-out,background 90ms ease-out,box-shadow 90ms ease-out
-}
-.modern #frame :is(.tools, footer) button:is(:active,[data-pressing]):not(:disabled)::after,
-.modern #frame .tabs > button:is(:active,[data-pressing]):not(:disabled)::after{opacity:.35;transition:opacity 90ms ease-out}
 body.reduced * { transition:none!important; transform:none!important }
-/* Gallery expansion from 6d7f3b7. All controls use local demo state. */
-nav,.sample,.line {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-nav {background:#c8dae5;border-radius:12px;padding:4px;gap:2px}
-nav button {flex:1;border-radius:9px}
-nav [aria-pressed=true] {background:white;color:#175081;font-weight:600}
-[hidden]{display:none!important}
-.page {display:flex;flex-direction:column;gap:12px}
-.sample {padding:12px;border-radius:10px;background:#ffffff60}
-.field {height:34px;border:1px solid #ffffff00;border-radius:8px;background:#fffefd;display:flex;align-items:center;padding:0 8px;box-shadow:inset 0 1px 3px 0 #233b4c33}
-.field input {flex:1;min-width:0;height:30px;border:0;background:transparent;padding:0;font:inherit}
-.well {height:58px;padding:7px 10px 0;border-radius:10px;background:#fcfbf8;box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff;display:flex;flex-direction:column}
-.well-line {display:flex;justify-content:space-between;height:21px;line-height:21px;font-weight:600}
-.well input[type=range] {width:100%;height:30px;margin:0}
-.level {height:6px;border-radius:3px;background:#233b4c22;overflow:hidden}
-.level .fill {height:100%;border-radius:3px;background:var(--a)}
-.line {justify-content:space-between}
-.pill {background:#f9fcff;box-shadow:0 1px 6px #0002;border-radius:18px;padding:0 14px;font-weight:600}
-.primary {background:#dae9fb;color:#1769b2}
-.danger {background:#f6dbe0;color:#781c2d}
-input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
-.swatch {width:14px;height:14px;border-radius:50%;flex:none}
-#accent-row {justify-content:flex-start}
-#accent-row button {font-size:12px;border:1px solid transparent}
-#accent-row button[aria-pressed=true] {font-weight:700}
+/* Matte sea-glass & optical clear pebble recipe from docs/design-guide.md and docs/mocks/tactile-pebble.html. */
+:is(.tools,#ghost,#accent-row) button {
+  padding:0 14px;
+  border:0;
+  border-radius:999px;
+  font-weight:600
+}
+:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):hover {
+  background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%);
+  border-color:rgba(255,255,255,.40);
+  box-shadow:0 2px 6px rgba(24,42,56,.07)
+}
+:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):active {
+  background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%);
+  border-color:rgba(255,255,255,.60);
+  box-shadow:0 1px 3px rgba(24,42,56,.09)
+}
+:is(.tools,#ghost,#accent-row) button[aria-pressed="true"] {
+  background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%);
+  border-color:rgba(255,255,255,.55);
+  box-shadow:0 2px 6px rgba(24,42,56,.09);
+  color:#1a5fb4;
+  font-weight:600
+}
+.tab-item[aria-selected="true"] {
+  background:#f7f5f0;
+  border-color:rgba(0,0,0,.08);
+  border-bottom-color:transparent;
+  border-radius:10px 10px 0 0;
+  color:#1a5fb4;
+  font-weight:600;
+  position:relative;
+  z-index:2;
+  margin-bottom:-1px;
+  padding-bottom:1px
+}
+.options button:hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
+nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+nav { background:#c8dae5; border-radius:14px; padding:4px; gap:2px }
+nav button { flex:1; border-radius:9px }
+nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%); border-color:rgba(255,255,255,.40); box-shadow:0 2px 6px rgba(24,42,56,.07) }
+nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
+[hidden] { display:none!important }
+.page { display:flex; flex-direction:column; gap:12px }
+.sample { padding:12px; border-radius:10px; background:#ffffff60 }
+.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:linear-gradient(0deg,rgba(226,236,242,.42),rgba(247,245,240,.96)); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
+.field:focus-within { border-color:var(--a); box-shadow:inset 0 1px 3px rgba(24,42,56,.12),0 0 0 2px rgba(58,124,165,.25) }
+.field input { flex:1; min-width:0; height:30px; border:0; background:transparent; padding:0; font:inherit; outline:none }
+.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:#f4f1ea; box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
+.well-line { display:flex; justify-content:space-between; height:21px; line-height:21px; font-weight:600 }
+.well input[type=range] { width:100%; height:30px; margin:0 }
+.level { height:12px; border-radius:6px; background:rgba(26,36,44,.08); box-shadow:inset 0 1px 3px rgba(20,38,52,.16); overflow:hidden }
+.level .fill { height:100%; border-radius:6px; background:linear-gradient(90deg,color-mix(in srgb,var(--a) 82%,#285673),color-mix(in srgb,var(--a) 65%,#82c4c8)); box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -2px 4px rgba(20,56,76,.2) }
+.line { justify-content:space-between }
+.pill,#reset {
+  border:1px solid rgba(255,255,255,.45);
+  border-radius:999px;
+  padding:0 14px;
+  font-weight:600;
+  background:radial-gradient(ellipse at center,rgba(247,250,252,.88) 0%,rgba(226,237,242,.56) 72%,rgba(205,222,230,.30) 100%);
+  box-shadow:0 2px 6px rgba(24,42,56,.10),inset 0 1px 0 rgba(255,255,255,.55)
+}
+.primary,#reset {
+  background:radial-gradient(ellipse at center,color-mix(in srgb,var(--a) 32%,#e8f2f9) 0%,color-mix(in srgb,var(--a) 22%,#d4e3f6) 100%);
+  color:#1a5fb4
+}
+.danger {
+  background:radial-gradient(ellipse at center,rgba(248,227,228,.90) 0%,rgba(246,219,224,.60) 100%);
+  color:#c01c28
+}
+input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
+.swatch { width:14px; height:14px; border-radius:50%; flex:none }
+#accent-row { justify-content:flex-start }
+#accent-row button { font-size:12px }
+.page[data-tabs] { gap:0 }
+.tab-folder { display:flex; flex-direction:column; gap:0 }
+.tab-strip { display:flex; align-items:flex-end; gap:4px; min-height:30px }
+.tab-list { display:flex; align-items:flex-end; gap:4px; flex:1; min-width:0; overflow:hidden }
+.tab-item { gap:8px; padding:0 12px; min-width:0; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0 }
+.tab-close { min-width:24px; min-height:24px; padding:0; border-radius:8px; border:0; background:transparent }
+.tab-close:hover { background:rgba(255,255,255,.45) }
+.tab-panel-title { font-weight:600 }
+.tab-panel-note { color:#656769 }
+.tab-panel { gap:8px; position:relative; z-index:1 }
+.tab-panel.first-tab { border-top-left-radius:0 }
+#panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
+.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
+.panel-rows { display:flex; flex-direction:column; gap:4px }
+.panel-rows button { width:100%; justify-content:space-between; gap:8px; padding:0 8px; border-radius:10px }
+.panel-rows button[aria-pressed="true"] { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 2px 6px rgba(24,42,56,.09); color:#1a5fb4; font-weight:600 }
+.panel-rows button:not([aria-pressed="true"]):hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 </style>
 <body>
 <main id="frame">
 <h1 id="title">Meniscus Gallery</h1>
-<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button></nav>
-<div id="caption">River pebble / Toolbar on glass</div>
+<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button><button>Tabs</button><button>Panels</button></nav>
+<div id="caption">Sea-glass pebble / Toolbar on glass</div>
 <div class="page" id="examples"><div class="page" data-page>
 <div id="toolbar" class="tools">
 <button id="add" aria-label="Add a tab">+ New tab</button>
@@ -123,11 +130,12 @@ input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
 <output id="count">Tabs 0</output>
 </div>
 <div class="line" id="droplets"><div class="line"><button class="pill">Preview</button><button class="pill primary">Apply</button><button class="pill danger">Remove</button></div><span>Ready</span></div>
-<div class="line" id="ghost"><button>Show details</button><span>Ghost button</span></div></div>
+<div class="line" id="ghost"><button aria-pressed="false">Show details</button><span>Clear until hover</span></div></div>
 <div class="page" data-page hidden>
 <div class="field" id="field"><input type="text" aria-label="Sample text" placeholder="Type a sample for the Type page"></div>
 <div class="well" id="volume-well"><div class="well-line"><span>Volume</span><span class="out">65%</span></div><input type="range" value="65" aria-label="Volume"></div>
 <div class="level" id="volume-level"><div class="fill" style="width:65%"></div></div>
+<div class="level" id="tide-loading"><div class="fill" style="width:55%"></div></div>
 <div class="well" id="steps-well"><div class="well-line"><span>Steps</span><span class="out">4 / 8</span></div><input type="range" min="1" max="8" value="4" aria-label="Steps"></div>
 </div>
 <div class="page" data-page hidden>
@@ -137,14 +145,37 @@ input {font:inherit;min-width:0;flex:1;accent-color:var(--a)}
 </div>
 <div class="page" data-page hidden><section>
 <div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
-</section></div></div>
+</section></div>
+<div class="page" data-page data-tabs hidden>
+<div class="tab-folder" id="tab-folder">
+<div class="tab-strip">
+<div class="tab-list" role="tablist" aria-label="Demo tabs"></div>
+<button type="button" class="tab-add pill" aria-label="Add tab">+</button>
+</div>
+<section class="tab-panel first-tab">
+<div class="tab-panel-title">Overview</div>
+<div class="tab-panel-note">Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.</div>
+</section>
+</div>
+</div>
+<div class="page" data-page hidden>
+<div class="line" id="panel-controls"><button class="pill panel-emerge" aria-pressed="false">Emerge 100%</button><span class="panel-ping-count">Inner pings: 0</span></div>
+<div id="panel-stage"><div class="frost-demo">
+<div class="line"><strong>Audio output</strong><span class="tab-panel-note">Press empty space</span></div>
+<div class="panel-rows">
+<button type="button" aria-pressed="true"><span>Studio Headphones</span><span>Default</span></button>
+<button type="button" aria-pressed="false"><span>Built-in Speakers</span></button>
+</div>
+<div class="line"><span class="tab-panel-note">Isolated inner control</span><button type="button" class="pill panel-ping">Ping</button></div>
+</div></div>
+</div></div>
 <section id="paper"><h2>Appearance</h2>
 <div class="options">
 <button id="motion" role="switch" aria-checked="false">Reduce motion</button>
 <button id="contrast" role="switch" aria-checked="false">High contrast</button>
 <button id="transparency" role="switch" aria-checked="false">Reduce transparency</button>
 </div></section>
-<div class="actions" id="actions">Droplet / Primary action<button id="reset">Reset gallery</button></div>
+<div class="actions" id="actions">Sea-glass  /  Primary action<button id="reset">Reset gallery</button></div>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -164,16 +195,14 @@ $("reset").onclick = () => {
     update(0);
     location.reload();
 };
-for (const button of document.querySelectorAll(".tools button")) {
-    button.onpointermove = event => {
-        const b = button.getBoundingClientRect();
-        for (const [axis,value] of [["x",(event.clientX-b.x)/b.width],["y",(event.clientY-b.y)/b.height]]) {
-            button.style.setProperty("--press-"+axis,100*value+"%");
-            button.style.setProperty("--press-light-"+axis,100*(button.matches(":active") ? 1-value : value)+"%");
-        }
-    };
-}
-const names = ["River pebble / Toolbar on glass","Fields, sliders and a live level indicator","Surface materials and accent colours","System font families / Edit the sample on Inputs"];
+const names = [
+    "Sea-glass pebble / Toolbar on glass",
+    "Sea-glass field, liquid sliders and tide loading bar",
+    "Surface materials and accent colours",
+    "System font families / Edit the sample on Inputs",
+    "Unified folder tab sheet with shared press physics and isolated close",
+    "Frosted emerging panels, panel press physics and selectable rows"
+];
 const pages = [...document.querySelectorAll("[data-page]")];
 const buttons = [...document.querySelectorAll("nav button")];
 buttons.forEach((b,i)=>b.onclick=()=>{
@@ -182,11 +211,15 @@ buttons.forEach((b,i)=>b.onclick=()=>{
     $("caption").textContent=names[i];
 });
 for (const b of $("droplets").querySelectorAll("button")) b.onclick=()=> $("droplets").lastElementChild.textContent=b.textContent;
-$("ghost").firstElementChild.onclick=()=> $("ghost").lastElementChild.textContent=$("ghost").lastElementChild.textContent==="Ghost button"?"Clear until hover":"Ghost button";
+$("ghost").firstElementChild.onclick=()=> {
+    const next = $("ghost").firstElementChild.getAttribute("aria-pressed") !== "true";
+    $("ghost").firstElementChild.setAttribute("aria-pressed", String(next));
+    $("ghost").lastElementChild.textContent = next ? "Optical sea-glass" : "Clear until hover";
+};
 for (const slider of document.querySelectorAll("input[type=range]")) slider.oninput=()=>{
     const well=slider.closest(".well");
     well.querySelector(".out").textContent=slider.max==="100"?slider.value+"%":slider.value+" / "+slider.max;
-    if(slider.max==="100") document.querySelector(".level .fill").style.width=slider.value+"%";
+    if(slider.max==="100") $("volume-level").firstElementChild.style.width=slider.value+"%";
 };
 const accents = [...pages[2].querySelectorAll("button")];
 accents.forEach((b,i)=>b.onclick=()=>{
@@ -197,6 +230,85 @@ const sample = document.querySelector("input[type=text]");
 const roles = [...pages[3].querySelectorAll("section div")].map(el=>[el,el.textContent]);
 sample.oninput=()=>roles.forEach(([el,name])=>el.textContent=name+"   "+(name==="Emoji"?"🌊  🌙  🌿  🎨":sample.value||"The quick brown fox 0123"));
 sample.oninput();
+const demoTabs = ["Overview", "Terminal — zsh", "Notes"];
+let activeTab = 0;
+let nextTabId = demoTabs.length;
+const tabList = document.querySelector(".tab-list");
+const tabPanelTitle = document.querySelector(".tab-panel-title");
+function renderDemoTabs() {
+    tabList.innerHTML = "";
+    const canClose = demoTabs.length > 1;
+    demoTabs.forEach((title, index) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tab-item";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", String(index === activeTab));
+        btn.setAttribute("aria-label", title);
+        const label = document.createElement("span");
+        label.textContent = title;
+        btn.appendChild(label);
+        btn.onclick = () => {
+            activeTab = index;
+            renderDemoTabs();
+        };
+        if (canClose) {
+            const close = document.createElement("button");
+            close.type = "button";
+            close.className = "tab-close";
+            close.setAttribute("aria-label", "Close " + title);
+            close.textContent = "×";
+            close.onclick = event => {
+                event.stopPropagation();
+                if (demoTabs.length <= 1) return;
+                demoTabs.splice(index, 1);
+                activeTab = Math.min(index < activeTab ? activeTab - 1 : activeTab, demoTabs.length - 1);
+                renderDemoTabs();
+            };
+            btn.appendChild(close);
+        }
+        tabList.appendChild(btn);
+    });
+    tabPanelTitle.textContent = demoTabs[activeTab] || "No tabs";
+    document.querySelector(".tab-panel").classList.toggle("first-tab", activeTab === 0);
+}
+document.querySelector(".tab-add").onclick = () => {
+    nextTabId += 1;
+    demoTabs.push("Tab " + nextTabId);
+    activeTab = demoTabs.length - 1;
+    renderDemoTabs();
+};
+renderDemoTabs();
+let emerge = 100;
+let pings = 0;
+const emergeBtn = document.querySelector(".panel-emerge");
+const frostDemo = document.querySelector(".frost-demo");
+const pingCount = document.querySelector(".panel-ping-count");
+emergeBtn.onclick = () => {
+    emerge = emerge === 100 ? 55 : 100;
+    emergeBtn.textContent = "Emerge " + emerge + "%";
+    emergeBtn.setAttribute("aria-pressed", String(emerge < 100));
+    frostDemo.style.background = `rgba(224,236,242,${(0.88 * emerge / 100).toFixed(3)})`;
+};
+document.querySelector(".panel-ping").onclick = () => {
+    pings += 1;
+    pingCount.textContent = "Inner pings: " + pings;
+};
+const panelRows = [...document.querySelectorAll(".panel-rows button")];
+panelRows.forEach((btn, i) => btn.onclick = () => {
+    panelRows.forEach((other, n) => {
+        other.setAttribute("aria-pressed", String(n === i));
+        const tag = other.querySelector(".default-tag");
+        if (n === i && !tag) {
+            const span = document.createElement("span");
+            span.className = "default-tag";
+            span.textContent = "Default";
+            other.appendChild(span);
+        } else if (n !== i && tag) {
+            tag.remove();
+        }
+    });
+});
 function snapshot() {
     return Object.fromEntries([...document.querySelectorAll("[id]")].filter(el=>el.getClientRects().length).map(el => {
         const {x,y,width,height} = el.getBoundingClientRect();

@@ -11,7 +11,7 @@ import tempfile
 from html.parser import HTMLParser
 
 
-PAGES = ("Buttons", "Inputs", "Materials", "Type")
+PAGES = ("Buttons", "Inputs", "Materials", "Type", "Tabs", "Panels")
 
 # Chromium reports fractional CSS pixels. GPUI snaps every measured size up
 # to a whole device pixel and derives positions on that integer grid. A
@@ -110,7 +110,7 @@ def compare(out, page, scale=1.0):
                 "motion", "contrast", "transparency", "actions", "reset"}
     page_required = {
         "Buttons": {"add", "pin", "close", "count", "droplets", "ghost", "toolbar"},
-        "Inputs": {"field", "volume-well", "volume-level", "steps-well"},
+        "Inputs": {"field", "volume-well", "volume-level", "tide-loading", "steps-well"},
         "Materials": {
             "ambient-glass",
             "frost-sample",
@@ -122,6 +122,8 @@ def compare(out, page, scale=1.0):
             "accent-berry",
         },
         "Type": {"type-interface", "type-serif", "type-monospace", "type-emoji"},
+        "Tabs": {"tab-folder"},
+        "Panels": {"panel-controls", "panel-stage"},
     }
     required.update(page_required[page])
     if (set(expected) != required or abs(frame["scale"] - scale) > 1e-3 or frame["page"] != page

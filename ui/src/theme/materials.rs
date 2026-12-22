@@ -20,7 +20,7 @@ use std::{
 use gpui::{
     Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point, RenderImage, Rgba,
     Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px,
+    linear_gradient, point, prelude::*, px, rgba,
 };
 
 use crate::theme::depth::{self, Card};
@@ -149,6 +149,8 @@ pub fn projective_control(
     tokens: &Tokens,
     state: ControlState,
 ) -> gpui::Stateful<gpui::Div> {
+    let prefs = tokens.preferences();
+    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
     let kind = MaterialType::Utility;
     let (background, edge, ink) = resolve_style(state, kind, tokens);
     let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
@@ -159,13 +161,28 @@ pub fn projective_control(
     } else {
         radius(kind, tokens)
     };
-    let background = if tokens.draws_on_bar() && !tokens.preferences().high_contrast && !selected {
+    let background = if plain_fallback {
+        background
+    } else if selected {
+        rgba(0xf0f6fad6)
+    } else if tokens.draws_on_bar() {
         Rgba {
             a: 0.,
             ..background
         }
     } else {
         background
+    };
+    let (hovered, pressed, border_color) = if plain_fallback {
+        (hovered, pressed, edge.unwrap_or(background))
+    } else if selected {
+        (background, background, rgba(0xffffff8c))
+    } else {
+        (
+            rgba(0xf7fafc78),
+            rgba(0xe5eff6c8),
+            gpui::transparent_black().into(),
+        )
     };
     let control = div()
         .id(id)
@@ -180,7 +197,7 @@ pub fn projective_control(
         .text_color(ink)
         .text_size(px(if tokens.draws_on_bar() { 13. } else { 12. }))
         .border_1()
-        .border_color(edge.unwrap_or(background))
+        .border_color(border_color)
         .focusable()
         .tab_index(0)
         .when(selected, |control| {

@@ -1,9 +1,9 @@
 //! Unified Meniscus button and icon-button primitives.
 //!
-//! Header, toolbar, and statusbar buttons share the same projective focus,
-//! lighting, tilt, and press physics instead of local hover/active helpers.
-use super::{ControlState, Tokens, controls};
-use gpui::{App, ClickEvent, Role, SharedString, Window, prelude::*, px};
+//! Header, toolbar, and statusbar buttons share the same matte sea-glass and
+//! optical clear pebble surface, focus ring, lighting, and inner-face press physics.
+use super::{ControlState, Tokens, pebble};
+use gpui::{App, ClickEvent, SharedString, Window, prelude::*, px};
 
 /// Resolve the [`ControlState`] for a button from its enabled and selected flags.
 pub fn button_state(enabled: bool, selected: bool) -> ControlState {
@@ -16,7 +16,7 @@ pub fn button_state(enabled: bool, selected: bool) -> ControlState {
     }
 }
 
-/// Shared projective button with consistent Meniscus focus, lighting, and press physics.
+/// Shared sea-glass button with consistent Meniscus focus, lighting, and press physics.
 pub fn button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -26,21 +26,18 @@ pub fn button(
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let state = button_state(enabled, selected);
-    let mut node = controls::projective_ghost(id.into(), tokens, state)
-        .role(Role::Button)
-        .aria_label(aria_label)
-        .aria_toggled(controls::toggled(selected))
-        .min_w_0()
-        .overflow_hidden()
-        .child(content);
-    if enabled {
-        node = node.on_click(on_click);
-    }
-    controls::projective_press(node, tokens)
+    pebble::button(
+        id,
+        aria_label,
+        content,
+        Some(selected),
+        enabled,
+        tokens,
+        on_click,
+    )
 }
 
-/// Square icon button sharing the same Meniscus physics as [`button`].
+/// Square icon button sharing the same Meniscus sea-glass styling and physics as [`button`].
 pub fn icon_button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -51,11 +48,7 @@ pub fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let size = px(tokens.controls.target);
-    let state = button_state(enabled, selected);
-    let mut node = controls::projective_ghost(id.into(), tokens, state)
-        .role(Role::Button)
-        .aria_label(aria_label)
-        .aria_toggled(controls::toggled(selected))
+    let content = gpui::div()
         .w(size)
         .h(size)
         .flex()
@@ -63,10 +56,15 @@ pub fn icon_button(
         .justify_center()
         .overflow_hidden()
         .child(icon);
-    if enabled {
-        node = node.on_click(on_click);
-    }
-    controls::projective_press(node, tokens)
+    pebble::button(
+        id,
+        aria_label,
+        content,
+        Some(selected),
+        enabled,
+        tokens,
+        on_click,
+    )
 }
 
 #[cfg(test)]
