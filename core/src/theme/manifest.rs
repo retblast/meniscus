@@ -20,10 +20,10 @@ use toml::{Table, Value};
 
 use crate::theme::color::{Color, MIN_TEXT_CONTRAST, Opacity};
 use crate::theme::meniscus::{
-    Caustic, Contrast, ControlLighting, Controls, DarkFrost, Droplet, DropletFocus, DropletLabel,
-    DropletSizes, Fallbacks, FocusRing, Frost, Glass, Glint, Gradient, InputFocus, Meniscus, Nub,
-    Osd, Palette, Paper, Pressed, Radii, Refraction, Rim, RimLight, Segmented, Selection, Shadow,
-    ShadowLayer, Sheen, Slider, Spacing, Toggle, Tooltip,
+    Caustic, Contrast, ControlLighting, Controls, DarkFrost, DragRail, Droplet, DropletFocus,
+    DropletLabel, DropletSizes, Fallbacks, FocusRing, Frost, Glass, Glint, Gradient, InputFocus,
+    Meniscus, Nub, Osd, Palette, Paper, Pressed, Radii, Refraction, Rim, RimLight, Segmented,
+    Selection, Shadow, ShadowLayer, Sheen, Slider, Spacing, Toggle, Tooltip,
 };
 use crate::theme::motion::{
     CubicBezier, DockMotion, DragMotion, MarqueeMotion, Motion, Overshoot, PopoverMotion, Spring,
@@ -137,6 +137,7 @@ impl Override for Meniscus {
             "spacing" => self.spacing.apply(key, value),
             "controls" => self.controls.apply(key, value),
             "motion" => self.motion.apply(key, value),
+            "drag_rail" => self.drag_rail.apply(key, value),
             "contrast" => self.contrast.apply(key, value),
             _ => Err(Error::UnknownKey(key.to_owned())),
         })
@@ -579,11 +580,25 @@ impl Override for Spacing {
     }
 }
 
+impl Override for DragRail {
+    fn apply(&mut self, key: &str, value: &Value) -> Result<()> {
+        each(key, value, |name, key, value| {
+            match name {
+                "rail" => self.rail = color(key, value)?,
+                "card" => self.card = color(key, value)?,
+                _ => return Err(Error::UnknownKey(key.to_owned())),
+            }
+            Ok(())
+        })
+    }
+}
+
 impl Override for Controls {
     fn apply(&mut self, key: &str, value: &Value) -> Result<()> {
         each(key, value, |name, key, value| {
             match name {
                 "target" => self.target = length(key, value)?,
+                "text_cursor" => self.text_cursor = solid_color(key, value)?,
                 "selection" => self.selection.apply(key, value)?,
                 "focus" => self.focus.apply(key, value)?,
                 "input_focus" => self.input_focus.apply(key, value)?,
@@ -1294,6 +1309,7 @@ fn validate_controls(controls: &Controls) -> Result<()> {
         toggle,
         segmented,
         slider,
+        text_cursor: _,
         lighting,
     } = *controls;
     if lighting.bar_button_share.percent() < lighting.button_share.percent() {

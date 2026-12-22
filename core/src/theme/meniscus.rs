@@ -35,8 +35,31 @@ pub struct Meniscus {
     pub controls: Controls,
     pub motion: Motion,
 
+    /// Translucent fills the workspace drag rail uses over the frost pane.
+    pub drag_rail: DragRail,
+
     /// What the contrast rule checks text against. §8 *(new, rshell)*
     pub contrast: Contrast,
+}
+
+/// Translucent fills over the workspace drag pane.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+pub struct DragRail {
+    /// Fill of a workspace miniature window in the drag rail, white 14%.
+    pub rail: Color,
+
+    /// Fill of a workspace card in the drag rail, white 9%.
+    pub card: Color,
+}
+
+impl Default for DragRail {
+    fn default() -> Self {
+        Self {
+            rail: Color::new(0xFF, 0xFF, 0xFF, 0x24),
+            card: Color::new(0xFF, 0xFF, 0xFF, 0x16),
+        }
+    }
 }
 
 /// What the contrast rule checks text against. §8 *(new, rshell)*
@@ -584,6 +607,9 @@ pub struct Controls {
     /// The slider. §3, §7
     pub slider: Slider,
 
+    /// The caret colour of a single-line text input, `#183247`.
+    pub text_cursor: Color,
+
     /// Press depth and the balance of light between rims and controls. §6.4, §7.1
     pub lighting: ControlLighting,
 }
@@ -1087,6 +1113,7 @@ impl Default for Controls {
                 ink: Color::from_rgb(0x17, 0x3E, 0x59),
             },
             slider: Slider::default(),
+            text_cursor: Color::from_rgb(0x18, 0x32, 0x47),
             lighting: ControlLighting {
                 press_shade: Opacity::from_percent(7),
                 press_offset: 4.,

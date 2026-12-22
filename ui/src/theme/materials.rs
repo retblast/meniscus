@@ -38,6 +38,9 @@ pub fn ui_font(cx: &gpui::App) -> gpui::Font {
     font
 }
 
+/// Standard body text size for chrome surfaces, in logical pixels.
+pub const BODY_SIZE: f32 = 13.;
+
 pub fn tabular_numbers() -> gpui::FontFeatures {
     static FEATURES: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| {
         gpui::FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
@@ -56,14 +59,10 @@ pub fn to_rgba(color: Color) -> Rgba {
 }
 
 /// Convert a GPUI `Rgba` back into a theme `Color`.
-#[cfg(test)]
+///
+/// Public so consumers can compare resolved render colours with tokens.
 pub fn to_color(rgba: Rgba) -> Color {
-    Color::new(
-        (rgba.r * 255.0).round() as u8,
-        (rgba.g * 255.0).round() as u8,
-        (rgba.b * 255.0).round() as u8,
-        (rgba.a * 255.0).round() as u8,
-    )
+    Color::from_rgba(rgba.r, rgba.g, rgba.b, rgba.a)
 }
 
 /// Linearly blend `base` toward `target` by `factor` (0..1).
@@ -218,6 +217,31 @@ pub fn projective_control(
 }
 
 /// The bar's chrome background: ambient glass, with preference fallbacks.
+/// The bar control face rule.
+///
+/// A selected face keeps the utility tint and its contrast-checked ink. An
+/// idle chip is clear and uses the bar's ambient ink, so it blends into the
+/// bar. High contrast keeps the selected outline and idle edge. Returns
+/// `(fill, edge, ink)`.
+pub fn bar_face(selected: bool, tokens: &Tokens) -> (Rgba, Rgba, Rgba) {
+    let high_contrast = tokens.preferences().high_contrast;
+    let state = if high_contrast && selected {
+        ControlState::Selected
+    } else {
+        ControlState::Resting
+    };
+    let (fill, edge, ink) = resolve_style(state, MaterialType::Utility, tokens);
+    if high_contrast {
+        return (fill, edge.unwrap_or(fill), ink);
+    }
+    let clear = Rgba { a: 0., ..fill };
+    if selected {
+        (fill, clear, ink)
+    } else {
+        (clear, clear, bar_inks(tokens).0)
+    }
+}
+
 pub fn bar_background(tokens: &Tokens) -> Rgba {
     resolve_style(ControlState::Resting, MaterialType::Ambient, tokens).0
 }

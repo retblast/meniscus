@@ -52,10 +52,12 @@ Rules:
 | --- | --- | --- | --- |
 | River pebble | Toolbar, new-tab, and footer tool buttons | `pebble::button` | Buttons |
 | Droplet | Primary, neutral, and destructive actions | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` | Buttons, footer |
-| Ghost | Quiet secondary action clear at rest | `controls::ghost`, `controls::projective_ghost` | Buttons |
+| Ghost primitive | Low-level ghost face; use `row::Row` for rows and `pebble::button` / `button::button` for actions | `controls::projective_ghost` | Buttons |
+| Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (matte sea-glass hover & sliding pill) | Header nav |
 | Toggle / switch | Persistent boolean preference | `controls::switch`, `controls::projective_toggle`, `controls::toggled` | Appearance |
-| Text field | Single-line editable input | `controls::field` | Inputs |
+| Text input | Single-line editable input with real focus, Backspace, paste, clear and mask | `text_input::InputState`, `text_input::Input`, `controls::field` | Inputs |
+| Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
 | Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
 | Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder`, `tab::TabFolderEntry` (legacy: `tab::tab_item`, `tab::tab_panel`) | Tabs |
@@ -121,6 +123,64 @@ the result with `cx.set_global(families)`.
 - See [typography.md](typography.md) for content-font override rules in
   terminals, editors, and browsers.
 
+## Shared UI extraction (rshell audit)
+
+### Icons
+
+Lucide is the bundled icon theme for now. Components accept `icons::IconName`, never a raw path string. Render through `icons::icon(name, ink)` (15 px chrome size) or `icons::sized_icon(name, size, ink)`. The gallery installs `icons::Assets` with GPUI's `with_assets`.
+
+A future theme slots in by replacing the asset namespace, `IconName::path` and `Assets` together; semantic names stay stable. `droplet_button_with_icon` now takes `IconName`.
+
+### Text input and emoji pipeline
+
+`text_input::InputState` owns single-line editing: printable characters, Space, Backspace (key or `text_input::Backspace` action), `Ctrl+V` with newlines stripped, `Ctrl+U`, control-character rejection, placeholder, masked mode, value getters/setters and `InputEvent::Change`. Pair `text_input::Input` with `controls::field` for the field chrome. The caret uses the `controls.text_cursor` token (`#183247` by default), not a literal renderer colour.
+
+Emoji font reconstruction moved to `meniscus_ui::fonts`:
+
+- `fonts::emoji_font::{fallback_copy, fallback_copy_of_file}` patch the colour emoji font (blank `m` plus weight axis) with the existing size and offset bounds checks (`MAX_FILE_LEN`).
+- `fonts::load_emoji_fallback(text_system, installed, font_file)` performs the `TextSystem::add_fonts` install step.
+- `fonts::emoji_font_file()` checks `MENISCUS_EMOJI_FONT` then Fontconfig; `fonts::system_font_file(family)` wraps `fc-list`; `FontPreferences::resolve_fontconfig_with_files()` returns both families and matched file paths.
+
+### Rows
+
+Use `row::Row` for every selectable row/list item. It composes `ghost_face_projective`/`projective_ghost`, `press_content`, `focus_ring` and `projective_press` with role, `aria_selected`/`aria_toggled`, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old test-only `controls::ghost`/`controls::ghost_face` pair is retired. The gallery Panels page shows resting, hover, selected, focused, disabled and pressed rows.
+
+### Buttons
+
+`button::button` and `button::icon_button` (backed by `pebble::button`) are the public button path. The mapping from older primitives:
+
+| Need | Public path | Older primitive |
+| --- | --- | --- |
+| Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button` | `controls::projective_ghost` + `projective_press` |
+| Primary/neutral/destructive action | `controls::droplet_button`, `controls::droplet_button_with_icon` | `controls::droplet_button` (now takes `IconName`) |
+| Selectable row | `row::Row` | hand-built ghost face + press content |
+| Slider / level well | `controls::slider`, `controls::ranged_slider`, `controls::level_well` | unchanged (still the right primitive) |
+
+`controls::projective_ghost`, `projective_toggle` and `control_face_projective` remain for composition where a projected row is needed, but new buttons use `button`/`pebble`. `PageScroll::is_animating` is public for scenario tests, and `Color::from_rgba` plus `materials::to_color` replace the old test-only conversion.
+
+### Panel and overlay geometry
+
+`meniscus_ui::theme::panel` is surface-neutral. `geometry` provides `PopoverPlacement`, `OverlayAnchor`, `Blob`, `Outline`, `clip_under`, `neck_center`, `page_opacity`, `phase`, `seed_top`, `lerp`, `smooth`, `shadow_room`, `PanelRequest`, `resolve_panel` and `PanelRegions`. `fx` provides `RefractionBackdrop`, `RefractionPaint` and `refraction_enabled`. `resolve_panel` accepts host geometry (card rect, optional anchor rect, output bounds, progress, reduced motion, optional backdrop handle) and returns `PanelVisuals` plus the host regions: surface bounds, blur region, input region and nub outline. `PanelRenderer` paints those visuals inside any GPUI surface, including the gallery window.
+
+The host still owns layer-surface creation, Hyprland output routing, worker threads for popup blur/refraction surfaces and surface lifecycle. `frost_panel` and `pressable_frost_panel` remain the simple in-window cards on the same emerge fill and press physics.
+
+### Backdrop policy
+
+`meniscus_core::theme::backdrop` holds the pure policy: `Area`, `WallpaperFit` placement, `measure_backdrop`, `BackdropPolicy`, `select_backdrop`, and `Backdrop::from_colors`/`Surface::readable_tint`. The host supplies sampled pixels/regions and the surface list; wallpaper decoding, output routing and service wiring stay in the consumer. Unknown or obstructed surfaces use the assumed black-to-white range; proven wallpaper-only surfaces use the measured range, widened by `BlurTone` when configured.
+
+### OSD, tooltip, toast and dock tile
+
+- `osd::OsdPresenter`, `Presence`, `PillMotion`, `OsdLayout`, `PillFrame` and `PillRenderer`: pill layout from `osd`/`motion` tokens, slide from the bar, replacement timing, auto-dismiss, reduced-motion crossfade, neutral/accent/danger tone and optional level. Failure wording stays in the application.
+- `tooltip::TooltipPresenter`, `TooltipAnchor`, `TooltipEdge`, `Entrance`, `card_size`, `card`, `attach` and `Host`: placement, dark-frost surface, show delay/rise/fade motion, single-tooltip disclosure hooks and accessibility.
+- `toast::ToastPresenter`, `ToastData`, `toast_card`, `ToastMotion` and `toast_height`: frost notification card with two-line body clamp, optional actions, dismiss/timeout motion and accessibility.
+- `dock::DockTile`, `DockSurface`, `dock_palette`: icon tile, running dot (3:1 checked), hover/press, active state and tooltip trigger. The application owns the dock list, activation, pinning, edge reveal and compositor integration.
+
+All four expose presenters/state plus visuals and never create layer surfaces.
+
+### Appearance client
+
+`meniscus-client` is a zbus-gated crate (not in `meniscus-core`) with `AppearanceClient::spawn`, async/blocking receive, retry/backoff, signal-then-snapshot order and generation filtering through `AppearanceState`. The session bus stays on its own thread; standalone defaults apply until a snapshot arrives.
+
 ## 5. Porting checklist for `rshell` and `rterm`
 
 Before migrating a component in a consuming app:
@@ -143,10 +203,9 @@ Before migrating a component in a consuming app:
 
 Use the shared primitives in `meniscus-ui` instead of local copies:
 
-- **Buttons (`meniscus_ui::button`):** `button` and `icon_button` wrap
-  `controls::projective_ghost` and `controls::projective_press` so header,
-  toolbar, and statusbar buttons share the same focus ring, lighting, tilt, and
-  press physics.
+- **Buttons (`meniscus_ui::button`):** `button` and `icon_button` are the
+  public button path (backed by `pebble::button`); see the mapping table above.
+  `droplet_button_with_icon` takes `icons::IconName`.
 - **Tabs (`meniscus_ui::tab`):** `tab_item` clips its own content with
   `.min_w_0().overflow_hidden()`. `tab_label` ellipsizes overflowing text.
   `tab_strip` clips the strip and attaches `on_drag_start` only to the empty

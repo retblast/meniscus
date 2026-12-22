@@ -332,7 +332,10 @@ impl WheelMotion {
 }
 
 impl PageScroll {
-    #[cfg(test)]
+    /// Whether a wheel easing animation is still running.
+    ///
+    /// Consumers can use this in scenario tests and diagnostics; the scroll
+    /// position itself comes from the `Deref<ScrollHandle>` methods.
     pub fn is_animating(&self) -> bool {
         self.wheel.motion.get().is_some()
     }
@@ -617,6 +620,23 @@ pub fn focus_ring(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> State
     keyboard_focus(control, FocusShape::Rectangle, radius, tokens)
 }
 
+/// Draw the focus ring unconditionally for a state catalogue or preview.
+///
+/// Interactive controls use [`focus_ring`] so the ring follows keyboard
+/// focus. This helper exists for [`crate::row::Row`]'s explicit `Focused`
+/// catalogue state and for static previews.
+pub(crate) fn focus_ring_forced(
+    control: Stateful<Div>,
+    radius: f32,
+    tokens: &Tokens,
+) -> Stateful<Div> {
+    control.child(rings(
+        focus_rings(FocusShape::Rectangle, tokens),
+        radius,
+        |_| true,
+    ))
+}
+
 /// Give `control`, a droplet, its keyboard focus: a ring that stands off it
 /// and a softer ring outside that one (section 4.2).
 ///
@@ -761,39 +781,6 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
     .right(outset)
 }
 
-/// A ghost control: a tool or secondary action on frost, with no fill until
-/// hover. In [`ControlState::Selected`] it is a selected row or tab and
-/// draws the hug.
-///
-/// The caller adds the label, the click handler, and, for a row or tab, its
-/// role and `aria_selected`.
-#[cfg(test)]
-pub fn ghost(id: impl Into<SharedString>, tokens: &Tokens, state: ControlState) -> Stateful<Div> {
-    let id = id.into();
-    let selected = state == ControlState::Selected;
-    // The hug takes the chip radius (section 6.3, study 5).
-    let radius = if selected {
-        tokens.radii.chip
-    } else {
-        tokens.radii.button
-    };
-    let control = div()
-        .id(ElementId::from(id.clone()))
-        .debug_selector(move || id.to_string())
-        .min_h(px(tokens.controls.target))
-        .px_2()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .text_size(px(LABEL));
-    let control = ghost_face(control, radius, tokens, state);
-    if state == ControlState::Disabled {
-        control
-    } else {
-        focus_ring(control.focusable().tab_index(0), radius, tokens)
-    }
-}
-
 /// Build a ghost control whose complete composed subtree will be projected by
 /// [`projective_press`]. The caller adds content before applying the wrapper.
 pub fn projective_ghost(
@@ -822,34 +809,6 @@ pub fn projective_ghost(
         control
     } else {
         focus_ring(control.focusable().tab_index(0), radius, tokens)
-    }
-}
-
-/// Give a row with its own layout and focus handling the shared ghost face.
-/// Add the visible contents after the face.
-#[cfg(test)]
-pub fn ghost_face(
-    control: Stateful<Div>,
-    radius: f32,
-    tokens: &Tokens,
-    state: ControlState,
-) -> Stateful<Div> {
-    let (fill, edge, ink) = ghost_style(state, tokens);
-    let selected = state == ControlState::Selected;
-    let control = control
-        .rounded(px(radius))
-        .text_color(ink)
-        .border_1()
-        .border_color(edge.unwrap_or(fill))
-        .when(selected, |control| control.font_weight(FontWeight::BOLD));
-    match state {
-        ControlState::Disabled => control,
-        ControlState::Selected => control_face(control, radius, tokens, [fill; 3]),
-        _ => {
-            let (hovered, _, _) = ghost_style(ControlState::Hovered, tokens);
-            let (pressed, _, _) = ghost_style(ControlState::Pressed, tokens);
-            control_face(control, radius, tokens, [fill, hovered, pressed])
-        }
     }
 }
 
@@ -1354,24 +1313,22 @@ pub fn droplet_button(
 }
 
 /// Keep the icon and label together on the projected face.
+///
+/// `icon` is a semantic [`crate::icons::IconName`], not a raw asset path.
 pub fn droplet_button_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
-    icon_path: impl Into<SharedString>,
+    icon: crate::icons::IconName,
     tone: Tone,
     tokens: &Tokens,
 ) -> Stateful<Div> {
     let ink = droplet_style(tone, ControlState::Resting, tokens).ink;
+    let icon_size = tokens.meniscus().droplet.label.icon;
     let content = div()
         .flex()
         .items_center()
-        .gap_1()
-        .child(
-            gpui::svg()
-                .path(icon_path.into())
-                .size(px(LABEL))
-                .text_color(ink),
-        )
+        .gap(px(tokens.meniscus().droplet.label.gap))
+        .child(crate::icons::sized_icon(icon, icon_size, ink))
         .child(label);
     droplet_button(id, content, tone, tokens).aria_label(label)
 }
@@ -2191,14 +2148,6 @@ pub(super) fn press_position(bounds: Bounds<Pixels>, position: Point<Pixels>) ->
         (f32::from(offset.x) / f32::from(bounds.size.width.max(px(1.)))).clamp(0., 1.),
         (f32::from(offset.y) / f32::from(bounds.size.height.max(px(1.)))).clamp(0., 1.),
     ]
-}
-
-#[cfg(test)]
-pub fn press_button(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
-    let pressure = Pressure::new(tokens);
-    pressure
-        .track(control.relative())
-        .child(pressure.layer(radius, tokens))
 }
 
 /// Exposed card background accepts a shallow press after its children handle input.
@@ -3303,27 +3252,6 @@ fn droplet_glint(
             );
         },
     )
-}
-
-/// Give an interactive face the standard hover, cursor light, and press.
-/// Add the visible contents after the face so the fill stays behind them.
-#[cfg(test)]
-pub fn control_face(
-    control: Stateful<Div>,
-    radius: f32,
-    tokens: &Tokens,
-    [resting, hovered, pressed]: [Rgba; 3],
-) -> Stateful<Div> {
-    let control = fade_hover(
-        control,
-        radius,
-        tokens,
-        Some(pressed),
-        None,
-        true,
-        move |amount| blend_alpha_safe(resting, hovered, amount),
-    );
-    press_button(control, radius, tokens)
 }
 
 /// Give an interactive face its shared hover and pointer light without adding

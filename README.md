@@ -8,9 +8,10 @@ materials, interactive controls, typography resolution, and a working gallery.
 
 | Path | Role |
 | --- | --- |
-| `core/` (`meniscus-core`) | sRGB color math, contrast floors, radii, shadows, motion, tokens, preferences, `tokens.toml` manifest parsing, and NixOS policy loading. No GPUI, D-Bus, or Wayland dependency. |
-| `ui/` (`meniscus-ui`) | GPUI materials, controls, River pebble buttons, focus rings, pressure handling, and Fontconfig font-role resolution. |
-| `gallery/` (`meniscus-gallery`) | Default executable demonstrating every implemented control, material, font role, and appearance preference. |
+| `core/` (`meniscus-core`) | sRGB color math, contrast floors, backdrop policy, radii, shadows, motion, tokens, preferences, `tokens.toml` manifest parsing, and NixOS policy loading. No GPUI, D-Bus, or Wayland dependency. |
+| `client/` (`meniscus-client`) | Optional `org.meniscus.Appearance1` D-Bus subscriber with retry/backoff, signal-then-snapshot ordering and generation filtering. Keeps zbus out of `meniscus-core`. |
+| `ui/` (`meniscus-ui`) | GPUI materials, controls, Lucide icons, rows, text input, River pebble buttons, panel geometry/refraction, OSD/tooltip/toast/dock presenters, focus rings, pressure handling, and Fontconfig/emoji font resolution. |
+| `gallery/` (`meniscus-gallery`) | Default executable demonstrating every implemented control, material, overlay, panel region, font role, and appearance preference. |
 | `module.nix` | NixOS module exposing `programs.meniscus.reducedMotion` (writes `/etc/meniscus/policy.json` only when set). |
 | `docs/design-guide.md` | Adopted material, control, interaction, and consumer-porting rules. |
 | `docs/typography.md` | System font-role rules (interface, serif, monospace, emoji). |
@@ -90,7 +91,7 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
     cargo test --workspace --locked
 cargo build --locked
 scripts/smoke-gallery
-scripts/compare-gallery --page Buttons   # also: Inputs, Materials, Type
+scripts/compare-gallery --page Buttons   # also: Inputs, Materials, Type, Tabs, Overlays, Panels
 nix flake check --no-update-lock-file
 ```
 

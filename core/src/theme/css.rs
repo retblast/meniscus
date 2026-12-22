@@ -167,6 +167,21 @@ pub fn render_tokens_css(meniscus: &Meniscus) -> String {
         &px(meniscus.droplet.label.icon),
     );
     write_var(&mut out, "droplet-gap", &px(meniscus.droplet.label.gap));
+    write_var(
+        &mut out,
+        "text-cursor",
+        &color_to_css(meniscus.controls.text_cursor),
+    );
+    write_var(
+        &mut out,
+        "drag-rail",
+        &color_to_css(meniscus.drag_rail.rail),
+    );
+    write_var(
+        &mut out,
+        "drag-card",
+        &color_to_css(meniscus.drag_rail.card),
+    );
 
     let _ = writeln!(out);
     let _ = writeln!(out, "\t/* Elevation shadows */");

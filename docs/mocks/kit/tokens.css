@@ -73,6 +73,9 @@
 	--mn-droplet-label-size: 13px;
 	--mn-droplet-icon-size: 16px;
 	--mn-droplet-gap: 8px;
+	--mn-text-cursor: #183247;
+	--mn-drag-rail: rgba(255, 255, 255, 0.141);
+	--mn-drag-card: rgba(255, 255, 255, 0.086);
 
 	/* Elevation shadows */
 	--mn-shadow-paper: 0 10px 32px rgba(0, 0, 0, 0.259), 0 1.5px 6px rgba(0, 0, 0, 0.2);

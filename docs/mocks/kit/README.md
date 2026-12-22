@@ -13,6 +13,9 @@ The kit implements the adopted **matte sea-glass** and **optical clear pebble** 
   - Sea-glass buttons: `.mn-pebble` (matte sea-glass stone by default), `.mn-pebble.primary` / `.mn-pebble.accent`, `.mn-pebble.danger`, `.mn-pebble.optical` (clear at rest, revealed by pointer light), and `.mn-pill` (`.primary`, `.danger`).
   - Mineral tones: `.mn-tone-slate`, `.mn-tone-ocean`, `.mn-tone-sage`, `.mn-tone-amber`, `.mn-tone-rose`, `.mn-tone-plum`, `.mn-tone-graphite`.
   - Inputs and switches: `.mn-field` / `.mn-sea-field` (recessed sea-glass input well), `.mn-toggle`, `.mn-tabs`, `.mn-well`.
+  - Rows: `.mn-row` (hover, `.selected` via `aria-selected`/`aria-pressed`, disabled via `aria-disabled`, focus-visible ring).
+  - Overlays and dock: `.mn-osd`, `.mn-tooltip`, `.mn-toast`, `.mn-dock-tile`, `.mn-dock-dot`.
+- Token additions for new surfaces live in `tokens.css` (`--mn-text-cursor`, `--mn-drag-rail`, `--mn-drag-card`).
 - `controls.js` — Optional ES module helper for global cursor light (`--lx`, `--ly`), sea-glass pebble pointer tilt/recede (`--mx`, `--my`, `--tz`, `--rx`, `--ry`), and accessible toggle/tab state switching.
 
 ## Usage
