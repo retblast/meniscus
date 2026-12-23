@@ -21,7 +21,7 @@ use gpui::{App, FontWeight, Role, Stateful, Window, div, prelude::*, px};
 
 pub use chrono::NaiveDate;
 
-use crate::theme::{ControlState, MaterialType, Tokens, controls, materials};
+use crate::theme::{ControlState, MaterialType, Tokens, controls, materials, pebble};
 
 /// Localized weekday and month names plus the first weekday column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,12 +494,14 @@ pub fn calendar_page(
             .into_iter()
             .map(|(months, label)| {
                 let on_move = on_move.clone();
-                controls::projective_press(
-                    controls::projective_ghost(label, tokens, ControlState::Resting)
-                        .aria_label(label)
-                        .on_click(move |_, window, cx| on_move(months, window, cx))
-                        .child(controls::press_content(label, tokens)),
+                pebble::button(
+                    label,
+                    label,
+                    label,
+                    None,
+                    true,
                     tokens,
+                    move |_, window, cx| on_move(months, window, cx),
                 )
             }),
     );

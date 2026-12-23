@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, App, FontWeight, Role, Window, div, prelude::*, px};
 
 use crate::icons::{IconName, icon as render_icon};
-use crate::theme::{ControlState, CubicBezier, Tokens, controls, materials};
+use crate::theme::{CubicBezier, Tokens, controls, materials, pebble};
 
 /// How long a toast stays on screen before timing out.
 pub const TOAST_DURATION: Duration = Duration::from_secs(5);
@@ -252,23 +252,15 @@ pub fn toast_card(
         .children(data.visible_actions().map(|action| {
             let on_action = on_action.clone();
             let key = action.key.clone();
-            controls::projective_press(
-                controls::projective_ghost(
-                    format!("toast-action-{key}"),
-                    tokens,
-                    ControlState::Resting,
-                )
-                .min_w(px(0.))
-                .flex_1()
-                .role(Role::Button)
-                .aria_label(action.label.clone())
-                .on_click(move |_, window, cx| on_action(&key, window, cx))
-                .child(controls::press_content(
-                    div().truncate().child(action.label.clone()),
-                    tokens,
-                )),
+            div().flex_1().min_w(px(0.)).child(pebble::button(
+                format!("toast-action-{key}"),
+                action.label.clone(),
+                div().truncate().child(action.label.clone()),
+                None,
+                true,
                 tokens,
-            )
+                move |_, window, cx| on_action(&key, window, cx),
+            ))
         }));
     let body = div()
         .debug_selector(|| "notification-toast-body".to_owned())
@@ -314,16 +306,14 @@ pub fn toast_card(
                     column.child(actions)
                 }),
         )
-        .child(controls::projective_press(
-            controls::projective_ghost("notification-toast-close", tokens, ControlState::Resting)
-                .role(Role::Button)
-                .aria_label("Dismiss notification card")
-                .on_click(move |_, window, cx| on_dismiss(window, cx))
-                .child(controls::press_content(
-                    render_icon(IconName::X, ink),
-                    tokens,
-                )),
+        .child(crate::button::icon_button(
+            "notification-toast-close",
+            "Dismiss notification card",
+            render_icon(IconName::X, ink),
+            false,
+            true,
             tokens,
+            move |_, window, cx| on_dismiss(window, cx),
         ))
         .into_any_element()
 }
