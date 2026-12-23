@@ -134,6 +134,48 @@ The earlier "never stack glass on glass" rule is replaced for pebble chrome:
 - **No double tint or saturation.** The client draws only the tint and content for each region; the compositor applies optics once. Contrast is checked on the composed tint, and `reduced_transparency`, `high_contrast` and `power_saver` still disable the compositor effect and use solid fallbacks.
 - **App-internal content requires a layer split.** Rcomp only sees what is below a surface. For pebbles refracting an app's own artwork or cards, the app places content on a base layer and pebble/chrome on a transparent overlay layer and submits region hints for the overlay. Region hints still describe only geometry and semantic tag; the compositor owns the effect implementation.
 
+### Meniscus GPUI adapter
+
+`meniscus_ui::compositor` bridges Meniscus region hints to the generic GPUI
+compositor API. GPUI never sees Meniscus tag names or shader rules.
+
+- `compositor_tag` maps `SurfaceTag::as_str()` to an opaque `CompositorTag`.
+- `region` clips one `SurfaceRegion` with `SurfaceRegion::clipped`, preserves
+  the logical pixel geometry and clamps the radius to half the shorter side.
+- `regions` applies `SurfaceTag::effective(preferences)`, skips roles that do
+  not request blur (including `None`, `Paper`, and blur tags disabled by
+  `reduced_transparency`, `high_contrast` or `power_saver`), preserves order
+  and keeps at most 64 entries.
+- `apply_regions` submits the list to the window's active effect layer. GPUI
+  ignores repeated identical lists, so it is idempotent. `clear_regions`
+  removes all hints.
+- `overlay_layer` wraps glass or pebble chrome through
+  `gpui::compositor_layer(CompositorLayer::Overlay, ...)` when
+  `set_overlay_split` enabled the split. Otherwise it paints the same subtree
+  on the base layer, so the tree works without a split or compositor support.
+- `cursor_light`, `cursor_light_in_window`, `observe_cursor_light` and
+  `follow_cursor_light` expose the optional compositor cursor light. When no
+  position arrives, components keep their static rest highlight.
+
+Minimal integration pattern:
+
+```rust
+use meniscus_ui::theme::compositor;
+
+compositor::set_overlay_split(window, split_enabled);
+compositor::apply_regions(window, &regions, tokens.preferences());
+
+div()
+    .size_full()
+    .child(base_content)
+    .child(compositor::overlay_layer(window, chrome))
+```
+
+`gallery/examples/compositor_adapter.rs` demonstrates a glass toolbar, nested
+pebble hints, the four toggles and the optional layer split using only this
+adapter and the generic GPUI API. It renders its static tint and rim fallbacks
+when the compositor protocol is absent.
+
 ## Shared UI extraction (rshell audit)
 
 ### Icons
@@ -241,7 +283,9 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
   hand-rolling blur per widget. `as_str()` returns the wire identifier
   (`"none"`, `"glass"`, `"frost"`, `"dark-frost"`, `"paper"`).
   `effective(preferences)` downgrades blur tags to `SurfaceTag::None` when
-  `reduced_transparency` or `power_saver` is enabled.
+  `reduced_transparency`, `high_contrast` or `power_saver` is enabled. The
+  compositor adapter skips those fallback regions and leaves static tint and
+  rim painting in place.
 - **Layered preference overlay (`meniscus_core::policy::PreferenceOverlay`):**
   Resolve boolean preferences in order `EnforcedPolicy > Preview > UserOverride
   > ManagedDefault > BuiltIn`. Store only user overrides in a sparse JSON file
@@ -280,7 +324,7 @@ and stable hit targets.
   single UV displacement along the rounded-rect edge normal inside a thin bevel
   band, keeping the center undistorted. Add subtle per-channel RGB scale
   dispersion at the bevel for warm/cool optical fringing. Gate both off on
-  opaque `Paper`, `reduced_transparency`, and `power_saver`.
+  opaque `Paper`, `reduced_transparency`, `high_contrast`, and `power_saver`.
 - **Interactive mock:** Reference implementation lives in
   [docs/mocks/tactile-pebble.html](mocks/tactile-pebble.html) (includes the
   draggable glass-pebble refraction lab, `Refraction` and `Chromatic fringe`

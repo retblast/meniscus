@@ -39,10 +39,14 @@ impl SurfaceTag {
 
     /// Resolve the effective tag after applying accessibility and power preferences.
     ///
-    /// Reduced transparency and power saver both disable compositor blur while
-    /// preserving the surface role for opaque styling.
+    /// Reduced transparency, high contrast and power saver all disable
+    /// compositor blur while preserving the surface role for opaque styling.
     pub fn effective(self, preferences: Preferences) -> Self {
-        if (preferences.reduced_transparency || preferences.power_saver) && self.wants_blur() {
+        if (preferences.reduced_transparency
+            || preferences.high_contrast
+            || preferences.power_saver)
+            && self.wants_blur()
+        {
             Self::None
         } else {
             self
@@ -51,8 +55,8 @@ impl SurfaceTag {
 
     /// Recommended bevel refraction and chromatic fringe parameters for this role.
     ///
-    /// Both values drop to `0.0` for opaque roles or under `reduced_transparency`
-    /// and `power_saver`.
+    /// Both values drop to `0.0` for opaque roles or under
+    /// `reduced_transparency`, `high_contrast` and `power_saver`.
     pub fn optics(self, preferences: Preferences) -> SurfaceOptics {
         match self.effective(preferences) {
             Self::Glass => SurfaceOptics {
@@ -161,7 +165,8 @@ pub struct SurfaceOptics {
 }
 
 impl SurfaceOptics {
-    /// Disabled optics for opaque surfaces, `reduced_transparency`, or `power_saver`.
+    /// Disabled optics for opaque surfaces, `reduced_transparency`,
+    /// `high_contrast`, or `power_saver`.
     pub const NONE: Self = Self {
         refraction_px: 0.0,
         chromatic_fringe: 0.0,
@@ -204,6 +209,14 @@ mod tests {
             ..normal
         };
         assert_eq!(SurfaceTag::Glass.effective(opaque), SurfaceTag::None);
+
+        let contrast = Preferences {
+            high_contrast: true,
+            ..normal
+        };
+        assert_eq!(SurfaceTag::Glass.effective(contrast), SurfaceTag::None);
+        assert_eq!(SurfaceTag::DarkFrost.effective(contrast), SurfaceTag::None);
+        assert_eq!(SurfaceTag::Paper.effective(contrast), SurfaceTag::Paper);
     }
 
     #[test]
@@ -230,6 +243,12 @@ mod tests {
             ..normal
         };
         assert_eq!(SurfaceTag::Glass.optics(power_saver), SurfaceOptics::NONE);
+
+        let contrast = Preferences {
+            high_contrast: true,
+            ..normal
+        };
+        assert_eq!(SurfaceTag::Frost.optics(contrast), SurfaceOptics::NONE);
     }
 
     #[test]

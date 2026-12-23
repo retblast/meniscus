@@ -10,7 +10,7 @@ materials, interactive controls, typography resolution, and a working gallery.
 | --- | --- |
 | `core/` (`meniscus-core`) | sRGB color math, contrast floors, backdrop policy, radii, shadows, motion, tokens, preferences, `tokens.toml` manifest parsing, and NixOS policy loading. No GPUI, D-Bus, or Wayland dependency. |
 | `client/` (`meniscus-client`) | Optional `org.meniscus.Appearance1` D-Bus subscriber with retry/backoff, signal-then-snapshot ordering and generation filtering. Keeps zbus out of `meniscus-core`. |
-| `ui/` (`meniscus-ui`) | GPUI materials, controls, Lucide icons, rows, text input, River pebble buttons, panel geometry/refraction, OSD/tooltip/toast/dock presenters, month-grid calendar, focus rings, pressure handling, and Fontconfig/emoji font resolution. |
+| `ui/` (`meniscus-ui`) | GPUI materials, controls, Lucide icons, rows, text input, River pebble buttons, panel geometry/refraction, OSD/tooltip/toast/dock presenters, month-grid calendar, compositor region adapter, focus rings, pressure handling, and Fontconfig/emoji font resolution. |
 | `gallery/` (`meniscus-gallery`) | Default executable demonstrating every implemented control, material, overlay, panel region, font role, and appearance preference. |
 | `module.nix` | NixOS module exposing `programs.meniscus.reducedMotion` (writes `/etc/meniscus/policy.json` only when set). |
 | `docs/design-guide.md` | Adopted material, control, interaction, and consumer-porting rules. |
@@ -31,6 +31,9 @@ nix run .#
 # Run the gallery from Cargo inside the dev shell
 nix develop --command cargo run --locked
 
+# Run the optional compositor adapter demo (works without rcomp)
+nix develop --command cargo run --locked --example compositor_adapter -p meniscus-gallery
+
 # Build only the display-independent core crate
 nix develop --command cargo build --locked -p meniscus-core
 ```
@@ -45,8 +48,8 @@ GPUI types. The revision lives in [`ui/Cargo.toml`](ui/Cargo.toml).
 [dependencies]
 meniscus-core = { git = "https://github.com/retblast/meniscus.git", rev = "<pin>" }
 meniscus-ui = { git = "https://github.com/retblast/meniscus.git", rev = "<pin>" }
-gpui = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58" }
-gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58", features = ["wayland"] }
+gpui = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db" }
+gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db", features = ["wayland"] }
 ```
 
 Minimal token and control usage:

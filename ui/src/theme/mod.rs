@@ -1,5 +1,6 @@
 pub use meniscus_core::theme::*;
 pub mod button;
+pub mod compositor;
 pub mod controls;
 pub mod materials;
 pub mod optics;

@@ -13,4 +13,4 @@ pub mod toast;
 pub mod toggle;
 pub mod tooltip;
 pub use meniscus_core as core;
-pub use theme::{button, controls, materials, optics, panel, pebble, tab};
+pub use theme::{button, compositor, controls, materials, optics, panel, pebble, tab};
