@@ -82,14 +82,18 @@ pub fn frost_panel(
     let radius = px(radius_f32);
     let rim = tokens.meniscus().frost.rim;
     let (dark, light) = (materials::to_rgba(rim.dark), materials::to_rgba(rim.light));
+    let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
 
     div()
         .id(ElementId::from(id.into()))
         .relative()
-        .bg(fill)
+        .when(!translucent, |panel| panel.bg(fill))
         .text_color(ink)
         .rounded(radius)
         .overflow_hidden()
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
         .child(super::compositor::surface_hint(
             tokens.radii.container,
             SurfaceTag::Frost,
@@ -117,6 +121,7 @@ pub fn pressable_frost_panel(
     let (border_dark, _border_light) =
         materials::panel_rim_lines(frost_tokens.rim, tokens.fallbacks.edge, tokens);
     let radius_f32 = tokens.radii.container;
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
     let pressure = Pressure::projective(tokens);
     let press = Rc::new(Cell::new(PressVisual::default()));
     let pose_progress = press.clone();
@@ -126,7 +131,7 @@ pub fn pressable_frost_panel(
     let panel = div()
         .id(ElementId::from(id.into()))
         .relative()
-        .bg(fill)
+        .when(!translucent, |panel| panel.bg(fill))
         .text_color(ink)
         .rounded(px(radius_f32))
         .border_1()
@@ -158,6 +163,9 @@ pub fn pressable_frost_panel(
     let panel = pressure
         .track_where(panel, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
+        })
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
         })
         .child(pressure.shade(radius_f32, tokens, Some(press), None))
         .child(super::compositor::surface_hint(

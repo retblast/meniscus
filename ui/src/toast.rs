@@ -410,7 +410,11 @@ impl ToastRenderer {
                     .h(layout.card.size.height)
                     .opacity(pose.opacity)
                     .rounded(px(tokens.radii.container))
-                    .bg(frost)
+                    .child(materials::sea_glass_surface_layer(
+                        frost,
+                        tokens.radii.container,
+                        tokens,
+                    ))
                     .child(card),
             )
             .into_any_element()

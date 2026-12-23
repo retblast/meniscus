@@ -12,6 +12,9 @@ pub struct Preferences {
     /// Manual accent when the wallpaper supplies none.
     pub accent: Option<Color>,
 
+    /// Use the dark theme's sea-glass material preset.
+    pub dark: bool,
+
     /// Replace translucent glass with solid tints.
     pub reduced_transparency: bool,
 

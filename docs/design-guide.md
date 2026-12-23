@@ -52,10 +52,11 @@ Rules:
 - Dark frost follows the active accent with a stronger accent share than
   glass and frost (20% more than the base accent mix), with a translucent 72%
   floor raised only when light text needs it.
-- Text fields use the same sea-glass surface family as pebble buttons: a
-  smooth darker fill gradient edge, a thinner translucent rim, and an
-  accent-tinted inner fill at 82% opacity across the full width inset 3 px on
-  all sides, with the same solid fallback when blur is unavailable.
+- Text fields use the same sea-glass surface family as pebble buttons: an
+  accent-tinted fill whose interior clarity follows the shared
+  `SeaGlassMaterial` transmittance and whose rim absorbs light with
+  Beer-Lambert edge absorption, with the same solid fallback when blur is
+  unavailable.
 - Toggle switches reuse the slider's liquid accent fill and spring pulse when
   toggled; segmented choices are a vector of pebble buttons inside the restored
   track, sharing the exact pill radius, padding, hover/press faces and selected
@@ -63,8 +64,12 @@ Rules:
   shade of the fill instead of a white rim.
 - Text fields and slider nubs paint the same sea-glass pebble fill texture as
   pebble buttons: sea-glass gradient, soft inset edge shadows and the soft
-  top-left highlight. Calendar day numbers and panel shortcut buttons use the
-  shared pebble control, so they hover, press and tilt like every other button.
+  top-left highlight. Light and dark presets share one `SeaGlassMaterial`
+  definition in `meniscus-core`: transmittance (0.75 / 0.50), edge absorption
+  (0.10 / 0.20), scattering (0.75), surface roughness (0.25), rim thickness
+  (0.15) and backlight intensity (0.25). Calendar day numbers and panel
+  shortcut buttons use the shared pebble control, so they hover, press and
+  tilt like every other button.
 - **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
   tabs, OSD, tooltips and toast cards only draw translucent fills when the host
   reported `BlurCapability::Supported` and no preference disables blur. Unknown
@@ -469,16 +474,17 @@ and stable hit targets.
   stationary.
 - **Sea-glass stone pebbles (buttons and inputs):** Replace glossy,
   high-saturation "candy" highlights with a broad matte sheen and a radial
-  opacity gradient—denser in the center for readable text (4.5:1+), tapering
-  slightly translucent at the rounded rim. Use muted mineral tones (`Slate`,
-  `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`). Pebble buttons stay
-  optically clear through hover and press: their press feedback is the
-  projective recess, tighter shadow and pointer light, never a
-  theme-tinted fill. Only an explicit selected state draws the inset stone,
-  with a smooth top-to-bottom gradient edge in a slightly darker shade of its
-  fill so the translucent rim reads as glass thickness instead of a white
-  outline. Selected toggle labels take accent ink. High contrast keeps an explicit edge for
-  accessibility.
+  opacity profile driven by `SeaGlassMaterial`: the interior stays open so the
+  backdrop reads through, while Beer-Lambert edge absorption makes the rounded
+  rim more saturated and slightly deeper in hue instead of uniformly gray. Use
+  muted mineral tones (`Slate`, `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`,
+  `Graphite`). Pebble buttons stay optically clear through hover and press:
+  their press feedback is the projective recess, tighter shadow and pointer
+  light, never a theme-tinted fill. Only an explicit selected state draws the
+  inset stone, with a smooth top-to-bottom gradient edge in a slightly darker
+  shade of its fill so the rim reads as glass thickness instead of a white
+  outline. Selected toggle labels take accent ink. High contrast keeps an
+  explicit edge for accessibility.
 - **Recessed paper motif:** Reading and editing surfaces use opaque coastal
   limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
   mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass

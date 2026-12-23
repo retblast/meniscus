@@ -6,8 +6,10 @@ use super::controls::{
     projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
-use super::optics::sea_glass_fill;
-use super::{Color, ControlState, Tokens};
+use super::optics::{
+    sea_glass_edge, sea_glass_fill, sea_glass_veil, soft_light_alpha, soft_light_reach,
+};
+use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
     FontWeight, Hsla, Pixels, Rgba, Role, SharedString, Stateful, Window, canvas, div,
@@ -80,42 +82,44 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
     }
 }
 
-/// The darker edge of a sea-glass fill: the same hue with slightly lower
-/// channels so the rim reads as thickness rather than a white outline.
-pub(super) fn edge_fill(fill: Rgba) -> Rgba {
-    Rgba {
-        r: fill.r * 0.80,
-        g: fill.g * 0.80,
-        b: fill.b * 0.80,
-        a: fill.a,
-    }
+/// The absorbed edge of a sea-glass fill: keep the hue, raise saturation and
+/// deepen the tone instead of uniformly darkening toward gray.
+pub(super) fn edge_fill(fill: Rgba, material: &SeaGlassMaterial) -> Rgba {
+    sea_glass_edge(fill, material)
 }
 
-/// Soft inset edge shadows for a sea-glass fill. They fade the darker fill
-/// into the face over a few pixels instead of drawing a hard border.
-pub(super) fn soft_edge_shadows(base: Rgba) -> Vec<BoxShadow> {
-    let dark = edge_fill(base);
+/// Soft inset edge shadows for a sea-glass fill. Blur and spread scale with
+/// the material's rim thickness and surface geometry.
+pub(super) fn soft_edge_shadows(
+    base: Rgba,
+    material: &SeaGlassMaterial,
+    geometry: f32,
+) -> Vec<BoxShadow> {
+    let dark = edge_fill(base, material);
+    let scale = (geometry.max(1.0) * material.rim_thickness).max(0.1);
+    let near = (material.edge_absorption * 5.5).clamp(0.08, 0.85);
+    let far = (material.edge_absorption * 2.8).clamp(0.04, 0.55);
     vec![
         shadow(
             Rgba {
-                a: dark.a * 0.55,
+                a: dark.a * near,
                 ..dark
             },
             0.,
             0.,
-            2.,
-            0.,
+            (scale * 0.4).clamp(0.75, 6.0),
+            (scale * 0.06).clamp(0.0, 1.5),
             true,
         ),
         shadow(
             Rgba {
-                a: dark.a * 0.28,
+                a: dark.a * far,
                 ..dark
             },
             0.,
             1.,
-            5.,
-            0.,
+            (scale * 1.0).clamp(1.5, 12.0),
+            (scale * 0.18).clamp(0.0, 3.0),
             true,
         ),
     ]
@@ -130,12 +134,18 @@ pub(crate) fn paint_fill_texture(
     radius: f32,
     fill: Rgba,
     light: [f32; 2],
-    highlight: f32,
+    material: &SeaGlassMaterial,
     solid_fallback: bool,
 ) {
     let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    let top = sea_glass_fill(fill, 0.);
-    let bottom = sea_glass_fill(fill, 1.);
+    let (top, bottom) = if solid_fallback {
+        (fill, fill)
+    } else {
+        (
+            sea_glass_fill(fill, 0., material),
+            sea_glass_fill(fill, 1., material),
+        )
+    };
     let gradient = linear_gradient(
         180.,
         linear_color_stop(top, 0.),
@@ -145,23 +155,44 @@ pub(crate) fn paint_fill_texture(
     if solid_fallback {
         return;
     }
-    window.paint_inset_shadows(bounds, Corners::all(corner), &soft_edge_shadows(top));
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let geometry = w.min(h);
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &soft_edge_shadows(top, material, geometry),
+    );
+    let veil = sea_glass_veil(material);
+    if veil > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            [0.5, 0.4],
+            [w * 0.72, h * 0.85],
+            Rgba {
+                a: veil,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+    let highlight = soft_light_alpha(material);
     if highlight > 0. {
-        let w = f32::from(bounds.size.width);
-        let h = f32::from(bounds.size.height);
-        if w > 0. && h > 0. {
-            paint_soft_light(
-                window,
-                bounds,
-                f32::from(corner),
-                light,
-                [w * 0.90, h * 1.10],
-                Rgba {
-                    a: highlight,
-                    ..rgb(0xffffff)
-                },
-            );
-        }
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..rgb(0xffffff)
+            },
+        );
     }
 }
 
@@ -170,10 +201,13 @@ pub(super) struct Face {
     pub(super) bottom: Rgba,
     pub(super) shadows: Vec<BoxShadow>,
     pub(super) highlight: f32,
+    material: SeaGlassMaterial,
 }
 
-pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
+pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
     use ControlState::*;
+    let accent = to_rgba(tokens.accent);
+    let material = tokens.sea_glass;
     let (base, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Hovered | Focused => (
@@ -182,7 +216,7 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
             0.22,
         ),
         Selected => (
-            tint(rgba(0xf0f6fad6), a, 0.20),
+            tint(to_rgba(tokens.utility.background), accent, 0.20),
             vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
         ),
@@ -195,10 +229,11 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
         ),
     };
     Some(Face {
-        top: sea_glass_fill(base, 0.0),
-        bottom: sea_glass_fill(base, 1.0),
+        top: sea_glass_fill(base, 0.0, &material),
+        bottom: sea_glass_fill(base, 1.0, &material),
         shadows,
         highlight,
+        material,
     })
 }
 
@@ -229,20 +264,24 @@ impl Face {
                 linear_color_stop(fade(self.bottom), 1.),
             );
             window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
-            shadows.extend(soft_edge_shadows(fade(self.top)));
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            shadows.extend(soft_edge_shadows(fade(self.top), &self.material, w.min(h)));
         }
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
+            let highlight =
+                self.highlight * (self.material.backlight_intensity / 0.25).clamp(0.0, 4.0);
             paint_soft_light(
                 window,
                 bounds,
                 radius,
                 light,
-                [w * 0.90, h * 1.10],
+                soft_light_reach(&self.material, w, h),
                 fade(Rgba {
-                    a: self.highlight,
+                    a: highlight,
                     ..rgb(0xffffff)
                 }),
             );
@@ -417,17 +456,17 @@ pub(crate) fn face_layer(
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
     let fill = style.fill.map(to_rgba);
-    let accent = to_rgba(tokens.accent);
     let motion = tokens.motion;
+    let material = tokens.sea_glass;
     let prefs = tokens.preferences();
     let duration = if prefs.reduced_motion {
         Duration::ZERO
     } else {
         motion.durations.small
     };
-    let selected_face = face(ControlState::Selected, accent);
-    let hover_face = face(ControlState::Hovered, accent);
-    let press_face = face(ControlState::Pressed, accent);
+    let selected_face = face(ControlState::Selected, tokens);
+    let hover_face = face(ControlState::Hovered, tokens);
+    let press_face = face(ControlState::Pressed, tokens);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
     let solid_fallback = tokens.uses_solid_fallbacks();
@@ -500,7 +539,7 @@ pub(crate) fn face_layer(
                     radius,
                     fill,
                     [0.30, 0.10],
-                    0.10,
+                    &material,
                     solid_fallback,
                 );
             }
@@ -554,13 +593,14 @@ mod tests {
     use super::*;
     #[test]
     fn test_pebble_face_states() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let accent = rgb(0x3584e4);
+        let tokens = Tokens::default();
+        let material = tokens.sea_glass;
         for state in [ControlState::Disabled, ControlState::Resting] {
-            assert!(face(state, accent).is_none());
+            assert!(face(state, &tokens).is_none());
         }
-        let raised = face(ControlState::Hovered, accent).ok_or("Missing hover")?;
-        let pressed = face(ControlState::Pressed, accent).ok_or("Missing press")?;
-        let selected = face(ControlState::Selected, accent).ok_or("Missing selection")?;
+        let raised = face(ControlState::Hovered, &tokens).ok_or("Missing hover")?;
+        let pressed = face(ControlState::Pressed, &tokens).ok_or("Missing press")?;
+        let selected = face(ControlState::Selected, &tokens).ok_or("Missing selection")?;
         assert!(raised.shadows.iter().any(|s| !s.inset));
         assert!(selected.shadows.iter().all(|s| !s.inset));
         assert!(pressed.shadows.iter().all(|s| !s.inset));
@@ -568,22 +608,40 @@ mod tests {
         // Hover and press stay optically clear: no theme-coloured fill.
         assert_eq!((raised.top.a, raised.bottom.a), (0., 0.));
         assert_eq!((pressed.top.a, pressed.bottom.a), (0., 0.));
-        assert!(selected.top.a > selected.bottom.a);
+        // The interior follows 1 - transmittance and the rim absorbs more.
+        assert!(selected.bottom.a > selected.top.a);
         assert!(selected.top.a > 0.);
+        assert_eq!(
+            selected.top.a,
+            crate::theme::optics::sea_glass_alpha(
+                tint(
+                    to_rgba(tokens.utility.background),
+                    to_rgba(tokens.accent),
+                    0.20
+                )
+                .a,
+                0.0,
+                &material,
+            )
+        );
         assert!(raised.shadows[0].blur_radius > pressed.shadows[0].blur_radius);
         assert!(raised.highlight < 0.35);
         assert!(pressed.highlight < 0.25);
         assert_eq!(
-            face(ControlState::Focused, accent)
+            face(ControlState::Focused, &tokens)
                 .ok_or("Missing focus")?
                 .top,
             raised.top
         );
-        let edge = edge_fill(selected.top);
+        let edge = edge_fill(selected.top, &material);
+        let before = selected.top.r.min(selected.top.g).min(selected.top.b)
+            / selected.top.r.max(selected.top.g).max(selected.top.b);
+        let after = edge.r.min(edge.g).min(edge.b) / edge.r.max(edge.g).max(edge.b);
+        assert!(after < before, "edge saturation should rise");
+        assert!(edge.a > selected.top.a);
         assert!(edge.r < selected.top.r);
         assert!(edge.g < selected.top.g);
         assert!(edge.b < selected.top.b);
-        assert_eq!(edge.a, selected.top.a);
         Ok(())
     }
 }

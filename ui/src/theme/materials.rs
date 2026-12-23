@@ -20,13 +20,16 @@ use std::{
 use gpui::{
     AnyElement, Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point,
     RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgba,
+    linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
+use crate::theme::optics::{sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil};
 use crate::theme::tokens::{SelectionToken, Shape};
-use crate::theme::{Color, ControlState, MaterialType, Opacity, Tokens, controls};
+use crate::theme::{
+    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls,
+};
 
 /// Use the installed suite roles, or the system UI font before initialization.
 pub fn ui_font(cx: &gpui::App) -> gpui::Font {
@@ -161,6 +164,7 @@ pub fn projective_control(
 ) -> gpui::Stateful<gpui::Div> {
     let plain_fallback = tokens.uses_solid_fallbacks();
     let kind = MaterialType::Utility;
+    let material = tokens.sea_glass;
     let (background, edge, ink) = resolve_style(state, kind, tokens);
     let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
     let (pressed, _, _) = resolve_style(ControlState::Pressed, kind, tokens);
@@ -170,10 +174,13 @@ pub fn projective_control(
     } else {
         radius(kind, tokens)
     };
+    let selected_fill = sea_glass_fill(background, 0.0, &material);
+    let hovered_fill = sea_glass_fill(hovered, 0.0, &material);
+    let pressed_fill = sea_glass_fill(pressed, 1.0, &material);
     let background = if plain_fallback {
         background
     } else if selected {
-        rgba(0xf0f6fad6)
+        selected_fill
     } else if tokens.draws_on_bar() {
         Rgba {
             a: 0.,
@@ -185,13 +192,9 @@ pub fn projective_control(
     let (hovered, pressed, border_color) = if plain_fallback {
         (hovered, pressed, edge.unwrap_or(background))
     } else if selected {
-        (background, background, rgba(0xffffff8c))
+        (background, background, edge.unwrap_or(background))
     } else {
-        (
-            rgba(0xf7fafc78),
-            rgba(0xe5eff6c8),
-            gpui::transparent_black().into(),
-        )
+        (hovered_fill, pressed_fill, gpui::transparent_black().into())
     };
     let control = div()
         .id(id)
@@ -271,16 +274,67 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
     div()
         .relative()
         .rounded(px(radius))
-        .bg(fill)
         .border_1()
         .border_color(border)
         .text_color(ink)
+        .child(sea_glass_surface_layer(fill, radius, tokens))
         .child(super::compositor::surface_hint(
             radius,
             super::SurfaceTag::Glass,
             tokens.preferences(),
         ))
         .child(content)
+}
+
+/// Paint a rounded sea-glass surface: interior density from transmittance,
+/// inset Beer-Lambert edge absorption, backlight lift and a subtle frosted
+/// veil. Solid fallbacks and high contrast keep the plain flattened fill.
+pub(crate) fn sea_glass_surface_layer(
+    fill: Rgba,
+    radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let material = tokens.sea_glass;
+    let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            if !translucent {
+                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+                return;
+            }
+            let center = sea_glass_fill(fill, 0.0, &material);
+            window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
+            if w <= 0. || h <= 0. {
+                return;
+            }
+            window.paint_inset_shadows(
+                bounds,
+                Corners::all(corner),
+                &super::pebble::soft_edge_shadows(center, &material, w.min(h)),
+            );
+            let veil = sea_glass_veil(&material);
+            if veil > 0. {
+                paint_soft_light(
+                    window,
+                    bounds,
+                    f32::from(corner),
+                    [0.5, 0.4],
+                    [w * 0.72, h * 0.85],
+                    Rgba {
+                        a: veil,
+                        ..to_rgba(Color::white())
+                    },
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 /// The bar's chrome background: ambient glass, with preference fallbacks.
@@ -977,33 +1031,86 @@ fn paint_tint(
     outline: &[[f32; 2]],
     tint: Rgba,
     band: Option<f32>,
+    material: Option<&SeaGlassMaterial>,
 ) {
-    if let Some(band) = band {
-        // Overlap the tints so the antialiasing at an inset cannot leave a seam.
-        let mut previous_alpha = 0.;
-        for step in 0..=3 {
-            let inset = depth::inset(outline, band * 0.5 * step as f32);
-            if let Ok(path) = outline_path(origin, &inset, PathBuilder::fill()) {
-                let target_alpha = tint.a * (step as f32 + 16.) / 19.;
-                let alpha = (target_alpha - previous_alpha) / (1. - previous_alpha);
-                window.paint_path(path, Rgba { a: alpha, ..tint });
-                previous_alpha = target_alpha;
+    let Some(material) = material else {
+        if let Some(band) = band {
+            // Overlap the tints so the antialiasing at an inset cannot leave a seam.
+            let mut previous_alpha = 0.;
+            for step in 0..=3 {
+                let inset = depth::inset(outline, band * 0.5 * step as f32);
+                if let Ok(path) = outline_path(origin, &inset, PathBuilder::fill()) {
+                    let target_alpha = tint.a * (step as f32 + 16.) / 19.;
+                    let alpha = (target_alpha - previous_alpha) / (1. - previous_alpha);
+                    window.paint_path(path, Rgba { a: alpha, ..tint });
+                    previous_alpha = target_alpha;
+                }
             }
+        } else if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
+            window.paint_path(path, tint);
         }
-    } else if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
-        window.paint_path(path, tint);
+        return;
+    };
+    let center = sea_glass_fill(tint, 0.0, material);
+    if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
+        window.paint_path(path, center);
+    }
+    let veil = sea_glass_veil(material);
+    if veil > 0.
+        && let Ok(path) = outline_path(origin, outline, PathBuilder::fill())
+    {
+        window.paint_path(
+            path,
+            Rgba {
+                a: veil,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+    let geometry = {
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        );
+        for &[x, y] in outline {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        (max_x - min_x).min(max_y - min_y)
+    };
+    let band = band.unwrap_or_else(|| sea_glass_rim_band(material, geometry));
+    let edge = sea_glass_edge(center, material);
+    let overlay = if edge.a > center.a && center.a < 1.0 {
+        ((edge.a - center.a) / (1.0 - center.a)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if band > 0. && overlay > 0. {
+        let inset = depth::inset(outline, band * 0.5);
+        if let Ok(path) = outline_path(origin, &inset, PathBuilder::stroke(px(band))) {
+            window.paint_path(path, Rgba { a: overlay, ..edge });
+        }
     }
 }
 
 /// A rounded box of `fill` with a rim along its edge, for a surface that
 /// casts no shadow of its own. The box fills its parent, and `content` sits
 /// inside the rim.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fill, rim, light, edge band, sea-glass material, refraction and content are explicit surface inputs"
+)]
 pub fn rimmed(
     fill: Rgba,
     radius: f32,
     (dark, light): (Rgba, Option<Rgba>),
     direction: SurfaceLight,
     edge_band: Option<f32>,
+    material: Option<SeaGlassMaterial>,
     refraction: Option<Arc<RenderImage>>,
     content: impl IntoElement,
 ) -> gpui::Div {
@@ -1014,7 +1121,7 @@ pub fn rimmed(
         }
         _ => (dark, light),
     };
-    let painted = edge_band.is_some() || refraction.is_some();
+    let painted = edge_band.is_some() || refraction.is_some() || material.is_some();
     div()
         .size_full()
         .relative()
@@ -1035,7 +1142,14 @@ pub fn rimmed(
                         radius,
                         pointer: None,
                     };
-                    paint_tint(window, bounds.origin, &card.outline(), fill, edge_band);
+                    paint_tint(
+                        window,
+                        bounds.origin,
+                        &card.outline(),
+                        fill,
+                        edge_band,
+                        material.as_ref(),
+                    );
                 },
             )
             .absolute()
@@ -1192,6 +1306,7 @@ impl FrostDepth {
         let (tint, _, _) = frost_palette(tokens);
         let high_contrast = tokens.preferences().high_contrast;
         let feather_edge = !high_contrast && !tokens.uses_solid_fallbacks() && tint.a < 1.;
+        let sea_glass = feather_edge.then_some(tokens.sea_glass);
         let band = tokens
             .meniscus()
             .droplet
@@ -1249,6 +1364,7 @@ impl FrostDepth {
                     outline,
                     tint,
                     feather_edge.then_some(band),
+                    sea_glass.as_ref(),
                 );
                 if high_contrast {
                     if let Ok(path) = outline_path(

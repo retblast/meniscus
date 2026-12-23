@@ -431,12 +431,15 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
         tokens.colors.ink_inverse,
         tokens,
     );
+    let sea_glass = (!tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast)
+        .then_some(tokens.sea_glass);
     materials::rimmed(
         tint,
         corner_radius(tokens),
         rim,
         light,
         None,
+        sea_glass,
         None,
         div()
             .id("tooltip")

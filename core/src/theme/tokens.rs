@@ -16,6 +16,63 @@ use crate::theme::motion::Motion;
 use crate::theme::preferences::Preferences;
 use crate::theme::surface_tag::BlurCapability;
 
+/// Shared optical parameters for every translucent sea-glass surface.
+///
+/// The values are normalized presets. Light and dark mode differ only in
+/// transmittance and edge absorption; the remaining optics stay the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeaGlassMaterial {
+    /// Fraction of backdrop light passing through the interior, `0..=1`.
+    /// The complement, `1.0 - transmittance`, drives the base interior density.
+    pub transmittance: f32,
+
+    /// Extra absorption optical depth at the perimeter, `0..=1`.
+    pub edge_absorption: f32,
+
+    /// Internal frosted diffusion strength, `0..=1`.
+    pub scattering: f32,
+
+    /// Specular highlight spread and softness, `0..=1`.
+    pub surface_roughness: f32,
+
+    /// Fractional rim thickness for inset edge shadows, `0..=1`.
+    pub rim_thickness: f32,
+
+    /// Internal light lift and backlight bleed, `0..=1`.
+    pub backlight_intensity: f32,
+}
+
+impl SeaGlassMaterial {
+    /// The light-mode preset.
+    pub const fn light() -> Self {
+        Self {
+            transmittance: 0.75,
+            edge_absorption: 0.10,
+            scattering: 0.75,
+            surface_roughness: 0.25,
+            rim_thickness: 0.15,
+            backlight_intensity: 0.25,
+        }
+    }
+
+    /// The dark-mode preset.
+    pub const fn dark() -> Self {
+        Self {
+            transmittance: 0.50,
+            edge_absorption: 0.20,
+            scattering: 0.75,
+            surface_roughness: 0.25,
+            rim_thickness: 0.15,
+            backlight_intensity: 0.25,
+        }
+    }
+
+    /// Resolve the preset for the active light or dark theme.
+    pub const fn for_dark(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+}
+
 /// Shape density for borders and corners.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Shape {
@@ -151,6 +208,9 @@ pub struct Tokens {
 
     /// Dark frost, the tooltip's material: a dark tint with light text.
     pub dark_frost: MaterialToken,
+
+    /// Shared sea-glass optics for every translucent surface in the active theme.
+    pub sea_glass: SeaGlassMaterial,
     pub focus: FocusToken,
     pub selection: SelectionToken,
     pub fallbacks: Fallbacks,
@@ -560,6 +620,7 @@ impl Tokens {
         } else {
             frost_tint.with_opacity(frost.see_through_opacity.min(frost_opacity))
         };
+        let sea_glass = SeaGlassMaterial::for_dark(preferences.dark);
 
         Self {
             ambient: MaterialToken {
@@ -604,6 +665,7 @@ impl Tokens {
                 border: Some(dark_frost.rim.dark),
                 text: colors.ink_inverse,
             },
+            sea_glass,
             focus: FocusToken {
                 color: focus_color,
                 ring: focus_color.with_opacity(controls.focus.opacity),
@@ -840,6 +902,43 @@ mod tests {
 
     fn test_tokens() -> Tokens {
         Tokens::new(Meniscus::default(), supported())
+    }
+
+    #[test]
+    fn test_theme_tokens_sea_glass_material_light_and_dark_presets() -> Result<()> {
+        // -- Setup & Fixtures
+        let light = SeaGlassMaterial::light();
+        let dark = SeaGlassMaterial::dark();
+        let light_tokens = test_tokens();
+        let dark_tokens = Tokens::new(
+            Meniscus::default(),
+            Preferences {
+                dark: true,
+                ..supported()
+            },
+        );
+
+        // -- Exec & Check
+        assert_eq!(light.transmittance, 0.75);
+        assert_eq!(light.edge_absorption, 0.10);
+        assert_eq!(light.scattering, 0.75);
+        assert_eq!(light.surface_roughness, 0.25);
+        assert_eq!(light.rim_thickness, 0.15);
+        assert_eq!(light.backlight_intensity, 0.25);
+        assert_eq!(dark.transmittance, 0.50);
+        assert_eq!(dark.edge_absorption, 0.20);
+        assert_eq!(dark.scattering, 0.75);
+        assert_eq!(dark.surface_roughness, 0.25);
+        assert_eq!(dark.rim_thickness, 0.15);
+        assert_eq!(dark.backlight_intensity, 0.25);
+        assert_eq!(SeaGlassMaterial::for_dark(false), light);
+        assert_eq!(SeaGlassMaterial::for_dark(true), dark);
+        assert_eq!(light_tokens.sea_glass, light);
+        assert_eq!(dark_tokens.sea_glass, dark);
+        assert_eq!(light_tokens.sea_glass, SeaGlassMaterial::for_dark(false));
+        assert_eq!(dark_tokens.sea_glass, SeaGlassMaterial::for_dark(true));
+
+        Ok(())
     }
 
     #[test]

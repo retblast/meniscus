@@ -42,7 +42,7 @@ use crate::theme::meniscus::{
     DropletFocus, FocusRing, InputFocus, Segmented, ShadowLayer, Slider, Toggle,
 };
 use crate::theme::motion::Motion;
-use crate::theme::optics::sea_glass_fill;
+use crate::theme::optics::{sea_glass_edge, sea_glass_fill};
 use crate::theme::tokens::FocusToken;
 use crate::theme::{Color, ControlState, CubicBezier, MaterialType, Tokens};
 
@@ -601,9 +601,9 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
     let high_contrast = prefs.high_contrast;
     let solid_fallback = tokens.uses_solid_fallbacks();
     let accent = tokens.accent;
+    let material = tokens.sea_glass;
     let field_color = tokens.paper.background.mix(accent, 0.10);
-    let center = field_color.with_opacity(crate::theme::Opacity::from_percent(82));
-    let center_rgba = to_rgba(center);
+    let center_rgba = to_rgba(field_color);
     let field_surface = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -627,7 +627,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
                 radius,
                 center_rgba,
                 [0.30, 0.10],
-                0.12,
+                &material,
                 solid_fallback,
             );
         },
@@ -831,6 +831,7 @@ fn sea_glass_row_layer(
 ) -> Stateful<Div> {
     let prefs = tokens.preferences();
     let accent = to_rgba(tokens.accent);
+    let material = tokens.sea_glass;
     let motion = tokens.motion;
     let duration = if prefs.reduced_motion {
         Duration::ZERO
@@ -841,9 +842,13 @@ fn sea_glass_row_layer(
     let solid_hover = to_rgba(tokens.fallbacks.utility);
     let solid_selected = to_rgba(tokens.selection.fill);
     let edge_color = to_rgba(tokens.fallbacks.edge);
-    let selected_face = crate::theme::pebble::face(ControlState::Selected, accent);
-    let hover_base = crate::theme::pebble::tint(rgba(0xe8f1f68c), accent, 0.14);
-    let press_base = crate::theme::pebble::tint(rgba(0xdcebf4bf), accent, 0.22);
+    let selected_face = crate::theme::pebble::face(ControlState::Selected, tokens);
+    let hover_base = crate::theme::pebble::tint(to_rgba(tokens.utility.background), accent, 0.14);
+    let press_fill = ControlState::Pressed.fill(tokens.utility.background, tokens.accent);
+    let press_base = crate::theme::pebble::tint(to_rgba(press_fill), accent, 0.22);
+    let row_edge = sea_glass_edge(to_rgba(tokens.hairline), &material);
+    let sheen_alpha = (material.backlight_intensity * 1.8).clamp(0., 1.);
+    let press_edge_alpha = (material.backlight_intensity * 2.4).clamp(0., 1.);
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
@@ -903,17 +908,20 @@ fn sea_glass_row_layer(
                     a: c.a * hover_alpha,
                     ..c
                 };
-                let top = fade(sea_glass_fill(hover_base, 0.0));
-                let bottom = fade(sea_glass_fill(hover_base, 1.0));
+                let top = fade(sea_glass_fill(hover_base, 0.0, &material));
+                let bottom = fade(sea_glass_fill(hover_base, 1.0, &material));
                 window.paint_quad(
                     gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corner),
                 );
                 window.paint_quad(
-                    outline(bounds, fade(rgba(0x18324714)), BorderStyle::Solid)
-                        .corner_radii(corner),
+                    outline(bounds, fade(row_edge), BorderStyle::Solid).corner_radii(corner),
                 );
                 let sheen = BoxShadow {
-                    color: fade(rgba(0xffffff73)).into(),
+                    color: fade(Rgba {
+                        a: sheen_alpha,
+                        ..rgb(0xffffff)
+                    })
+                    .into(),
                     offset: point(px(0.), px(1.)),
                     blur_radius: px(0.),
                     spread_radius: px(0.),
@@ -926,14 +934,21 @@ fn sea_glass_row_layer(
                     a: c.a * active,
                     ..c
                 };
-                let top = fade(sea_glass_fill(press_base, 0.0));
-                let bottom = fade(sea_glass_fill(press_base, 1.0));
+                let top = fade(sea_glass_fill(press_base, 0.0, &material));
+                let bottom = fade(sea_glass_fill(press_base, 1.0, &material));
                 window.paint_quad(
                     gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corner),
                 );
                 window.paint_quad(
-                    outline(bounds, fade(rgba(0xffffff99)), BorderStyle::Solid)
-                        .corner_radii(corner),
+                    outline(
+                        bounds,
+                        fade(Rgba {
+                            a: press_edge_alpha,
+                            ..rgb(0xffffff)
+                        }),
+                        BorderStyle::Solid,
+                    )
+                    .corner_radii(corner),
                 );
             }
         },
@@ -1677,6 +1692,7 @@ impl Pressure {
         };
         let visual = panel;
         let solid_fallback = tokens.uses_solid_fallbacks();
+        let material = tokens.sea_glass;
         canvas(
             move |bounds, window, _| {
                 window.with_global_id("press-depth".into(), |id, window| {
@@ -1769,7 +1785,7 @@ impl Pressure {
                         radius,
                         thumb.fill,
                         [0.30, 0.10],
-                        0.20,
+                        &material,
                         solid_fallback,
                     );
                     if thumb.edge.a > 0. {
