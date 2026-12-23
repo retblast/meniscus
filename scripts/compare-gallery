@@ -131,6 +131,7 @@ def compare(out, page, scale=1.0):
             "overlay-toast",
             "overlay-dock",
             "overlay-panel",
+            "overlay-calendar",
         },
         "Panels": {"panel-controls", "panel-stage"},
     }

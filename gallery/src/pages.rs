@@ -657,13 +657,36 @@ impl Gallery {
         let desired = size(px(340.), px(96.));
         let placement =
             panel::PopoverPlacement::new(button, output, desired, panel::shadow_room(tokens));
-        let request = panel::PanelRequest::from_placement(
+        let base_request = panel::PanelRequest::from_placement(
             &placement,
             button,
             output,
             f32::from(self.demo.panel_emerge) / 100.,
             tokens.preferences().reduced_motion,
         );
+        let surface = placement.surface;
+        let request = base_request.with_backdrop(Some(panel::RefractionBackdrop {
+            wallpaper: self.wallpaper.clone(),
+            wallpaper_size: [32, 32],
+            fit: meniscus_ui::theme::WallpaperFit::Fill,
+            output: [
+                f32::from(output.width) as i32,
+                f32::from(output.height) as i32,
+            ],
+            surface: meniscus_ui::theme::Area::new(
+                f32::from(surface.left()) as i32,
+                f32::from(surface.top()) as i32,
+                f32::from(surface.size.width) as i32,
+                f32::from(surface.size.height) as i32,
+            ),
+            sample: meniscus_ui::theme::Area::new(
+                0,
+                0,
+                f32::from(output.width) as i32,
+                f32::from(output.height) as i32,
+            ),
+            occlusions: Vec::new(),
+        }));
         let visuals = panel::resolve_panel(&request, tokens);
         let region_text = format!(
             "surface {}×{} · blur {}×{} · input {}×{}",
@@ -709,6 +732,44 @@ impl Gallery {
                     .child(rendered),
             );
 
+        let today =
+            calendar::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap_or(calendar::NaiveDate::MIN);
+        let agenda = calendar::AgendaState::Ready(vec![
+            calendar::CalendarEvent {
+                title: "Harbour planning".into(),
+                uid: "harbour".into(),
+                start: "2026-12-22 09:00".into(),
+                all_day: false,
+            },
+            calendar::CalendarEvent {
+                title: "Winter holiday".into(),
+                uid: "holiday".into(),
+                start: "2026-12-25".into(),
+                all_day: true,
+            },
+        ]);
+        let calendar_entity = cx.weak_entity();
+        let calendar_page = calendar::calendar_page(
+            &self.calendar,
+            today,
+            &agenda,
+            tokens,
+            move |months, _window, cx| {
+                let _ = calendar_entity.update(cx, |this, cx| {
+                    this.calendar.move_month(months, today);
+                    cx.notify();
+                });
+            },
+        );
+        let calendar_wrap = div()
+            .w_full()
+            .h(px(420.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(calendar_page);
+
         probe
             .group(
                 stack(),
@@ -720,6 +781,7 @@ impl Gallery {
                     "overlay-toast",
                     "overlay-dock",
                     "overlay-panel",
+                    "overlay-calendar",
                 ],
             )
             .child(controls_row)
@@ -729,6 +791,7 @@ impl Gallery {
             .child(toast_wrap)
             .child(dock_row)
             .child(panel_stage)
+            .child(calendar_wrap)
     }
 
     pub(super) fn panels_page(

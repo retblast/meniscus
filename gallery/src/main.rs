@@ -3,8 +3,8 @@ use gpui::{prelude::*, *};
 use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    controls, dock, fonts, icons, materials, osd, panel, pebble, row as row_component, tab,
-    text_input,
+    calendar, controls, dock, fonts, icons, materials, osd, panel, pebble, row as row_component,
+    tab, text_input,
     theme::{Preferences, Tokens},
     toast, tooltip,
 };
@@ -81,6 +81,24 @@ struct Gallery {
     next_tab_id: usize,
     panel_renderer: Rc<RefCell<panel::PanelRenderer>>,
     osd_renderers: RefCell<Vec<osd::PillRenderer>>,
+    calendar: calendar::CalendarState,
+    wallpaper: std::sync::Arc<RenderImage>,
+}
+
+fn synthetic_wallpaper() -> std::sync::Arc<RenderImage> {
+    let (width, height) = (32_u32, 32_u32);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let blue = 170 + ((x + y) % 48) as u8;
+            let green = 135 + ((x * 2 + y) % 56) as u8;
+            let red = 105 + ((x + y * 2) % 64) as u8;
+            pixels.extend_from_slice(&[blue, green, red, 255]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(width, height, pixels)
+        .unwrap_or_else(|| image::RgbaImage::new(width, height));
+    std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
 }
 
 fn default_tabs() -> Vec<(usize, String, tab::TabPress)> {
@@ -163,6 +181,7 @@ impl Render for Gallery {
                     this.tabs = default_tabs();
                     this.active_tab = 0;
                     this.next_tab_id = 3;
+                    this.calendar = calendar::CalendarState::default();
                     this.preferences = Preferences::default();
                     this.tokens.set_preferences(this.preferences);
                     cx.notify();
@@ -306,6 +325,8 @@ fn main() {
                             osd::PillRenderer::new(),
                             osd::PillRenderer::new(),
                         ]),
+                        calendar: calendar::CalendarState::default(),
+                        wallpaper: synthetic_wallpaper(),
                     }
                 })
             });

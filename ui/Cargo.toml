@@ -11,6 +11,7 @@ meniscus-core = { path = "../core" }
 gpui = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58" }
 gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58", features = ["wayland"] }
 accesskit = "=0.24.1"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 log = "=0.4.35"
 

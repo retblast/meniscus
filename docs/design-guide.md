@@ -133,7 +133,7 @@ A future theme slots in by replacing the asset namespace, `IconName::path` and `
 
 ### Text input and emoji pipeline
 
-`text_input::InputState` owns single-line editing: printable characters, Space, Backspace (key or `text_input::Backspace` action), `Ctrl+V` with newlines stripped, `Ctrl+U`, control-character rejection, placeholder, masked mode, value getters/setters and `InputEvent::Change`. Pair `text_input::Input` with `controls::field` for the field chrome. The caret uses the `controls.text_cursor` token (`#183247` by default), not a literal renderer colour.
+`text_input::InputState` owns single-line editing: printable characters, Space, Backspace (key or `text_input::Backspace` action), `Ctrl+V` with newlines stripped, `Ctrl+U`, control-character rejection, placeholder, masked mode, value getters/setters and `InputEvent::Change`. Pair `text_input::Input` with `controls::field` for the field chrome. The caret uses the `controls.text_cursor` token (`#183247` by default), not a literal renderer colour. While focused it blinks at 530 ms; an empty focused field draws the caret before the placeholder. Clicking the input focuses it directly.
 
 Emoji font reconstruction moved to `meniscus_ui::fonts`:
 
@@ -164,6 +164,8 @@ Use `row::Row` for every selectable row/list item. It composes `ghost_face_proje
 
 The host still owns layer-surface creation, Hyprland output routing, worker threads for popup blur/refraction surfaces and surface lifecycle. `frost_panel` and `pressable_frost_panel` remain the simple in-window cards on the same emerge fill and press physics.
 
+The panel edge glint/refraction is drawn only when the host supplies a `RefractionBackdrop` (the wallpaper image handle, fitted output/sample region and occlusions). The gallery passes `None`, so it shows tint, shadow, rim light and emerge geometry without refraction. Global cursor light and compositor-level edge refraction for real windows belong to `rcomp`; the host/compositor supplies or draws that layer.
+
 ### Backdrop policy
 
 `meniscus_core::theme::backdrop` holds the pure policy: `Area`, `WallpaperFit` placement, `measure_backdrop`, `BackdropPolicy`, `select_backdrop`, and `Backdrop::from_colors`/`Surface::readable_tint`. The host supplies sampled pixels/regions and the surface list; wallpaper decoding, output routing and service wiring stay in the consumer. Unknown or obstructed surfaces use the assumed black-to-white range; proven wallpaper-only surfaces use the measured range, widened by `BlurTone` when configured.
@@ -176,6 +178,10 @@ The host still owns layer-surface creation, Hyprland output routing, worker thre
 - `dock::DockTile`, `DockSurface`, `dock_palette`: icon tile, running dot (3:1 checked), hover/press, active state and tooltip trigger. The application owns the dock list, activation, pinning, edge reveal and compositor integration.
 
 All four expose presenters/state plus visuals and never create layer surfaces.
+
+### Month-grid calendar
+
+`meniscus_ui::calendar` owns the reusable month grid: `CalendarState`, `CalendarLocale` (including `parse` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list` and `calendar_page`. The application supplies the current date, localized locale read, `AgendaState`/`CalendarEvent` data from its agenda reader (for example `khal`) and the callbacks that call `CalendarState::move_month`. The gallery Overlays page shows a sample month and agenda.
 
 ### Appearance client
 

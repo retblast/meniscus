@@ -11,12 +11,17 @@
 //! `Ctrl+U` clear. Control characters are rejected. Masked mode renders one
 //! dot per character.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Render, SharedString, Window, actions, div, prelude::*, px,
+    KeyDownEvent, MouseButton, Render, SharedString, Task, Window, actions, div, prelude::*, px,
 };
 
 use crate::theme::{Color, Tokens, materials};
+
+/// How long each blink phase stays visible or hidden while focused.
+const BLINK_PERIOD: Duration = Duration::from_millis(530);
 
 actions!(meniscus_input, [Backspace]);
 
@@ -33,6 +38,9 @@ pub struct InputState {
     placeholder: SharedString,
     masked: bool,
     cursor_color: Color,
+    blink_visible: bool,
+    blink_active: bool,
+    blink_task: Option<Task<()>>,
     focus_handle: FocusHandle,
 }
 
@@ -52,8 +60,49 @@ impl InputState {
             placeholder: SharedString::default(),
             masked: false,
             cursor_color: Tokens::default().controls.text_cursor,
+            blink_visible: true,
+            blink_active: false,
+            blink_task: None,
             focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
         }
+    }
+
+    fn wake_cursor(&mut self) {
+        self.blink_visible = true;
+    }
+
+    fn start_blink(&mut self, cx: &mut Context<Self>) {
+        if self.blink_active {
+            return;
+        }
+        self.blink_active = true;
+        self.blink_visible = true;
+        let weak = cx.weak_entity();
+        let executor = cx.background_executor().clone();
+        self.blink_task = Some(cx.spawn(async move |_, cx| {
+            loop {
+                executor.timer(BLINK_PERIOD).await;
+                let keep = weak
+                    .update(cx, |state, cx| {
+                        if !state.blink_active {
+                            return false;
+                        }
+                        state.blink_visible = !state.blink_visible;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn stop_blink(&mut self) {
+        self.blink_active = false;
+        self.blink_visible = true;
+        self.blink_task = None;
     }
 
     /// Sets the initial text value.
@@ -92,6 +141,7 @@ impl InputState {
         let text = single_line(text.as_ref());
         if !text.is_empty() {
             self.value.push_str(&text);
+            self.wake_cursor();
             cx.emit(InputEvent::Change);
             cx.notify();
         }
@@ -118,6 +168,7 @@ impl InputState {
         let next = single_line(&value.into());
         if self.value != next {
             self.value = next;
+            self.wake_cursor();
             cx.emit(InputEvent::Change);
             cx.notify();
         }
@@ -127,6 +178,7 @@ impl InputState {
     pub fn clear(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.value.is_empty() {
             self.value.clear();
+            self.wake_cursor();
             cx.emit(InputEvent::Change);
             cx.notify();
         }
@@ -139,6 +191,7 @@ impl InputState {
 
     fn backspace(&mut self, cx: &mut Context<Self>) {
         if self.value.pop().is_some() {
+            self.wake_cursor();
             cx.emit(InputEvent::Change);
             cx.notify();
         }
@@ -152,6 +205,7 @@ impl InputState {
                 let single = single_line(&text);
                 if !single.is_empty() {
                     self.value.push_str(&single);
+                    self.wake_cursor();
                     cx.emit(InputEvent::Change);
                     cx.notify();
                 }
@@ -162,6 +216,7 @@ impl InputState {
         if modifiers.control && key.eq_ignore_ascii_case("u") {
             if !self.value.is_empty() {
                 self.value.clear();
+                self.wake_cursor();
                 cx.emit(InputEvent::Change);
                 cx.notify();
             }
@@ -175,6 +230,7 @@ impl InputState {
             }
             "space" if plain(&modifiers) => {
                 self.value.push(' ');
+                self.wake_cursor();
                 cx.emit(InputEvent::Change);
                 cx.notify();
                 cx.stop_propagation();
@@ -185,6 +241,7 @@ impl InputState {
                     && is_printable(ch)
                 {
                     self.value.push_str(ch);
+                    self.wake_cursor();
                     cx.emit(InputEvent::Change);
                     cx.notify();
                     cx.stop_propagation();
@@ -197,19 +254,66 @@ impl InputState {
 impl Render for InputState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        if focused {
+            self.start_blink(cx);
+        } else {
+            self.stop_blink();
+        }
         let empty = self.value.is_empty();
-        let display: SharedString = if empty {
-            self.placeholder.clone()
-        } else if self.masked {
+        let display: SharedString = if self.masked {
             "•".repeat(self.value.chars().count()).into()
         } else {
             self.value.clone().into()
         };
         let cursor = materials::to_rgba(self.cursor_color);
+        let show_cursor = focused && self.blink_visible;
+        let cursor_element = || {
+            div()
+                .w(px(2.))
+                .h(px(16.))
+                .ml(px(1.))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(cursor)
+        };
+        let content = div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .when(empty && show_cursor, |row| row.child(cursor_element()))
+            .when(empty, |row| {
+                row.child(
+                    div()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .opacity(0.55)
+                        .child(self.placeholder.clone()),
+                )
+            })
+            .when(!empty, |row| {
+                row.child(
+                    div()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(display),
+                )
+            })
+            .when(!empty && show_cursor, |row| row.child(cursor_element()));
         div()
             .id(("text-input", cx.entity_id()))
             .track_focus(&self.focus_handle)
             .tab_stop(true)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.focus(window, cx);
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(|this, _: &Backspace, _window, cx| {
                 this.backspace(cx);
             }))
@@ -220,11 +324,7 @@ impl Render for InputState {
             .min_w_0()
             .h_full()
             .cursor_text()
-            .when(empty, |el| el.opacity(0.55))
-            .child(div().overflow_hidden().whitespace_nowrap().child(display))
-            .when(focused, |el| {
-                el.child(div().w(px(1.)).h(px(16.)).ml(px(1.)).bg(cursor))
-            })
+            .child(content)
     }
 }
 

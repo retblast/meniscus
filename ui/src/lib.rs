@@ -1,4 +1,5 @@
 //! GPUI components and materials for Meniscus.
+pub mod calendar;
 pub mod dock;
 pub mod fonts;
 pub mod icons;

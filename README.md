@@ -10,7 +10,7 @@ materials, interactive controls, typography resolution, and a working gallery.
 | --- | --- |
 | `core/` (`meniscus-core`) | sRGB color math, contrast floors, backdrop policy, radii, shadows, motion, tokens, preferences, `tokens.toml` manifest parsing, and NixOS policy loading. No GPUI, D-Bus, or Wayland dependency. |
 | `client/` (`meniscus-client`) | Optional `org.meniscus.Appearance1` D-Bus subscriber with retry/backoff, signal-then-snapshot ordering and generation filtering. Keeps zbus out of `meniscus-core`. |
-| `ui/` (`meniscus-ui`) | GPUI materials, controls, Lucide icons, rows, text input, River pebble buttons, panel geometry/refraction, OSD/tooltip/toast/dock presenters, focus rings, pressure handling, and Fontconfig/emoji font resolution. |
+| `ui/` (`meniscus-ui`) | GPUI materials, controls, Lucide icons, rows, text input, River pebble buttons, panel geometry/refraction, OSD/tooltip/toast/dock presenters, month-grid calendar, focus rings, pressure handling, and Fontconfig/emoji font resolution. |
 | `gallery/` (`meniscus-gallery`) | Default executable demonstrating every implemented control, material, overlay, panel region, font role, and appearance preference. |
 | `module.nix` | NixOS module exposing `programs.meniscus.reducedMotion` (writes `/etc/meniscus/policy.json` only when set). |
 | `docs/design-guide.md` | Adopted material, control, interaction, and consumer-porting rules. |

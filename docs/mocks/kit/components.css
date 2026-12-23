@@ -589,3 +589,33 @@
 .mn-dock-dot.unknown {
 	background: var(--mn-ink);
 }
+
+
+/* Month-grid calendar cells and agenda list. */
+.mn-calendar-grid {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: var(--mn-space-1, 4px);
+	font-size: 13px;
+}
+
+.mn-calendar-weekday {
+	text-align: center;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--mn-ink-2);
+}
+
+.mn-calendar-day {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: var(--mn-control-target, 30px);
+	border-radius: var(--mn-radius-min, 6px);
+}
+
+.mn-calendar-day.today {
+	background: var(--mn-selection);
+	color: var(--mn-accent-ink);
+	font-weight: 600;
+}
