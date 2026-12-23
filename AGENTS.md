@@ -72,10 +72,11 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   behavior at the tip. When merging, land dependencies first, then re-check
   the next base, head, and CI. Stop on unexpected commits or conflicts and
   inspect the new diff. Verify the resulting tree on the destination branch.
-- When opening a pull request after local checks passed on the head commit,
-  put `- [x] Verified locally (<first 7 characters of the head SHA>)` in the PR
-  body so CI skips the duplicate pull-request run. A new commit changes the
-  head SHA and runs CI again.
+- When opening a pull request after local checks pass on the head commit, put
+  `- [x] Verified locally (<first 7 characters of the head SHA>)` in the PR
+  body so CI skips the duplicate pull-request run. See "Verified locally gate"
+  under "Verification and handoff". A new commit changes the head SHA and runs
+  CI again.
 
 ## Design and behavior
 
@@ -199,6 +200,24 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
   before tagging `vX.Y.Z` and publishing a GitHub Release.
 
 ## Verification and handoff
+
+### Verified locally gate
+
+Every repository with pull-request CI must gate its check job on the PR body
+marker so a local run is not duplicated. Place one gate step before the check
+job's other steps:
+
+- Read `github.event.pull_request.body` and
+  `github.event.pull_request.head.sha`.
+- Lowercase the body and set `skip=true` only when it contains
+  `[x] verified locally (<first 7 characters of the head SHA>)`.
+- Set `skip=false` for `push` events, so a push to `main` always runs CI.
+- Run every later step of the job only when `skip != 'true'`.
+
+Copy the gate step from meniscus `.github/workflows/ci.yml` when a new
+application adds pull-request CI. Put the marker in the PR body only after the
+repository's local checks pass on that exact head commit, including any check
+the workflow skips. A new commit changes the head SHA and runs CI again.
 
 - Run a focused regression first, then formatting, strict lint, locked tests,
   and the project build. Check exit status and nonzero test counts. A skipped

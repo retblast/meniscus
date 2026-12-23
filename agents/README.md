@@ -31,5 +31,7 @@ shared note into an application repository.
 2. Add `agents/README.md` with an index table and links to project documents.
 3. Add `.github/workflows/agent-docs.yml` that calls
    `retblast/meniscus/.github/workflows/agent-docs.yml@main`.
-4. Run `scripts/check-agent-docs` from meniscus against the new repository, or
+4. Add pull-request CI with the verified locally gate described in `AGENTS.md`.
+   Copy the gate step from `.github/workflows/ci.yml`.
+5. Run `scripts/check-agent-docs` from meniscus against the new repository, or
    let the workflow check the shared layer block.
