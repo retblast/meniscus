@@ -91,6 +91,11 @@ repository.
   Check body text at 4.5:1 and meaningful marks at 3:1 over supported backdrops.
 - Show actionable errors and keep technical details in diagnostics. Do not log
   secrets, clipboard data, terminal contents or user documents.
+- Smooth scrolling is required on every scrollable surface: pages, lists, tab
+  strips, editors and custom viewports. Ease discrete wheel notches and key
+  paging through the shared motion duration and ease-out curve; precise
+  trackpad and touch input follows the device directly. Under
+  `reduced_motion`, snap immediately. Never jump the viewport on a wheel notch.
 
 ## Implementation (Rust and Nix)
 

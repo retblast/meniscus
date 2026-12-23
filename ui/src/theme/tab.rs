@@ -20,7 +20,7 @@ use gpui::{
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TAB_REVEAL_EXTENSION: f32 = 30.;
 const TAB_SCROLL_SPEED: f32 = 40.;
@@ -580,24 +580,20 @@ pub fn tab_folder_styled(
         a: accent.a * 0.14,
         ..accent
     };
-    let group_hover_bg = Rgba {
-        a: accent.a * 0.055,
-        ..accent
-    };
     let group_hover_inactive_bg = Rgba {
-        a: accent.a * 0.11,
+        a: accent.a * 0.12,
         ..accent
     };
     let inactive_tab_bg = Rgba {
-        a: accent.a * 0.045,
+        a: accent.a * 0.05625,
         ..accent
     };
     let group_inactive_bg = Rgba {
-        a: accent.a * 0.075,
+        a: accent.a * 0.09375,
         ..accent
     };
     let grouped_pane_inactive_bg = Rgba {
-        a: accent.a * 0.10,
+        a: accent.a * 0.125,
         ..accent
     };
     let active_pane_hover_bg = Rgba {
@@ -898,16 +894,15 @@ pub fn tab_folder_styled(
                     }
                 });
         }
-        let group_hover = if selected {
-            group_hover_bg
+        if selected {
+            group = group.hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK));
         } else {
-            group_hover_inactive_bg
-        };
-        group = group.hover(move |style| {
-            style
-                .bg(group_hover)
-                .text_bg(crate::theme::pebble::HOVER_MARK)
-        });
+            group = group.hover(move |style| {
+                style
+                    .bg(group_hover_inactive_bg)
+                    .text_bg(crate::theme::pebble::HOVER_MARK)
+            });
+        }
         if index == 0 {
             group = group.child(hover_probe(left_edge_hover.clone()));
         }
@@ -1044,6 +1039,7 @@ pub fn tab_folder_styled(
                 .min_w_0()
                 .min_h(tab_height)
                 .px(padding_x)
+                .rounded_t(px(ear_radius))
                 .text_color(if selected { selected_ink } else { inactive_ink })
                 .when(pane_selected, |button| {
                     button
@@ -1272,6 +1268,8 @@ pub fn tab_folder_styled(
         sheet_focus,
         tokens_depth: tokens.controls.lighting.press_offset,
         padding: project_panel_padding(tokens),
+        scroll_duration: tokens.motion.durations.small,
+        scroll_curve: tokens.motion.ease_out,
         ear_radius,
         panel_radius,
         foot_radius,
@@ -1511,6 +1509,8 @@ struct FolderTabsElement {
     sheet_focus: Rc<Cell<bool>>,
     tokens_depth: f32,
     padding: Pixels,
+    scroll_duration: Duration,
+    scroll_curve: crate::theme::CubicBezier,
     ear_radius: f32,
     panel_radius: f32,
     foot_radius: f32,
@@ -1538,6 +1538,9 @@ struct FolderTabsLayout {
 #[derive(Default)]
 struct FolderScrollState {
     offset: Pixels,
+    target: Pixels,
+    from: Pixels,
+    started: Option<Instant>,
     last_active: Option<usize>,
 }
 
@@ -1664,24 +1667,55 @@ impl Element for FolderTabsElement {
                 },
             );
         let max_scroll = (tabs_row_bounds.size.width - tabs_viewport.size.width).max(px(0.));
+        let mut scroll_animating = false;
         let scroll_offset = {
             let mut state = scroll.borrow_mut();
             state.offset = state.offset.clamp(px(0.), max_scroll);
+            state.target = state.target.clamp(px(0.), max_scroll);
             if state.last_active != Some(self.active) {
+                let initial = state.last_active.is_none();
                 if let Some(active) = tab_bounds.get(self.active) {
                     let left = active.left() - tabs_viewport.left();
                     let right = active.right() - tabs_viewport.left();
-                    if left < state.offset {
-                        state.offset = left;
-                    } else if right > state.offset + tabs_viewport.size.width {
-                        state.offset = right - tabs_viewport.size.width;
+                    let mut desired = state.target;
+                    if left < desired {
+                        desired = left;
+                    } else if right > desired + tabs_viewport.size.width {
+                        desired = right - tabs_viewport.size.width;
+                    }
+                    let desired = desired.clamp(px(0.), max_scroll);
+                    state.target = desired;
+                    if initial {
+                        state.offset = desired;
+                        state.started = None;
+                    } else if state.offset != desired {
+                        state.from = state.offset;
+                        state.started = Some(Instant::now());
                     }
                 }
                 state.last_active = Some(self.active);
-                state.offset = state.offset.clamp(px(0.), max_scroll);
+            }
+            if self.reduced_motion || self.scroll_duration.is_zero() {
+                state.offset = state.target;
+                state.started = None;
+            } else if let Some(started) = state.started {
+                let elapsed = Instant::now().duration_since(started).as_secs_f32();
+                let duration = self.scroll_duration.as_secs_f32().max(0.001);
+                let progress = (elapsed / duration).clamp(0., 1.);
+                state.offset =
+                    state.from + (state.target - state.from) * self.scroll_curve.ease(progress);
+                if progress >= 1. {
+                    state.offset = state.target;
+                    state.started = None;
+                } else {
+                    scroll_animating = true;
+                }
             }
             state.offset
         };
+        if scroll_animating {
+            window.request_animation_frame();
+        }
         let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
             let bounds = if let Some((offset, width)) = self.active_ear_inset {
                 Bounds::new(
@@ -1744,6 +1778,8 @@ impl Element for FolderTabsElement {
         let tabs_viewport = prepaint.tabs_viewport;
         let scroll = prepaint.scroll.clone();
         let max_scroll = prepaint.max_scroll;
+        let reduced_motion = self.reduced_motion;
+        let scroll_duration = self.scroll_duration;
         if max_scroll > px(0.) {
             window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Bubble || !tabs_viewport.contains(&event.position)
@@ -1759,12 +1795,26 @@ impl Element for FolderTabsElement {
                 if delta == px(0.) {
                     return;
                 }
+                let smooth = !event.delta.precise() && event.source != gpui::ScrollSource::Touch;
                 let changed = {
                     let mut state = scroll.borrow_mut();
-                    let next = (state.offset - delta).clamp(px(0.), max_scroll);
-                    let changed = next != state.offset;
-                    state.offset = next;
-                    changed
+                    if smooth && !reduced_motion && !scroll_duration.is_zero() {
+                        let next = (state.target - delta).clamp(px(0.), max_scroll);
+                        let changed = next != state.target;
+                        if changed {
+                            state.target = next;
+                            state.from = state.offset;
+                            state.started = Some(Instant::now());
+                        }
+                        changed
+                    } else {
+                        let next = (state.target - delta).clamp(px(0.), max_scroll);
+                        let changed = next != state.target || state.offset != next;
+                        state.target = next;
+                        state.offset = next;
+                        state.started = None;
+                        changed
+                    }
                 };
                 if changed {
                     cx.stop_propagation();

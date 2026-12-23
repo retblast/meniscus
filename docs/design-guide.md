@@ -138,7 +138,9 @@ Rules:
   expands only the hovered pane and animates the group's close-all chip into
   the ear. Expanded titles scroll when their text still overflows. The folder
   strip clips its tabs, fades both edges when they overflow, and scrolls
-  horizontally with a trackpad swipe or the vertical wheel. Inactive single
+  horizontally with a trackpad swipe or the vertical wheel; discrete wheel
+  notches ease through the shared smooth-scroll motion while precise trackpad
+  and touch deltas follow the device. Inactive single
   tabs use a faint accent wash, inactive grouped ears a slightly stronger wash,
   and inactive panes inside an active group a stronger wash again; the active
   group's sheet ear spans only its active pane so the selected tab reads
