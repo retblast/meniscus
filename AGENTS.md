@@ -38,6 +38,10 @@ repository.
   behavior at the tip. When merging, land dependencies first, then re-check
   the next base, head, and CI. Stop on unexpected commits or conflicts and
   inspect the new diff. Verify the resulting tree on the destination branch.
+- When opening a pull request after local checks passed on the head commit,
+  put `- [x] Verified locally (<first 7 characters of the head SHA>)` in the PR
+  body so CI skips the duplicate pull-request run. A new commit changes the
+  head SHA and runs CI again.
 
 ## Design and behavior
 

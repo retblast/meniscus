@@ -37,19 +37,16 @@ nix develop --command cargo build --locked -p meniscus-core
 
 ## Using Meniscus in another crate
 
-Cargo ignores `[patch.crates-io]` inside a dependency's workspace. Add the
-matching patch pair to every consuming workspace root until projective
-transforms and radial light live in a shared upstream GPUI repository.
+Pin the consuming application to the same `retblast/gpui` revision as
+`meniscus-ui`. Two different GPUI revisions compile two incompatible sets of
+GPUI types. The revision lives in [`ui/Cargo.toml`](ui/Cargo.toml).
 
 ```toml
 [dependencies]
 meniscus-core = { git = "https://github.com/retblast/meniscus.git", rev = "<pin>" }
 meniscus-ui = { git = "https://github.com/retblast/meniscus.git", rev = "<pin>" }
-gpui-kit = { version = "=0.9.0", default-features = false, features = ["component", "assets"] }
-
-[patch.crates-io]
-gpui-pre = { git = "https://github.com/retblast/rshell.git", rev = "1b600c7f22f9bf4f474c39cf8c1b4c48f5d43fd1" }
-gpui-pre-wgpu = { git = "https://github.com/retblast/rshell.git", rev = "1b600c7f22f9bf4f474c39cf8c1b4c48f5d43fd1" }
+gpui = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58" }
+gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58", features = ["wayland"] }
 ```
 
 Minimal token and control usage:

@@ -515,16 +515,13 @@ checks separately. A workflow file alone is not evidence that a check passed.
 1. Inventory the dependency graph and the actual APIs used in both applications.
    The extraction used GPUI Kit 0.9.0 and GPUI pre 0.3.11. Both applications
    started with local patches. They differ in rendering and accessibility.
-2. Keep the renderer and GPU backend on the same revision. The root manifest
-   currently pins both to the rshell revision that includes projective transforms
-   and radial light. Evaluate moving from `gpui-pre` / `gpui-kit` to the
-   official standalone [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
-   (Apache 2.0) and isolating those two patches in a dedicated fork. Verify the
+2. Keep the renderer and GPU backend on the same revision. Meniscus now pins
+   [`retblast/gpui`](https://github.com/retblast/gpui) directly, with the
+   projective transforms and radial light patches in that fork. Verify the
    Nix output hash whenever that source changes.
-3. Build a fresh external crate against the intended release. A dependency's
-   workspace patch is ignored by a consuming Cargo root. Give the consumer an
-   explicit compatible patch pair or move the patches to a shared source.
-   Check the graph for duplicate GPUI types and compile a real control.
+3. Build a fresh external crate against the intended release. Pin the same
+   `retblast/gpui` revision as `meniscus-ui`. Check the graph for duplicate
+   GPUI types and compile a real control.
 4. Review which types are truly public. Keep stable constructors for common
    cases, explicit escape hatches for composition and private renderer details.
    Define behavior for invalid tokens, missing providers and unsupported
