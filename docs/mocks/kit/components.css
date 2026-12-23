@@ -165,16 +165,18 @@
 .mn-tabs {
 	display: flex;
 	align-items: center;
-	gap: var(--mn-space-1, 4px);
-	padding: 0;
+	gap: 2px;
+	padding: 4px;
 	border-radius: 999px;
-	background: transparent;
+	background: rgba(35, 59, 76, 0.082);
 }
 
 .mn-tabs > button {
 	flex: 1;
 	min-height: var(--mn-control-target, 30px);
+	padding: 0 var(--mn-space-6, 14px);
 	border-radius: 999px;
+	font-weight: 600;
 }
 
 /* Recessed sea-glass input well (denser center for crisp text, translucent rim). */

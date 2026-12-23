@@ -276,6 +276,8 @@ pub struct TabFolderEntry {
     pub close_label: SharedString,
     pub panes: Vec<TabPane>,
     pub active_pane: usize,
+    pub reveal: Option<GroupedTabReveal>,
+    pub on_reveal_change: Option<GroupedNotifyHandler>,
 }
 
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
@@ -378,6 +380,10 @@ pub fn tab_item_styled(
         SurfaceTag::Frost
     };
     let selected_bg = to_rgba(style.selected_face);
+    let hover_bg = Rgba {
+        a: selected_ink.a * 0.14,
+        ..selected_ink
+    };
     let mut tab = div()
         .id(ElementId::from(tab_id))
         .role(Role::Tab)
@@ -414,7 +420,7 @@ pub fn tab_item_styled(
         .focusable()
         .tab_index(0)
         .when(!selected, |tab| {
-            tab.hover(move |style| style.text_color(selected_ink))
+            tab.hover(move |style| style.bg(hover_bg).text_color(selected_ink))
         })
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -441,6 +447,7 @@ pub fn tab_item_styled(
                 .min_w(px(close_size))
                 .min_h(px(close_size))
                 .rounded(px(close_radius))
+                .text_bg(gpui::transparent_black())
                 .hover(move |style| style.bg(close_hover_bg))
                 .focusable()
                 .tab_index(0)
@@ -458,7 +465,7 @@ pub fn tab_item_styled(
         tab = tab.child(close);
     }
 
-    let tab = focus_ring(tab, radius, tokens);
+    let tab = tab_focus_ring(tab, radius, tokens);
     projected_content(
         tab,
         (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
@@ -550,6 +557,10 @@ pub fn tab_folder_styled(
     let close_glyph = style.close_glyph.clone();
     let close_radius = style.close_radius;
     let selected_ink = to_rgba(style.selected_ink);
+    let hover_bg = Rgba {
+        a: selected_ink.a * 0.14,
+        ..selected_ink
+    };
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(style.inactive_face);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -578,6 +589,7 @@ pub fn tab_folder_styled(
                 .min_w(px(close_size))
                 .min_h(px(close_size))
                 .rounded(px(close_radius))
+                .text_bg(gpui::transparent_black())
                 .hover(move |style| style.bg(close_hover_bg))
                 .focusable()
                 .tab_index(0)
@@ -606,6 +618,8 @@ pub fn tab_folder_styled(
             close_label: entry_close_label,
             panes,
             active_pane,
+            reveal,
+            on_reveal_change,
         } = entry;
         if panes.is_empty() {
             let close_id = SharedString::from(format!("{entry_id}-close"));
@@ -641,7 +655,7 @@ pub fn tab_folder_styled(
                                 .border_r_1()
                                 .border_color(inactive_edge)
                         })
-                        .hover(move |style| style.text_color(selected_ink))
+                        .hover(move |style| style.bg(hover_bg).text_color(selected_ink))
                 })
                 .capture_any_mouse_down(|_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -674,7 +688,7 @@ pub fn tab_folder_styled(
                 let (depth, tilt) = panel_press_params(tokens);
                 let padding = px(tokens.controls.lighting.press_offset + 2.);
                 let wrapped = projected_content(
-                    focus_ring(tab, ear_radius, tokens),
+                    tab_focus_ring(tab, ear_radius, tokens),
                     (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                         pose: Box::new(move || pose_progress.get()),
                         depth,
@@ -691,6 +705,11 @@ pub fn tab_folder_styled(
         let active_pane = active_pane.min(panes.len().saturating_sub(1));
         let pane_count = panes.len();
         let group_focus = Rc::new(Cell::new(false));
+        let close_reveal = reveal.as_ref().and_then(|reveal| {
+            entry_on_close
+                .is_some()
+                .then(|| reveal.width(&entry_id, style.close_size + style.gap))
+        });
         let mut group = div()
             .id(ElementId::from(entry_id.clone()))
             .role(Role::TabList)
@@ -700,9 +719,26 @@ pub fn tab_folder_styled(
             .items_center()
             .min_h(tab_height)
             .rounded_t(px(ear_radius))
+            .overflow_hidden()
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
             });
+        if let Some(reveal) = reveal.clone() {
+            let notify = on_reveal_change.clone();
+            let hovered_id = entry_id.clone();
+            group = group.on_hover(move |hover, window, cx| {
+                let changed = if *hover {
+                    reveal.hover_group(Some(hovered_id.clone()))
+                } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
+                    reveal.hover_group(None)
+                } else {
+                    false
+                };
+                if changed && let Some(notify) = &notify {
+                    notify(window, cx);
+                }
+            });
+        }
         if !selected && inactive_face.a > 0. {
             group = group
                 .bg(inactive_face)
@@ -765,11 +801,14 @@ pub fn tab_folder_styled(
                 .min_w_0()
                 .min_h(tab_height)
                 .px(padding_x)
+                .rounded_t(px(ear_radius))
                 .text_color(if selected { selected_ink } else { inactive_ink })
                 .when(pane_selected, |button| {
                     button.font_weight(FontWeight::SEMIBOLD)
                 })
-                .hover(move |style| style.text_color(selected_ink))
+                .when(!pane_selected, |button| {
+                    button.hover(move |style| style.bg(hover_bg).text_color(selected_ink))
+                })
                 .focusable()
                 .tab_index(0)
                 .capture_any_mouse_down(|_, _, cx| {
@@ -780,12 +819,47 @@ pub fn tab_folder_styled(
             if let Some(on_close) = pane.on_close {
                 pane_button = pane_button.child(build_close(on_close, close_id, pane.close_label));
             }
+            if let Some(reveal) = reveal.clone() {
+                let notify = on_reveal_change.clone();
+                let pane_hover_id = pane.id.clone();
+                pane_button = pane_button.on_hover(move |hover, window, cx| {
+                    let changed = if *hover {
+                        reveal.hover_pane(Some(pane_hover_id.clone()))
+                    } else if reveal.hovered_pane().as_ref() == Some(&pane_hover_id) {
+                        reveal.hover_pane(None)
+                    } else {
+                        false
+                    };
+                    if changed && let Some(notify) = &notify {
+                        notify(window, cx);
+                    }
+                });
+            }
             if selected {
                 pane_button = attach_focus(pane_button, sheet_focus.clone());
             } else {
                 pane_button = attach_focus(pane_button, group_focus.clone());
             }
             pane_elements.push(pane_button.into_any_element());
+        }
+        if let (Some(on_close), Some(width)) = (entry_on_close, close_reveal)
+            && width > 0.5
+        {
+            let close_group = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .w(px(width))
+                .h_full()
+                .pr(px(style.gap))
+                .overflow_hidden()
+                .child(build_close(
+                    on_close,
+                    SharedString::from(format!("{entry_id}-close-group")),
+                    entry_close_label,
+                ));
+            pane_elements.push(close_group.into_any_element());
         }
         if selected {
             group = shared_pressure.track_where(group, false, |_, _, cx| {
@@ -796,10 +870,9 @@ pub fn tab_folder_styled(
             }
             strip_tabs.push(group.into_any_element());
         } else {
-            let inset = tokens.focus.gap + tokens.focus.width;
             let focus_color = to_rgba(tokens.focus.ring);
             let focus_width = tokens.focus.width;
-            let ring_radius = ear_radius + inset;
+            let ring_radius = ear_radius;
             let group_ring = canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
@@ -825,10 +898,7 @@ pub fn tab_folder_styled(
                 },
             )
             .absolute()
-            .top(px(-inset))
-            .bottom(px(-inset))
-            .left(px(-inset))
-            .right(px(-inset));
+            .inset_0();
             let local_pressure = Pressure::projective(tokens);
             let local_press = Rc::new(Cell::new(PressVisual::default()));
             let pose_progress = local_press.clone();
@@ -921,10 +991,42 @@ pub fn tab_folder_styled(
         } else {
             SurfaceTag::Frost
         },
-        focus_gap: tokens.focus.gap,
         focus_width: tokens.focus.width,
         focus_color: to_rgba(tokens.focus.ring),
     }
+}
+
+fn tab_focus_ring(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
+    let width = tokens.focus.width;
+    let color = to_rgba(tokens.focus.ring);
+    control
+        .focus_visible(|style| style.text_bg(FOCUS_MARK))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    if window.text_style().background_color != Some(FOCUS_MARK) {
+                        return;
+                    }
+                    let corners = Corners {
+                        top_left: px(radius).min(bounds.size.width / 2.),
+                        top_right: px(radius).min(bounds.size.width / 2.),
+                        bottom_right: px(0.),
+                        bottom_left: px(0.),
+                    };
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        corners,
+                        gpui::transparent_black(),
+                        px(width),
+                        color,
+                        BorderStyle::default(),
+                    ));
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 fn attach_focus(control: Stateful<Div>, flag: Rc<Cell<bool>>) -> Stateful<Div> {
@@ -970,7 +1072,6 @@ struct FolderTabsElement {
     reduced_motion: bool,
     preferences: Preferences,
     surface_tag: SurfaceTag,
-    focus_gap: f32,
     focus_width: f32,
     focus_color: Rgba,
 }
@@ -1113,7 +1214,6 @@ impl Element for FolderTabsElement {
         let tokens_depth = self.tokens_depth;
         let preferences = self.preferences;
         let surface_tag = self.surface_tag;
-        let focus_gap = self.focus_gap;
         let focus_width = self.focus_width;
         let focus_color = self.focus_color;
         self.sheet_focus.set(false);
@@ -1213,8 +1313,8 @@ impl Element for FolderTabsElement {
             self.shade.paint(window, cx);
 
             if self.sheet_focus.get() {
-                let offset = focus_gap + focus_width * 0.5;
-                let ring_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, -offset)
+                let offset = focus_width * 0.5;
+                let ring_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, offset)
                     .into_iter()
                     .map(|[x, y]| point(px(x), px(y)))
                     .collect();

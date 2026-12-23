@@ -52,13 +52,14 @@ Rules:
 - Dark frost follows the active accent with a stronger accent share than
   glass and frost (20% more than the base accent mix), with a translucent 72%
   floor raised only when light text needs it.
-- Text fields use an accent-tinted radial sea-glass fill: denser at the centre
-  for text readability and thinner toward the rounded rim, with the same
-  solid fallback when blur is unavailable.
+- Text fields use an accent-tinted sea-glass field fill at 82% opacity across
+  the full inner width, inset 3 px on all sides inside a thinner translucent
+  rim, with the same solid fallback when blur is unavailable.
 - Toggle switches reuse the slider's liquid accent fill and spring pulse when
-  toggled; segmented choices share the pebble button's exact pill radius,
-  padding, matte sea-glass hover/press faces and selected stone with the same
-  white rim.
+  toggled; segmented choices are a vector of pebble buttons inside the restored
+  track, sharing the exact pill radius, padding, hover/press faces and selected
+  stone, with a smooth top-to-bottom gradient edge in a slightly darker
+  shade of the fill instead of a white rim.
 - **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
   tabs, OSD, tooltips and toast cards only draw translucent fills when the host
   reported `BlurCapability::Supported` and no preference disables blur. Unknown
@@ -76,7 +77,7 @@ Rules:
 | Filled action | Primary, neutral, and destructive pebble actions | `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone` | Buttons, footer |
 | Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
-| Segmented group | Small exclusive view or mode switch | `controls::segmented` (matte sea-glass hover & sliding pill) | Header nav |
+| Segmented group | Small exclusive view or mode switch | `controls::segmented` (vector of pebble buttons in a track) | Header nav |
 | Toggle / switch | Persistent boolean preference | `toggle::row`, `controls::switch`, `controls::toggled` | Appearance |
 | Text input | Single-line editable input with real focus, Backspace, paste, clear and mask | `text_input::InputState`, `text_input::Input`, `controls::field` | Inputs |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `slider::slider`, `slider::ranged_slider` | Inputs |
@@ -124,32 +125,40 @@ Rules:
   any remaining overflow scrolls far enough to include the final glyph. The
   gallery Tabs page uses the unified folder sheet and includes a grouped pane
   ear, so folder and group behavior share one `TabStyle` and one press plane.
-  The old rterm local `Layout::grouped`, `Reveal`, `scroll_offset` and
-  title-width calculations are no longer needed.
+  Folder entries can also carry a `GroupedTabReveal`; hovering a grouped ear
+  while Alt is held animates its close-all control into the ear. The old rterm
+  local `Layout::grouped`, `Reveal`, `scroll_offset` and title-width
+  calculations are no longer needed.
 - **Unified folder sheet:** The active tab ear and content panel share one
   continuous `folder_outline` polygon, outer border, drop shadow, and projective
   press layer, so pressing either the ear or empty panel space moves the entire
   sheet around one pivot with no seam split. Tabs use paper-tab styling, never
   pebble-button fills: the active ear is part of the sheet polygon, inactive
   ears stay optically clear unless `TabStyle::inactive_face` is set, and hover
-  tints their label, icon and close glyph toward `selected_ink`. Keyboard focus
-  on the active ear draws one ring around the whole ear-plus-panel contour; a
-  grouped ear paints the same contour and a group-level ring when inactive.
+  tints their label, icon and close glyph toward `selected_ink` over a flat
+  accent wash clipped to the tab ear shape. Keyboard focus on the active ear
+  draws one inset ring right on the ear-plus-panel contour; inactive ears and
+  grouped ears use the same inset contour, and a focused tab never outlines its
+  close button. A grouped ear keeps per-pane hover washes so an unselected pane
+  inside the selected ear still reads as hovered.
 - **Close isolation:** When `on_close` is provided, the inner close control gets
   its own `Role::Button`, accessible label and stable id (`"{tab_id}-close"`).
   It blocks the sheet press with `block_panel_press` and stops propagation on
   left `mouse_down` and `click`, so closing never selects or depresses the
   sheet.
 - **Accessibility & motion:** Tabs set `Role::Tab`, `aria_label`,
-  `aria_toggled`, `focusable`, `tab_index(0)`, and `controls::focus_ring`.
-  Projective warping is skipped when `reduced_motion` or `high_contrast` is
-  enabled while keeping layout and hit targets unchanged. Idle frames are not
-  requested; marquee and reveal frames only run while active.
+  `aria_toggled`, `focusable`, `tab_index(0)`, and an inset focus contour on
+  the tab ear or whole folder sheet; close controls keep their own
+  `controls::focus_ring` and never inherit the tab's ring. Projective warping
+  is skipped when `reduced_motion` or `high_contrast` is enabled while keeping
+  layout and hit targets unchanged. Idle frames are not requested; marquee and
+  reveal frames only run while active.
 
 ### Sea-glass rows and switchers
-- `controls::segmented` uses matte sea-glass hover/press faces on unselected
-  choices and a sea-glass vertical gradient with a white rim on the sliding
-  selected pill.
+- `controls::segmented` renders a vector of pebble buttons inside one tinted
+  track with rounded pill ends. Each choice uses the shared pebble face,
+  pointer light, projective press physics, selected stone and darker
+  fill-coloured edge; the chosen label uses accent ink.
 - `row::Row` and `toggle::row` use a calm sea-glass row painter (clear at rest, light mineral film with a hairline edge
   and top sheen on hover, subtle deepened face on press, and settled matte
   sea-glass stone when selected). Avoid interpolating from transparent black or
@@ -292,7 +301,8 @@ Use `row::Row` for every selectable row/list item. It composes the shared projec
   fit-content tile. `Row::stacked(true)` puts secondary text under the primary
   label for shortcut tiles. Full-width single-line rows remain the default.
 - **Gallery coverage:** The Panels page shows resting, hover, selected,
-  focused, disabled and pressed rows, plus fit-content stacked shortcut tiles.
+  focused, disabled and pressed rows, plus fit-content stacked shortcut tiles
+  with balanced vertical padding and compact key-combo text.
   Every non-disabled row and shortcut tile is interactive, so pressing one
   tilts the control and blocks the surrounding panel press.
 
@@ -366,13 +376,13 @@ The panel edge glint/refraction is drawn only when the host supplies a `Refracti
   );
   // Wrong: reimplementing card layout or opening a window inside Meniscus.
   ```
-- `dock::DockTile`, `DockSurface`, `dock_palette`: icon tile, running dot (3:1 checked), hover/press, active state and tooltip trigger. The application owns the dock list, activation, pinning, edge reveal and compositor integration.
+- `dock::DockTile`, `DockSurface`, `dock_palette`: icon tile using the shared sea-glass pebble control, running dot (3:1 checked), hover/press, active state and tooltip trigger. The application owns the dock list, activation, pinning, edge reveal and compositor integration.
 
 All four expose presenters/state plus visuals and never create layer surfaces.
 
 ### Month-grid calendar
 
-`meniscus_ui::calendar` owns the reusable month grid, locale lookup and default agenda adapter: `CalendarState`, `CalendarLocale` (`parse` and bounded `read` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list`, `calendar_page`, `parse_khal_agenda`, `read_khal_agenda` and `AgendaState::read_khal`. Applications supply the current clock/date and can use the built-in `khal` reader or provide their own `AgendaState`/`CalendarEvent` data. The gallery Overlays page shows a sample month and agenda.
+`meniscus_ui::calendar` owns the reusable month grid, locale lookup and default agenda adapter: `CalendarState`, `CalendarLocale` (`parse` and bounded `read` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list`, `calendar_page`, `calendar_page_with_selection`, `parse_khal_agenda`, `read_khal_agenda` and `AgendaState::read_khal`. Applications supply the current clock/date and can use the built-in `khal` reader or provide their own `AgendaState`/`CalendarEvent` data. `CalendarState::select` and `calendar_page_with_selection` make every day cell clickable and keyboard reachable; the gallery Overlays page selects days in its sample month.
 
 ### Appearance client
 
@@ -441,10 +451,11 @@ and stable hit targets.
   `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`). Pebble buttons stay
   optically clear through hover and press: their press feedback is the
   projective recess, tighter shadow and pointer light, never a
-  theme-tinted fill. Only an explicit selected state draws the inset stone.
-  Pebble buttons do not draw an outline or rim in normal contrast: the
-  rounded silhouette, soft sheen, shadow and press light carry the sea-rock
-  edge. High contrast keeps an explicit edge for accessibility.
+  theme-tinted fill. Only an explicit selected state draws the inset stone,
+  with a smooth top-to-bottom gradient edge in a slightly darker shade of its
+  fill so the translucent rim reads as glass thickness instead of a white
+  outline. Selected toggle labels take accent ink. High contrast keeps an explicit edge for
+  accessibility.
 - **Recessed paper motif:** Reading and editing surfaces use opaque coastal
   limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
   mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass

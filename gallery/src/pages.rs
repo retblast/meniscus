@@ -392,9 +392,15 @@ impl Gallery {
         &self,
         probe: &Probe,
         tokens: &Tokens,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.grouped_reveal.update_with_duration(
+            window,
+            tokens.preferences().reduced_motion,
+            true,
+            0.16,
+        );
         let len = self.tabs.len();
         let can_close = len > 1;
         let weak = cx.weak_entity();
@@ -424,6 +430,10 @@ impl Gallery {
         };
         let mut style = tab::TabStyle::from_tokens(tokens);
         style.pane_width = 156.;
+        let reveal_weak = weak.clone();
+        let reveal_notify: tab::GroupedNotifyHandler = std::rc::Rc::new(move |_window, cx| {
+            let _ = reveal_weak.update(cx, |_, cx| cx.notify());
+        });
         let entries = self
             .tabs
             .iter()
@@ -465,13 +475,15 @@ impl Gallery {
                         label: title.clone().into(),
                         content: tab::tab_label(title.clone()).into_any_element(),
                         on_select,
-                        on_close: None,
-                        close_label: "Close terminal".into(),
+                        on_close: close_for(1),
+                        close_label: "Close group".into(),
                         panes: vec![
                             make_pane("zsh", "Terminal".into(), icons::IconName::Monitor, 0),
                             make_pane("build", "Build output".into(), icons::IconName::Activity, 1),
                         ],
                         active_pane: self.tab_active_pane,
+                        reveal: Some(self.grouped_reveal.clone()),
+                        on_reveal_change: Some(reveal_notify.clone()),
                     }
                 } else {
                     tab::TabFolderEntry {
@@ -483,6 +495,8 @@ impl Gallery {
                         close_label: format!("Close {title}").into(),
                         panes: Vec::new(),
                         active_pane: 0,
+                        reveal: None,
+                        on_reveal_change: None,
                     }
                 }
             })
@@ -909,7 +923,8 @@ impl Gallery {
             },
         ]);
         let calendar_entity = cx.weak_entity();
-        let calendar_page = calendar::calendar_page(
+        let calendar_select_entity = cx.weak_entity();
+        let calendar_page = calendar::calendar_page_with_selection(
             &self.calendar,
             today,
             &agenda,
@@ -917,6 +932,12 @@ impl Gallery {
             move |months, _window, cx| {
                 let _ = calendar_entity.update(cx, |this, cx| {
                     this.calendar.move_month(months, today);
+                    cx.notify();
+                });
+            },
+            move |day, _window, cx| {
+                let _ = calendar_select_entity.update(cx, |this, cx| {
+                    this.calendar.select(day);
                     cx.notify();
                 });
             },

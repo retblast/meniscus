@@ -154,6 +154,7 @@ struct RevealState {
     hovered: Option<SharedString>,
     hovered_pane: Option<SharedString>,
     group: Option<SharedString>,
+    alt: bool,
     amount: f32,
     last: Option<Instant>,
     hover_started: Option<Instant>,
@@ -165,6 +166,7 @@ impl Default for RevealState {
             hovered: None,
             hovered_pane: None,
             group: None,
+            alt: false,
             amount: 0.,
             last: None,
             hover_started: None,
@@ -198,6 +200,7 @@ impl GroupedTabReveal {
         reveal_duration: f32,
     ) {
         let mut state = self.state.borrow_mut();
+        state.alt = window.modifiers().alt;
         let target = state
             .hovered
             .clone()
@@ -293,6 +296,12 @@ impl GroupedTabReveal {
     /// Whether a group's title reveal is active under Alt hover.
     pub fn is_expanded(&self, group: &str, alt: bool, enabled: bool) -> bool {
         alt && enabled && self.state.borrow().hovered.as_deref() == Some(group)
+    }
+
+    /// Whether the last updated frame has `group` expanded under Alt hover.
+    pub fn is_expanded_now(&self, group: &str) -> bool {
+        let state = self.state.borrow();
+        state.alt && state.hovered.as_deref() == Some(group)
     }
 }
 

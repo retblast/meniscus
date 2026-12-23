@@ -7,7 +7,7 @@
 //! | Meaning | Signal | Built by |
 //! |---|---|---|
 //! | on or off | a pill track with an accent fill and a droplet knob | `toggle`, [`switch`] |
-//! | one of a few | a group with one sliding highlight | [`segmented`], `segment` |
+//! | one of a few | a vector of pebble choices in one track | [`segmented`] |
 //! | selected row or tab | the hug, with a bold accent-ink label | `ghost` or `materials::control` in [`ControlState::Selected`] |
 //! | keyboard focus | a ring that stands off the control: one on a rounded rectangle, two on a droplet, and a ring at the edge of a text input with an accent border | [`focus_ring`], [`droplet_focus`], [`field`] |
 //! | a tool on frost | no fill until hover | `ghost` |
@@ -178,10 +178,11 @@ pub fn ghost_style(state: ControlState, tokens: &Tokens) -> (Rgba, Option<Rgba>,
     }
 }
 
-/// Pure resolution of a segment's colours. Returns (background, optional
-/// border, text).
+/// Pure resolution of a segment's fallback colours. Returns (background,
+/// optional border, text).
 ///
-/// The chosen segment has a pale face and bold ink. The others are ghosts.
+/// The live segmented control renders shared pebble buttons; this pure helper
+/// remains for callers that resolve the token colours directly.
 pub fn segment_style(chosen: bool, tokens: &Tokens) -> (Rgba, Option<Rgba>, Rgba) {
     match (chosen, tokens.preferences().high_contrast) {
         (true, true) => resolve_style(ControlState::Resting, MaterialType::Droplet, tokens),
@@ -611,7 +612,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         .paper
         .background
         .mix(accent, 0.10)
-        .with_opacity(crate::theme::Opacity::from_percent(94));
+        .with_opacity(crate::theme::Opacity::from_percent(82));
     let edge = tokens
         .ambient
         .background
@@ -621,8 +622,10 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         move |bounds, _, window, _| {
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
             window.paint_quad(gpui::fill(bounds, to_rgba(edge)).corner_radii(corner));
-            let glow = Background::radial_light(to_rgba(center), [0.5, 0.5], [0.58, 0.92]);
-            window.paint_quad(gpui::fill(bounds, glow).corner_radii(corner));
+            let inner = bounds.inset(px(3.));
+            let inner_corner =
+                px((radius - 3.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
+            window.paint_quad(gpui::fill(inner, to_rgba(center)).corner_radii(inner_corner));
         },
     )
     .absolute()
@@ -1048,9 +1051,12 @@ pub fn toggled(on: bool) -> Toggled {
 /// The group of a segmented control, which picks one of a few. The caller
 /// adds one `segment` for each choice.
 pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_> {
-    let Segmented { padding, .. } = tokens.controls.segmented;
-    let selected = Rc::new(Cell::new(None));
-    let press = Rc::new(Cell::new(PressVisual::default()));
+    let Segmented { padding, track, .. } = tokens.controls.segmented;
+    let edge = if tokens.preferences().high_contrast {
+        tokens.fallbacks.edge
+    } else {
+        tokens.hairline
+    };
     let group = div()
         .id(id)
         .role(Role::RadioGroup)
@@ -1058,23 +1064,24 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
         .self_start()
         .grid()
         .flex_shrink_0()
-        .gap(px(padding))
-        .child(selection_slide(selected.clone(), press.clone(), tokens));
+        .gap(px(padding * 0.5))
+        .p(px(padding))
+        .rounded(px((tokens.controls.target + padding * 2.) / 2.))
+        .bg(to_rgba(track))
+        .when(tokens.preferences().high_contrast, |group| {
+            group.border_1().border_color(to_rgba(edge))
+        });
     SegmentedGroup {
         group,
-        selected,
-        press,
         choices: 0,
         tokens,
     }
 }
 
-/// A group keeps one shared highlight behind the choices and tracks the
-/// chosen bounds through layout. Call `finish` after adding the choices.
+/// A group lays its pebble choices in one track. Call `finish` after adding
+/// the choices.
 pub struct SegmentedGroup<'a> {
     group: Stateful<Div>,
-    selected: Rc<Cell<Option<Bounds<Pixels>>>>,
-    press: Rc<Cell<PressVisual>>,
     choices: u16,
     tokens: &'a Tokens,
 }
@@ -1087,20 +1094,24 @@ impl SegmentedGroup<'_> {
         chosen: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let selected = self.selected.clone();
-        let highlight_press = chosen.then(|| self.press.clone());
-        let button = segment(id, label, chosen, highlight_press, self.tokens)
-            .when(chosen, |button| {
-                button.child(
-                    canvas(
-                        move |bounds, _, _| selected.set(Some(bounds)),
-                        |_, (), _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
-            .on_click(on_click);
+        let id = id.into();
+        let label = label.into();
+        let content = div()
+            .text_size(px(LABEL))
+            .child(label.clone())
+            .into_any_element();
+        let button = crate::theme::pebble::button_with_role(
+            id,
+            label,
+            content,
+            Some(chosen),
+            Some(chosen),
+            true,
+            crate::theme::pebble::Style::default(),
+            Role::RadioButton,
+            self.tokens,
+            on_click,
+        );
         self.group = self.group.child(button);
         self.choices += 1;
         self
@@ -1109,148 +1120,6 @@ impl SegmentedGroup<'_> {
     pub fn finish(self) -> Stateful<Div> {
         self.group.grid_cols(self.choices.max(1))
     }
-}
-
-/// One choice of a [`segmented`] control. The caller adds its click handler.
-fn segment(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    chosen: bool,
-    highlight_press: Option<Rc<Cell<PressVisual>>>,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let id = id.into();
-    let label = label.into();
-    let (_, _, ink) = segment_style(chosen, tokens);
-    let prefs = tokens.preferences();
-    let accent = to_rgba(tokens.accent);
-    let motion = tokens.motion;
-    let duration = if prefs.reduced_motion {
-        Duration::ZERO
-    } else {
-        motion.durations.small
-    };
-    let solid_fallback = tokens.uses_solid_fallbacks();
-    let solid_hover = to_rgba(tokens.fallbacks.utility);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let hover_face = crate::theme::pebble::face(ControlState::Hovered, accent);
-    let press_face = crate::theme::pebble::face(ControlState::Pressed, accent);
-    let radius = tokens.controls.target / 2.;
-    let control = div()
-        .id(ElementId::from(id.clone()))
-        .debug_selector(move || id.to_string())
-        .role(Role::RadioButton)
-        .aria_label(label.clone())
-        .aria_toggled(toggled(chosen))
-        .relative()
-        .flex()
-        .items_stretch()
-        .flex_shrink_0()
-        .h(px(tokens.controls.target))
-        .min_w(px(tokens.controls.target))
-        .rounded_full()
-        .focusable()
-        .tab_index(0)
-        .when(!chosen, |control| control.hover(|s| s.text_bg(HOVER_MARK)));
-    let layer = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, cx| {
-            crate::theme::compositor::record_bounds(
-                window,
-                bounds,
-                radius,
-                crate::theme::SurfaceTag::Frost,
-                prefs,
-            );
-            if chosen {
-                return;
-            }
-            let mark = window.text_style().background_color;
-            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
-            let press = button_press(window, cx, bounds, &motion);
-            let active = press.amount.clamp(0., 1.);
-            let amount = window.with_global_id("segment-sea-glass-hover".into(), |id, window| {
-                window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                    let now = Instant::now();
-                    let target = if hovered { 1. } else { 0. };
-                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                    if fade.target() != target {
-                        fade = HoverFade::new(fade.amount(now, duration), target, now);
-                    }
-                    let amount = fade.amount(now, duration);
-                    if amount != target {
-                        window.request_animation_frame();
-                    }
-                    (amount, fade)
-                })
-            });
-            let rest = [0.30, 0.10];
-            let pos = if prefs.reduced_motion || prefs.high_contrast {
-                rest
-            } else if active > 0. {
-                press_position(bounds, press.position)
-            } else if mark == Some(HOVER_MARK) {
-                press_position(bounds, window.mouse_position())
-            } else {
-                rest
-            };
-            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-            if prefs.high_contrast {
-                if hovered || active > 0. {
-                    window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
-                    );
-                }
-                return;
-            }
-            if solid_fallback {
-                if hovered || active > 0. {
-                    window.paint_quad(gpui::fill(bounds, solid_hover).corner_radii(corner));
-                }
-                return;
-            }
-            for (face, opacity) in [(&hover_face, amount * (1. - active)), (&press_face, active)] {
-                if opacity > 0.
-                    && let Some(face) = face
-                {
-                    face.paint(bounds, pos, opacity, radius, window);
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0();
-    let pressure = Pressure::projective(tokens);
-    let face = div()
-        .id("projective-segment-face")
-        .relative()
-        .w_full()
-        .h_full()
-        .px(px(tokens.spacing.scale[5]))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius))
-        .text_color(ink)
-        .text_size(px(LABEL))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(layer)
-        .child(match highlight_press {
-            Some(visual) => pressure
-                .shade(radius, tokens, Some(visual), None)
-                .into_any_element(),
-            None => pressure.layer(radius, tokens).into_any_element(),
-        })
-        .child(label);
-    let padding = px(tokens.controls.lighting.press_offset + 2.);
-    let effect = pressure.projection(tokens, padding);
-    focus_ring(
-        pressure
-            .track(control)
-            .child(projected_content(face, effect)),
-        radius,
-        tokens,
-    )
 }
 
 /// A slider: a pill track and a droplet thumb. §3, §7
@@ -1483,186 +1352,6 @@ impl HoverFade {
     fn eased(self, now: Instant, duration: Duration, ease: CubicBezier) -> f32 {
         self.from + (self.target - self.from) * ease.ease(self.progress(now, duration))
     }
-}
-
-/// Selection bounds in the group's own coordinates so scrolling never
-/// starts a new transition.
-#[derive(Clone, Copy)]
-struct SelectionSlide {
-    from: Bounds<Pixels>,
-    to: Bounds<Pixels>,
-    started: Instant,
-}
-
-impl SelectionSlide {
-    fn progress(self, now: Instant, duration: Duration) -> f32 {
-        if duration.is_zero() || self.from == self.to {
-            return 1.;
-        }
-        (now.duration_since(self.started).as_secs_f32() / duration.as_secs_f32()).min(1.)
-    }
-
-    fn bounds(self, amount: f32) -> Bounds<Pixels> {
-        let from = self.from;
-        let to = self.to;
-        Bounds::new(
-            from.origin + (to.origin - from.origin) * amount,
-            size(
-                from.size.width + (to.size.width - from.size.width) * amount,
-                from.size.height + (to.size.height - from.size.height) * amount,
-            ),
-        )
-    }
-}
-
-fn selection_slide(
-    selected: Rc<Cell<Option<Bounds<Pixels>>>>,
-    press: Rc<Cell<PressVisual>>,
-    tokens: &Tokens,
-) -> impl IntoElement + use<> {
-    let reduced = tokens.preferences().reduced_motion;
-    let motion = tokens.motion;
-    let duration = if reduced {
-        motion.reduced
-    } else {
-        motion.durations.medium
-    };
-    let radius = tokens.controls.target / 2.;
-    let prefs = tokens.preferences();
-    let plain_fallback = tokens.uses_solid_fallbacks();
-    let (fill, _, _) = segment_style(true, tokens);
-    let accent = to_rgba(tokens.accent);
-    let pill_base = crate::theme::pebble::tint(fill, accent, 0.06);
-    let selected_face = crate::theme::pebble::face(ControlState::Selected, accent);
-    let press_face = crate::theme::pebble::face(ControlState::Pressed, accent);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let padding = px(tokens.controls.lighting.press_offset + 2.);
-    let depth = tokens.controls.lighting.press_offset;
-    let shadow = (!prefs.high_contrast).then(|| contact_shadow(tokens));
-    canvas(
-        move |_, window, _| {
-            window.with_global_id("segmented-highlight".into(), |id, window| {
-                window.with_element_state(
-                    id,
-                    |state: Option<Rc<Cell<Option<SelectionSlide>>>>, _| {
-                        let state = state.unwrap_or_default();
-                        (state.clone(), state)
-                    },
-                )
-            })
-        },
-        move |group, state, window, _| {
-            let Some(target) = selected.get() else {
-                state.set(None);
-                return;
-            };
-            let target = Bounds::new(target.origin - group.origin, target.size);
-            let now = Instant::now();
-            let mut slide = state.get().unwrap_or(SelectionSlide {
-                from: target,
-                to: target,
-                started: now,
-            });
-            if slide.to != target {
-                let from = if reduced {
-                    slide.to
-                } else {
-                    slide.bounds(motion.ease_in_out.ease(slide.progress(now, duration)))
-                };
-                slide = SelectionSlide {
-                    from,
-                    to: target,
-                    started: now,
-                };
-            }
-            state.set(Some(slide));
-            let progress = slide.progress(now, duration);
-            if progress < 1. {
-                window.request_animation_frame();
-            }
-            let mut paint = |bounds: Bounds<Pixels>, opacity| {
-                let bounds = Bounds::new(bounds.origin + group.origin, bounds.size);
-                let visual = press.get();
-                let active = visual.amount.clamp(0., 1.);
-                let projected = !prefs.reduced_motion && !prefs.high_contrast && visual.amount > 0.;
-                let draw = |window: &mut Window, bounds: Bounds<Pixels>| {
-                    let corners = Corners::all(px(radius).min(bounds.size.height / 2.));
-                    if opacity == 1.
-                        && let Some(shadow) = &shadow
-                    {
-                        window.paint_drop_shadows(bounds, corners, shadow);
-                    }
-                    if plain_fallback {
-                        window.paint_quad(quad(
-                            bounds,
-                            corners,
-                            Rgba {
-                                a: fill.a * opacity,
-                                ..fill
-                            },
-                            px(0.),
-                            transparent_black(),
-                            BorderStyle::Solid,
-                        ));
-                    } else if let Some(selected_face) = &selected_face {
-                        let face_opacity = opacity * (1. - active);
-                        if face_opacity > 0. {
-                            selected_face.paint(bounds, [0.30, 0.10], face_opacity, radius, window);
-                        }
-                        if active > 0.
-                            && let Some(press_face) = &press_face
-                        {
-                            press_face.paint(
-                                bounds,
-                                [0.30, 0.10],
-                                active * opacity,
-                                radius,
-                                window,
-                            );
-                        }
-                    } else {
-                        let top = Rgba {
-                            a: sea_glass_fill(pill_base, 0.0).a * opacity,
-                            ..sea_glass_fill(pill_base, 0.0)
-                        };
-                        let bottom = Rgba {
-                            a: sea_glass_fill(pill_base, 1.0).a * opacity,
-                            ..sea_glass_fill(pill_base, 1.0)
-                        };
-                        window.paint_quad(
-                            gpui::fill(bounds, vertical_gradient(bottom, top))
-                                .corner_radii(corners),
-                        );
-                    }
-                    if prefs.high_contrast {
-                        window.paint_quad(
-                            outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corners),
-                        );
-                    }
-                };
-                if projected {
-                    let source = Bounds::from_corners(
-                        bounds.origin - point(padding, padding),
-                        bounds.bottom_right() + point(padding, padding),
-                    );
-                    let transform = visual.transform(bounds, depth, 1.);
-                    window.paint_projective_layer(source, bounds.center(), transform, |window| {
-                        draw(window, bounds);
-                    });
-                } else {
-                    draw(window, bounds);
-                }
-            };
-            if reduced && progress < 1. {
-                paint(slide.from, 1. - progress);
-                paint(slide.to, progress);
-            } else {
-                paint(slide.bounds(motion.ease_in_out.ease(progress)), 1.);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }
 
 /// Paint pressure on a control's face while preserving its layout and hitbox.
@@ -3514,27 +3203,6 @@ mod tests {
             [0.25, 0.75]
         );
         assert_eq!(press_position(bounds, point(px(130.), px(15.))), [1., 0.]);
-
-        Ok(())
-    }
-
-    #[test]
-    fn test_theme_controls_selection_slide_bounds_hug_the_current_segment() -> Result<()> {
-        // -- Setup & Fixtures
-        let slide = SelectionSlide {
-            from: Bounds::new(point(px(4.), px(4.)), size(px(55.), px(28.))),
-            to: Bounds::new(point(px(59.), px(4.)), size(px(79.), px(28.))),
-            started: Instant::now(),
-        };
-
-        // -- Exec
-        let middle = slide.bounds(0.5);
-
-        // -- Check
-        assert_eq!(slide.bounds(0.), slide.from);
-        assert_eq!(middle.origin.x, px(31.5));
-        assert_eq!(middle.size.width, px(67.));
-        assert_eq!(slide.bounds(1.), slide.to);
 
         Ok(())
     }

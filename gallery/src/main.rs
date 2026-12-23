@@ -220,6 +220,7 @@ struct Gallery {
     tabs: Vec<(usize, String, tab::TabPress)>,
     active_tab: usize,
     tab_active_pane: usize,
+    grouped_reveal: tab::GroupedTabReveal,
     next_tab_id: usize,
     panel_renderer: Rc<RefCell<panel::PanelRenderer>>,
     osd_renderers: RefCell<Vec<osd::PillRenderer>>,
@@ -337,6 +338,7 @@ impl Render for Gallery {
                 this.toast_demo = RefCell::new(ToastDemo::default());
                 this.osd_demo = RefCell::new(OsdDemo::default());
                 this.tab_active_pane = 0;
+                this.grouped_reveal = tab::GroupedTabReveal::default();
                 cx.notify();
             }),
         );
@@ -497,6 +499,7 @@ fn main() {
                         galaxy: galaxy_background(),
                         animation_start: Instant::now(),
                         tab_active_pane: 0,
+                        grouped_reveal: tab::GroupedTabReveal::default(),
                         calendar: calendar::CalendarState::default(),
                         wallpaper: synthetic_wallpaper(),
                     }

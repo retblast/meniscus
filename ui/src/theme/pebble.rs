@@ -9,13 +9,13 @@ use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::sea_glass_fill;
 use super::{Color, ControlState, Tokens};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, FontWeight,
-    Hsla, Pixels, Rgba, Role, SharedString, Window, canvas, div, linear_color_stop,
-    linear_gradient, outline, point, prelude::*, px, rgb, rgba,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
+    FontWeight, Hsla, Pixels, Rgba, Role, SharedString, Stateful, Window, canvas, div,
+    linear_color_stop, linear_gradient, outline, point, prelude::*, px, rgb, rgba,
 };
 use std::time::{Duration, Instant};
 
-const HOVER_MARK: Hsla = Hsla {
+pub(crate) const HOVER_MARK: Hsla = Hsla {
     h: 0.2,
     s: 1.,
     l: 0.5,
@@ -80,6 +80,17 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
     }
 }
 
+/// The darker edge of a sea-glass fill: the same hue with slightly lower
+/// channels so the rim reads as thickness rather than a white outline.
+pub(super) fn edge_fill(fill: Rgba) -> Rgba {
+    Rgba {
+        r: fill.r * 0.80,
+        g: fill.g * 0.80,
+        b: fill.b * 0.80,
+        a: fill.a,
+    }
+}
+
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
@@ -137,12 +148,22 @@ impl Face {
         }
         window.paint_drop_shadows(bounds, corner, &shadows);
         if self.top.a > 0. || self.bottom.a > 0. {
-            let fill = linear_gradient(
+            let edge = linear_gradient(
                 180.,
-                linear_color_stop(fade(self.top), 0.),
-                linear_color_stop(fade(self.bottom), 1.),
+                linear_color_stop(fade(edge_fill(self.top)), 0.),
+                linear_color_stop(fade(edge_fill(self.bottom)), 1.),
             );
-            window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+            window.paint_quad(gpui::fill(bounds, edge).corner_radii(px(radius)));
+            let inner = bounds.inset(px(1.));
+            if inner.size.width > px(0.) && inner.size.height > px(0.) {
+                let fill = linear_gradient(
+                    180.,
+                    linear_color_stop(fade(self.top), 0.),
+                    linear_color_stop(fade(self.bottom), 1.),
+                );
+                let inner_radius = (radius - 1.).max(0.);
+                window.paint_quad(gpui::fill(inner, fill).corner_radii(px(inner_radius)));
+            }
         }
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
@@ -159,13 +180,6 @@ impl Face {
                     ..rgb(0xffffff)
                 }),
             );
-        }
-        if self.top.a > 0. || self.bottom.a > 0. {
-            let rim = Rgba {
-                a: 0.38 * opacity,
-                ..rgb(0xffffff)
-            };
-            window.paint_quad(outline(bounds, rim, BorderStyle::Solid).corner_radii(px(radius)));
         }
     }
 }
@@ -209,8 +223,134 @@ pub fn button_with_style(
     tokens: &Tokens,
     activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let fill = style.fill.map(to_rgba);
+    button_with_role(
+        id,
+        label,
+        content,
+        selected,
+        selected,
+        enabled,
+        style,
+        Role::Button,
+        tokens,
+        activate,
+    )
+}
+
+/// Build one pebble control with an explicit accessibility role.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "role-aware pebble controls share the same id, state, style, tokens and callback inputs"
+)]
+pub(crate) fn button_with_role(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    aria_selected: Option<bool>,
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    role: Role,
+    tokens: &Tokens,
+    activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let radius = tokens.controls.target / 2.;
+    let control = control_with_face(
+        id,
+        label,
+        content,
+        aria_selected,
+        selected,
+        enabled,
+        style,
+        role,
+        radius,
+        px(tokens.spacing.scale[5]),
+        tokens,
+    );
+    if enabled {
+        control.on_click(activate).into_any_element()
+    } else {
+        control.into_any_element()
+    }
+}
+
+/// Low-level pebble face controller shared by buttons, segmented choices and
+/// dock tiles. The outer control keeps the pointer and keyboard hit target;
+/// the inner face and its contents move together under projective press.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "low-level face builder exposes id, state, role, geometry, tokens and content"
+)]
+pub(crate) fn control_with_face(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    aria_toggled: Option<bool>,
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    role: Role,
+    radius: f32,
+    padding: Pixels,
+    tokens: &Tokens,
+) -> Stateful<Div> {
     let ink = style.ink.map(to_rgba);
+    let layer = face_layer(selected, enabled, style, radius, tokens);
+    let pressure = Pressure::projective(tokens);
+    let inner_face = div()
+        .relative()
+        .w_full()
+        .h_full()
+        .px(padding)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when_some(ink, |face, ink| face.text_color(ink))
+        .when(selected == Some(true) && ink.is_none(), |face| {
+            face.text_color(to_rgba(tokens.accent_ink))
+        })
+        .child(layer)
+        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
+        .child(content);
+    let control = div()
+        .id(ElementId::from(id.into()))
+        .role(role)
+        .aria_label(label)
+        .when_some(aria_toggled, |d, v| d.aria_toggled(toggled(v)))
+        .relative()
+        .flex()
+        .items_stretch()
+        .rounded(px(radius))
+        .h(px(tokens.controls.target))
+        .min_w(px(tokens.controls.target));
+    if enabled {
+        let padding = px(tokens.controls.lighting.press_offset + 2.);
+        let effect = pressure.projection(tokens, padding);
+        let control = control
+            .focusable()
+            .tab_index(0)
+            .hover(|s| s.text_bg(HOVER_MARK));
+        let control = pressure
+            .track(control)
+            .child(projected_content(inner_face, effect));
+        focus_ring(control, radius, tokens)
+    } else {
+        block_panel_press(control.opacity(0.5).child(inner_face))
+    }
+}
+
+/// The painted face layer of a pebble control.
+pub(crate) fn face_layer(
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let fill = style.fill.map(to_rgba);
     let accent = to_rgba(tokens.accent);
     let motion = tokens.motion;
     let prefs = tokens.preferences();
@@ -225,8 +365,7 @@ pub fn button_with_style(
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
     let solid_fallback = tokens.uses_solid_fallbacks();
-    let radius = tokens.controls.target / 2.;
-    let layer = canvas(
+    canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
             crate::theme::compositor::record_bounds(
@@ -277,10 +416,24 @@ pub fn button_with_style(
                         &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
                     );
                 }
-                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
-                window.paint_quad(
-                    outline(bounds, rgba(0xffffff59), BorderStyle::Solid).corner_radii(corner),
+                let edge = linear_gradient(
+                    180.,
+                    linear_color_stop(edge_fill(fill), 0.),
+                    linear_color_stop(
+                        Rgba {
+                            a: fill.a * 0.72,
+                            ..edge_fill(fill)
+                        },
+                        1.,
+                    ),
                 );
+                window.paint_quad(gpui::fill(bounds, edge).corner_radii(corner));
+                let inner = bounds.inset(px(1.));
+                if inner.size.width > px(0.) && inner.size.height > px(0.) {
+                    let inner_corner =
+                        px((radius - 1.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
+                    window.paint_quad(gpui::fill(inner, fill).corner_radii(inner_corner));
+                }
                 if !solid_fallback {
                     let w = f32::from(bounds.size.width);
                     let h = f32::from(bounds.size.height);
@@ -341,48 +494,7 @@ pub fn button_with_style(
         },
     )
     .absolute()
-    .inset_0();
-    let pressure = Pressure::projective(tokens);
-    let inner_face = div()
-        .relative()
-        .w_full()
-        .h_full()
-        .px(px(tokens.spacing.scale[5]))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .font_weight(FontWeight::SEMIBOLD)
-        .when_some(ink, |face, ink| face.text_color(ink))
-        .child(layer)
-        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
-        .child(content);
-    let control = div()
-        .id(ElementId::from(id.into()))
-        .role(Role::Button)
-        .aria_label(label)
-        .when_some(selected, |d, v| d.aria_toggled(toggled(v)))
-        .relative()
-        .flex()
-        .items_stretch()
-        .rounded_full()
-        .h(px(tokens.controls.target))
-        .min_w(px(tokens.controls.target));
-    if enabled {
-        let padding = px(tokens.controls.lighting.press_offset + 2.);
-        let effect = pressure.projection(tokens, padding);
-        let control = control
-            .focusable()
-            .tab_index(0)
-            .hover(|s| s.text_bg(HOVER_MARK))
-            .on_click(activate);
-        let control = pressure
-            .track(control)
-            .child(projected_content(inner_face, effect));
-        focus_ring(control, radius, tokens).into_any_element()
-    } else {
-        block_panel_press(control.opacity(0.5).child(inner_face)).into_any_element()
-    }
+    .inset_0()
 }
 
 #[cfg(test)]
@@ -415,6 +527,11 @@ mod tests {
                 .top,
             raised.top
         );
+        let edge = edge_fill(selected.top);
+        assert!(edge.r < selected.top.r);
+        assert!(edge.g < selected.top.g);
+        assert!(edge.b < selected.top.b);
+        assert_eq!(edge.a, selected.top.a);
         Ok(())
     }
 }
