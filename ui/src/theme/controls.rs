@@ -152,9 +152,12 @@ pub struct SwitchStyle {
 /// (background, optional border, text).
 ///
 /// A ghost control sits on frost and has no fill until hover, so its text is
-/// frost's and glass is never stacked on glass (section 7.1, panels with
-/// fields). Its hovered and pressed fills are utility glass's. Selected, it
+/// frost's. Its hovered and pressed fills are utility glass's. Selected, it
 /// draws the hug. Keyboard focus changes no colour: it is the ring.
+///
+/// Rails and controls may now be nested pebbles on chrome; compositor region
+/// hints describe the stack and use one blur source per output so a nested
+/// pebble gets stronger refraction rather than a second blur.
 pub fn ghost_style(state: ControlState, tokens: &Tokens) -> (Rgba, Option<Rgba>, Rgba) {
     let edge = tokens
         .preferences()

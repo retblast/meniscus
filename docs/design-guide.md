@@ -121,6 +121,19 @@ the result with `cx.set_global(families)`.
 - See [typography.md](typography.md) for content-font override rules in
   terminals, editors, and browsers.
 
+## Compositor region hints and nested pebbles
+
+Meniscus exposes **feature-agnostic region hints** for compositor-owned effects. A surface submits `SurfaceRegion { x, y, width, height, radius, tag }` values in logical surface pixels. The `tag` is the semantic material role (`SurfaceTag`); the request does not name a blur or shader. The compositor decides what special treatment to apply, and may batch all regions on an output into one pass. A pill pebble uses `SurfaceRegion::pebble(...)`, whose radius is half its height. `SurfaceRegion::clipped` clamps the region to the surface and clamps the radius to half the shorter side.
+
+### Stacked pebbles rule
+
+The earlier "never stack glass on glass" rule is replaced for pebble chrome:
+
+- **The chrome is a large pebble and buttons are smaller pebbles.** A toolbar/panel glass face may host pebble buttons on top. It is a single material stack, not a separate ad-hoc shader per control.
+- **One blur source per output.** The compositor uses the raw backdrop behind the window/layer for the chrome region and for nested pebbles. A nested pebble requests stronger bevel refraction, chromatic fringe and rim/pointer light over that same source; it must not apply a second blur to the already-blurred chrome. If stronger blur is truly needed, the compositor computes one combined kernel from the raw source.
+- **No double tint or saturation.** The client draws only the tint and content for each region; the compositor applies optics once. Contrast is checked on the composed tint, and `reduced_transparency`, `high_contrast` and `power_saver` still disable the compositor effect and use solid fallbacks.
+- **App-internal content requires a layer split.** Rcomp only sees what is below a surface. For pebbles refracting an app's own artwork or cards, the app places content on a base layer and pebble/chrome on a transparent overlay layer and submits region hints for the overlay. Region hints still describe only geometry and semantic tag; the compositor owns the effect implementation.
+
 ## Shared UI extraction (rshell audit)
 
 ### Icons
