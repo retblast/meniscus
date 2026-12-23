@@ -1,0 +1,312 @@
+//! Surface-neutral frost panel geometry, visuals and effects.
+//!
+//! The panel module owns one panel story:
+//!
+//! - [`geometry`] resolves popover placement, the card-and-nub outline, the
+//!   emerge blob math and the host regions (surface, blur, input, nub
+//!   outline). It accepts host geometry and needs no layer-shell API.
+//! - [`fx`] holds the refraction backdrop handle, edge-image cache and
+//!   blur/refraction enablement rules.
+//! - [`PanelRenderer`] paints the resolved visuals in any GPUI surface,
+//!   including a normal window such as the gallery. The host still owns
+//!   layer creation, output routing and surface lifecycle.
+//!
+//! Existing in-panel builders [`frost_panel`] and [`pressable_frost_panel`]
+//! remain for simple in-window cards and use the same emerge fill and press
+//! physics.
+//!
+//! ## Host boundary
+//!
+//! The host supplies: the resolved card rectangle, optional trigger anchor,
+//! output bounds, emerge progress, reduced-motion preference and an optional
+//! [`RefractionBackdrop`] handle. Meniscus returns [`PanelVisuals`] with the
+//! surface bounds, blur region, input region and nub outline. The host
+//! creates or resizes the layer surface, sets the compositor input region to
+//! `regions.input`, asks for blur behind `regions.blur` (or the outline), and
+//! closes the surface after retraction. Creating `wlr-layer-shell` surfaces,
+//! Hyprland output routing and popup worker threads stay in the host.
+use super::controls::{
+    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, project_panel_padding,
+    projected_content, shadow_layer,
+};
+use super::{Tokens, controls, materials};
+use gpui::{
+    AnyElement, Bounds, Context, ElementId, IntoElement, PathBuilder, Rgba, SharedString, Size,
+    Window, canvas, div, point, prelude::*, px, size,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+pub mod fx;
+pub mod geometry;
+
+pub use fx::{RefractionBackdrop, RefractionPaint, refraction_enabled};
+pub use geometry::{
+    Blob, GAP, Outline, OverlayAnchor, PanelRegions, PanelRequest, PanelVisuals, PopoverPlacement,
+    clip_under, frame_outline, lerp, neck_center, page_opacity, phase, resolve_panel, seed_top,
+    shadow_room, smooth,
+};
+
+/// Clamp emerge animation progress into `[0.0, 1.0]`, snapping to `1.0` under reduced motion.
+pub fn emerge_progress(progress: f32, reduced_motion: bool) -> f32 {
+    if reduced_motion {
+        1.0
+    } else {
+        progress.clamp(0.0, 1.0)
+    }
+}
+
+/// Apply the emerge progress factor to the resolved frost fill alpha without
+/// swapping to a different hardcoded color at `progress == 1.0`.
+pub fn emerge_frost_fill(frost: Rgba, progress: f32, reduced_motion: bool) -> Rgba {
+    let t = emerge_progress(progress, reduced_motion);
+    Rgba {
+        r: frost.r,
+        g: frost.g,
+        b: frost.b,
+        a: frost.a * t,
+    }
+}
+
+/// Translucent frost panel that clips content to its emerging card bounds.
+pub fn frost_panel(
+    id: impl Into<SharedString>,
+    progress: f32,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let (frost, ink, _secondary) = materials::frost_palette(tokens);
+    let reduced = tokens.preferences().reduced_motion;
+    let fill = emerge_frost_fill(frost, progress, reduced);
+    let radius = px(tokens.radii.container);
+
+    div()
+        .id(ElementId::from(id.into()))
+        .bg(fill)
+        .text_color(ink)
+        .rounded(radius)
+        .overflow_hidden()
+        .child(content)
+}
+
+/// Interactive frost panel with shallow projective press physics on empty space.
+///
+/// Inner controls that mark `ButtonLightFocus::control_down` (such as buttons,
+/// switches, projective rows, or `block_panel_press` elements) remain isolated
+/// so pressing them never depresses the panel.
+pub fn pressable_frost_panel(
+    id: impl Into<SharedString>,
+    progress: f32,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let prefs = tokens.preferences();
+    let frost_tokens = tokens.meniscus().frost;
+    let (frost, ink, _secondary) = materials::frost_palette(tokens);
+    let fill = emerge_frost_fill(frost, progress, prefs.reduced_motion);
+    let (border_dark, _border_light) =
+        materials::panel_rim_lines(frost_tokens.rim, tokens.fallbacks.edge, tokens);
+    let radius_f32 = tokens.radii.container;
+    let pressure = Pressure::projective(tokens);
+    let press = Rc::new(Cell::new(PressVisual::default()));
+    let pose_progress = press.clone();
+    let depth = tokens.controls.lighting.panel_press_offset;
+    let tilt = 0.75;
+    let padding = project_panel_padding(tokens);
+    let panel = div()
+        .id(ElementId::from(id.into()))
+        .relative()
+        .bg(fill)
+        .text_color(ink)
+        .rounded(px(radius_f32))
+        .border_1()
+        .border_color(materials::to_rgba(if prefs.high_contrast {
+            tokens.fallbacks.edge
+        } else {
+            // Scale border alpha with emerge progress so the rim fades in smoothly.
+            let t = emerge_progress(progress, prefs.reduced_motion);
+            let mut rim = frost_tokens.rim.dark;
+            if border_dark.a > 0. {
+                rim = rim.with_opacity(super::color::Opacity::from_percent(
+                    ((border_dark.a * t) * 100.).round() as u8,
+                ));
+            }
+            rim
+        }))
+        .when(!prefs.high_contrast, |panel| {
+            let t = emerge_progress(progress, prefs.reduced_motion);
+            let mut key = shadow_layer(frost_tokens.shadow.key);
+            let mut contact = shadow_layer(frost_tokens.shadow.contact);
+            key.color.a *= t;
+            contact.color.a *= t;
+            panel.shadow(vec![key, contact])
+        })
+        .overflow_hidden()
+        .capture_any_mouse_down(|_, _, cx| {
+            cx.default_global::<ButtonLightFocus>().control_down = false;
+        });
+    let panel = pressure
+        .track_where(panel, false, |_, _, cx| {
+            !cx.default_global::<ButtonLightFocus>().control_down
+        })
+        .child(pressure.shade(radius_f32, tokens, Some(press), None))
+        .child(content);
+    projected_content(
+        panel,
+        (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
+            pose: Box::new(move || pose_progress.get()),
+            depth,
+            tilt,
+            padding,
+            face: None,
+        }),
+    )
+}
+
+/// Paint a resolved panel inside any GPUI surface.
+///
+/// The element is sized to `visuals.surface.size` in surface-local pixels.
+/// The caller places it at `visuals.surface.origin` on the host surface.
+/// Reuse one renderer per panel to keep the shadow and refraction caches.
+pub struct PanelRenderer {
+    depth: materials::FrostDepth,
+    refraction: RefractionPaint,
+}
+
+impl Default for PanelRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PanelRenderer {
+    pub fn new() -> Self {
+        Self {
+            depth: materials::FrostDepth::default(),
+            refraction: RefractionPaint::frost(),
+        }
+    }
+
+    /// Render the visuals returned by [`resolve_panel`].
+    pub fn render<V: 'static>(
+        &mut self,
+        visuals: &PanelVisuals,
+        tokens: &Tokens,
+        window: &mut Window,
+        content: impl IntoElement,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let surface = visuals.surface.size;
+        let shape = visuals.shape;
+        let card = Bounds::new(
+            point(px(shape.left), px(shape.top)),
+            size(px(shape.width), px(shape.height)),
+        );
+        let panel_content = content;
+        let content = div()
+            .id("panel-content")
+            .absolute()
+            .left(card.left())
+            .top(card.top())
+            .w(card.size.width)
+            .h(card.size.height)
+            .p(px(1.))
+            .occlude();
+        let has_emerge = visuals.emerge_outline.is_some();
+        let (content, press) = if !has_emerge && !tokens.preferences().high_contrast {
+            let (content, press) =
+                controls::press_panel(content, panel_content, card, shape.radius, tokens);
+            (content, Some(press))
+        } else {
+            (content.child(panel_content), None)
+        };
+        let backdrop = visuals
+            .backdrop
+            .clone()
+            .filter(|_| visuals.progress == 1.0 && !has_emerge);
+        let refraction = self
+            .refraction
+            .image(backdrop, shape, surface, tokens, window, cx);
+        let depth = self.depth.element(
+            (shape, surface),
+            tokens,
+            window,
+            press.clone(),
+            refraction,
+            cx,
+        );
+        let body = match &visuals.emerge_outline {
+            Some(blob) => div()
+                .child(paint_outline(blob.clone(), visuals.fill))
+                .child(content.opacity(0.)),
+            None => div().opacity(visuals.progress).child(depth).child(content),
+        }
+        .size_full()
+        .relative();
+        let body = if let Some(press) = press {
+            controls::project_panel(body, press, card, tokens, |_| {}).into_any_element()
+        } else {
+            body.into_any_element()
+        };
+        div()
+            .w(surface.width)
+            .h(surface.height)
+            .overflow_hidden()
+            .child(body)
+            .into_any_element()
+    }
+}
+
+fn paint_outline(outline: Vec<gpui::Point<gpui::Pixels>>, fill: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let mut path = PathBuilder::fill();
+            if let Some((first, rest)) = outline.split_first() {
+                path.move_to(bounds.origin + *first);
+                for vertex in rest {
+                    path.line_to(bounds.origin + *vertex);
+                }
+                path.close();
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, fill);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+// Keep the size imports used by the renderer signature and tests explicit.
+const _: Option<Size<gpui::Pixels>> = None;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_emerge_progress_clamps_and_respects_reduced_motion() {
+        assert_eq!(emerge_progress(-0.5, false), 0.0);
+        assert_eq!(emerge_progress(0.4, false), 0.4);
+        assert_eq!(emerge_progress(1.5, false), 1.0);
+        assert_eq!(emerge_progress(0.2, true), 1.0);
+    }
+
+    #[test]
+    fn test_emerge_frost_fill_keeps_rgb_continuous() {
+        let base = Rgba {
+            r: 0.9,
+            g: 0.95,
+            b: 0.98,
+            a: 0.8,
+        };
+        let mid = emerge_frost_fill(base, 0.5, false);
+        let full = emerge_frost_fill(base, 1.0, false);
+        assert_eq!((mid.r, mid.g, mid.b), (base.r, base.g, base.b));
+        assert_eq!((full.r, full.g, full.b), (base.r, base.g, base.b));
+        assert!((mid.a - 0.4).abs() < 1e-6);
+        assert!((full.a - 0.8).abs() < 1e-6);
+    }
+}

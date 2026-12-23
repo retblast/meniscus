@@ -1,4 +1,4 @@
 [workspace]
-members = ["core", "ui", "gallery"]
+members = ["core", "client", "ui", "gallery"]
 default-members = ["gallery"]
 resolver = "3"

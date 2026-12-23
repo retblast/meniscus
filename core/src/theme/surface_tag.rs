@@ -68,6 +68,89 @@ impl SurfaceTag {
     }
 }
 
+/// One logical-pixel region a client exposes to the compositor for optional
+/// special treatment.
+///
+/// The request is deliberately feature-agnostic: it carries only the region
+/// geometry, its rounded corner radius and a semantic [`SurfaceTag`]. The
+/// compositor decides whether to blur, refract, light or ignore the region,
+/// and can batch all regions on an output into one pass. Coordinates are
+/// surface-local logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceRegion {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+
+    /// Corner radius in logical pixels. A pill pebble uses half its height.
+    pub radius: f32,
+
+    /// Semantic material role, not a request for one fixed shader effect.
+    pub tag: SurfaceTag,
+}
+
+impl SurfaceRegion {
+    /// A rectangular region with a corner radius.
+    pub const fn new(
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        tag: SurfaceTag,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            tag,
+        }
+    }
+
+    /// A pill-shaped pebble region, with radius half its height.
+    pub const fn pebble(x: f32, y: f32, width: f32, height: f32, tag: SurfaceTag) -> Self {
+        Self::new(x, y, width, height, height / 2., tag)
+    }
+
+    /// Clamp the region to a surface of `size` logical pixels and to half its
+    /// shorter side for the corner radius. Empty regions return `None`.
+    pub fn clipped(self, size: [f32; 2]) -> Option<Self> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+            || size.iter().any(|side| !side.is_finite() || *side <= 0.)
+            || self.width <= 0.
+            || self.height <= 0.
+        {
+            return None;
+        }
+        let left = self.x.max(0.);
+        let top = self.y.max(0.);
+        let right = (self.x + self.width).min(size[0]);
+        let bottom = (self.y + self.height).min(size[1]);
+        let width = right - left;
+        let height = bottom - top;
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        let radius = if self.radius.is_finite() {
+            self.radius.max(0.).min(width.min(height) / 2.)
+        } else {
+            0.
+        };
+        Some(Self::new(left, top, width, height, radius, self.tag))
+    }
+
+    /// The compositor's default optics guidance for this semantic tag.
+    pub fn optics(self, preferences: Preferences) -> SurfaceOptics {
+        self.tag.optics(preferences)
+    }
+}
+
 /// Bevel edge-refraction and chromatic-aberration parameters exported for compositors.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceOptics {
@@ -147,5 +230,28 @@ mod tests {
             ..normal
         };
         assert_eq!(SurfaceTag::Glass.optics(power_saver), SurfaceOptics::NONE);
+    }
+
+    #[test]
+    fn test_surface_region_clips_pill_and_rejects_empty() {
+        let region = SurfaceRegion::pebble(-4., 6., 80., 30., SurfaceTag::Glass);
+        assert_eq!(
+            region.clipped([64., 40.]),
+            Some(SurfaceRegion::new(0., 6., 64., 30., 15., SurfaceTag::Glass))
+        );
+        // A square region clamps the radius to half its shorter side.
+        let square =
+            SurfaceRegion::new(0., 0., 20., 10., 99., SurfaceTag::Frost).clipped([20., 10.]);
+        assert_eq!(square.map(|r| r.radius), Some(5.));
+        assert!(
+            SurfaceRegion::new(0., 0., 0., 10., 0., SurfaceTag::Glass)
+                .clipped([64., 40.])
+                .is_none()
+        );
+        assert!(
+            !SurfaceRegion::new(f32::NAN, 0., 10., 10., 0., SurfaceTag::Glass)
+                .clipped([64., 40.])
+                .is_some()
+        );
     }
 }

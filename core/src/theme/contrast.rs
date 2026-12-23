@@ -86,6 +86,20 @@ impl Backdrop {
             lightest: color,
         }
     }
+
+    /// A backdrop bounded by two known colours.
+    pub const fn new(darkest: Color, lightest: Color) -> Self {
+        Self { darkest, lightest }
+    }
+
+    /// The smallest range that holds every supplied colour, or `None` for an
+    /// empty sample.
+    pub fn from_colors(colors: &[Color]) -> Option<Self> {
+        let (first, rest) = colors.split_first()?;
+        Some(rest.iter().fold(Self::solid(*first), |range, color| {
+            range.union(Self::solid(*color))
+        }))
+    }
 }
 
 impl Backdrop {
@@ -211,6 +225,13 @@ impl Surface<'_> {
         (floor.percent()..=100)
             .map(Opacity::from_percent)
             .find(|opacity| self.worst_ratio(*opacity, backdrop) >= MIN_TEXT_CONTRAST)
+    }
+
+    /// The tint at the least readable opacity at or above `floor`, or `None`
+    /// when even full opacity falls short.
+    pub fn readable_tint(&self, floor: Opacity, backdrop: Backdrop) -> Option<Color> {
+        self.readable_opacity(floor, backdrop)
+            .map(|opacity| self.tint.with_opacity(opacity))
     }
 
     /// The lowest contrast any ink reaches at `opacity`, over either end of

@@ -80,7 +80,7 @@ nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,
 .level .fill { height:100%; border-radius:6px; background:linear-gradient(90deg,color-mix(in srgb,var(--a) 82%,#285673),color-mix(in srgb,var(--a) 65%,#82c4c8)); box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -2px 4px rgba(20,56,76,.2) }
 .line { justify-content:space-between }
 .pill,#reset {
-  border:1px solid rgba(255,255,255,.45);
+  border:0;
   border-radius:999px;
   padding:0 14px;
   font-weight:600;
@@ -112,15 +112,48 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .tab-panel.first-tab { border-top-left-radius:0 }
 #panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
 .frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
-.panel-rows { display:flex; flex-direction:column; gap:4px }
-.panel-rows button { width:100%; justify-content:space-between; gap:8px; padding:0 8px; border-radius:10px }
+.panel-rows { display:grid; grid-template-columns:repeat(3,1fr); gap:4px }
+.panel-rows button { width:100%; justify-content:flex-start; gap:8px; padding:0 8px; border-radius:10px; min-height:30px }
+.panel-rows .row-icon { width:15px; height:15px; flex:none }
 .panel-rows button[aria-pressed="true"] { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 2px 6px rgba(24,42,56,.09); color:#1a5fb4; font-weight:600 }
-.panel-rows button:not([aria-pressed="true"]):hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
+.panel-rows .state-hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
+.panel-rows .state-pressed { background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 3px rgba(24,42,56,.09) }
+.panel-rows .state-focused { outline:2px solid rgba(53,132,228,.6); outline-offset:3px }
+.panel-rows .state-disabled { opacity:.55 }
+.panel-rows .row-tag { margin-left:auto; font-size:11px; color:#656769 }
+/* Overlays page */
+.icon-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-radius:8px; background:rgba(224,236,242,.88); color:#2e3436 }
+.icon-strip .icon-dot { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; flex:none }
+.osd-row .osd-surface { position:relative }
+.osd-row .osd-pill { position:absolute; display:flex; align-items:center; gap:8px; padding:0 18px; border-radius:999px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 24px rgba(0,0,0,.2); font-size:13px; white-space:nowrap; overflow:hidden }
+.osd-row .osd-pill.accent { color:#1a5fb4 }
+.osd-row .osd-pill.danger { color:#c01c28 }
+.osd-row .osd-meter { flex:1; height:12px; border-radius:6px; background:rgba(26,36,44,.08); overflow:hidden }
+.osd-row .osd-meter span { display:block; height:100%; background:#3584e4; border-radius:6px }
+.tooltip-wrap { padding:12px; border-radius:8px; background:#a8c0ce }
+.tooltip-card { display:flex; align-items:center; justify-content:center; height:30px; border-radius:8px; background:rgba(46,52,54,.9); color:white; font-size:13px; border:1px solid rgba(255,255,255,.18); white-space:nowrap; overflow:hidden }
+.toast-wrap { border-radius:16px; background:rgba(224,236,242,.88) }
+.toast-card { display:flex; align-items:flex-start; gap:8px; padding:12px; font-size:13px; height:100%; box-sizing:border-box }
+.toast-card .toast-icon { width:15px; height:15px; border:1.5px solid currentColor; border-radius:4px; flex:none; margin-top:3px }
+.toast-card .toast-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px }
+.toast-card .toast-app { font-size:12px; color:#656769 }
+.toast-card .toast-summary { font-size:15px; font-weight:600 }
+.toast-card .toast-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.toast-card .toast-actions { display:flex; gap:4px }
+.toast-card .toast-actions button { min-height:30px; flex:1; border-radius:10px }
+.toast-card .toast-close { padding:0 8px; border-radius:10px; min-height:30px }
+.dock-row { padding:8px; border-radius:16px; background:rgba(224,236,242,.88); display:flex; gap:8px; align-items:center }
+.dock-tile { width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; flex:none }
+.dock-tile.active { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border:1px solid rgba(255,255,255,.55) }
+.dock-tile .dock-dot { position:absolute; bottom:3px; left:20px; width:4px; height:4px; border-radius:50%; background:#2e3436 }
+.anchored-stage { position:relative; border-radius:16px; background:#a8c0ce }
+.anchored-card { position:absolute; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
+.anchored-card .nub { position:absolute; top:-6px; width:22px; height:12px; background:rgba(224,236,242,.88); clip-path:polygon(0 100%,50% 0,100% 100%); }
 </style>
 <body>
 <main id="frame">
 <h1 id="title">Meniscus Gallery</h1>
-<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button><button>Tabs</button><button>Panels</button></nav>
+<nav id="navigation" aria-label="Gallery sections"><button aria-pressed="true">Buttons</button><button>Inputs</button><button>Materials</button><button>Type</button><button>Tabs</button><button>Overlays</button><button>Panels</button></nav>
 <div id="caption">Sea-glass pebble / Toolbar on glass</div>
 <div class="page" id="examples"><div class="page" data-page>
 <div id="toolbar" class="tools">
@@ -159,12 +192,30 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </div>
 </div>
 <div class="page" data-page hidden>
+<div class="line" id="overlay-controls"><button class="pill">Show OSD (0)</button><span>Overlay ready</span></div>
+<div class="icon-strip" id="overlay-icons"><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span></div>
+<div class="line" id="overlay-osd">
+<div class="osd-surface" style="width:266px;height:92px"><div class="osd-pill" style="left:32px;top:8px;width:202px;height:40px"><span>Volume</span><span class="osd-meter"><span style="width:65%"></span></span><span>65%</span></div></div>
+<div class="osd-surface" style="width:156px;height:92px"><div class="osd-pill accent" style="left:32px;top:8px;width:92px;height:40px">Saved · 0</div></div>
+<div class="osd-surface" style="width:252px;height:92px"><div class="osd-pill danger" style="left:32px;top:8px;width:188px;height:40px">Couldn't save the document</div></div>
+</div>
+<div class="tooltip-wrap" id="overlay-tooltip"><div class="tooltip-card" style="width:157px">Tooltip on dark frost</div></div>
+<div class="toast-wrap" id="overlay-toast" style="width:352px;height:170px"><div class="toast-card"><span class="toast-icon"></span><div class="toast-body"><span class="toast-app">Editor</span><span class="toast-summary">Saved</span><span class="toast-text">All changes were written to disk. The previous revision remains available.</span><div class="toast-actions"><button>Later</button></div></div><button class="toast-close">×</button></div></div>
+<div class="dock-row" id="overlay-dock"><div class="dock-tile active"><span class="dock-dot"></span></div><div class="dock-tile"></div></div>
+<div class="anchored-stage" id="overlay-panel" style="width:560px;height:160px"><div class="anchored-card" style="left:110px;top:48px;width:340px;height:96px"><div class="nub" style="left:159px"></div><strong>Anchored frost panel</strong><span style="color:#656769;font-size:11px">surface 404×124 · blur 340×105 · input 340×96</span></div></div>
+<div id="overlay-calendar" style="height:420px"></div>
+</div>
+<div class="page" data-page hidden>
 <div class="line" id="panel-controls"><button class="pill panel-emerge" aria-pressed="false">Emerge 100%</button><span class="panel-ping-count">Inner pings: 0</span></div>
 <div id="panel-stage"><div class="frost-demo">
-<div class="line"><strong>Audio output</strong><span class="tab-panel-note">Press empty space</span></div>
+<div class="line"><strong>Selectable row states</strong><span class="tab-panel-note">Press empty space</span></div>
 <div class="panel-rows">
-<button type="button" aria-pressed="true"><span>Studio Headphones</span><span>Default</span></button>
-<button type="button" aria-pressed="false"><span>Built-in Speakers</span></button>
+<button type="button"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Resting</span></button>
+<button type="button" class="state-hover"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Hovered</span></button>
+<button type="button" aria-pressed="true"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Selected</span><span class="row-tag">Default</span></button>
+<button type="button" class="state-focused"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Focused</span></button>
+<button type="button" class="state-pressed"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Pressed</span></button>
+<button type="button" class="state-disabled" disabled><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Disabled</span></button>
 </div>
 <div class="line"><span class="tab-panel-note">Isolated inner control</span><button type="button" class="pill panel-ping">Ping</button></div>
 </div></div>
@@ -201,6 +252,7 @@ const names = [
     "Surface materials and accent colours",
     "System font families / Edit the sample on Inputs",
     "Unified folder tab sheet with shared press physics and isolated close",
+    "Icons, OSD, tooltip, toast, dock tile and anchored panel regions",
     "Frosted emerging panels, panel press physics and selectable rows"
 ];
 const pages = [...document.querySelectorAll("[data-page]")];

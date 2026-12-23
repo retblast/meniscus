@@ -33,7 +33,7 @@ use gpui::{
     point, prelude::*, px, quad, relative, rgb, rgba, size, transparent_black,
 };
 
-use crate::theme::color::Opacity;
+use crate::theme::button::Tone;
 use crate::theme::materials::{
     SurfaceLight, THUMB_REST, ThumbLight, bar_edge, blend_toward, lit_edge, paint_soft_light,
     radius, resolve_style, to_rgba,
@@ -152,9 +152,12 @@ pub struct SwitchStyle {
 /// (background, optional border, text).
 ///
 /// A ghost control sits on frost and has no fill until hover, so its text is
-/// frost's and glass is never stacked on glass (section 7.1, panels with
-/// fields). Its hovered and pressed fills are utility glass's. Selected, it
+/// frost's. Its hovered and pressed fills are utility glass's. Selected, it
 /// draws the hug. Keyboard focus changes no colour: it is the ring.
+///
+/// Rails and controls may now be nested pebbles on chrome; compositor region
+/// hints describe the stack and use one blur source per output so a nested
+/// pebble gets stronger refraction rather than a second blur.
 pub fn ghost_style(state: ControlState, tokens: &Tokens) -> (Rgba, Option<Rgba>, Rgba) {
     let edge = tokens
         .preferences()
@@ -332,7 +335,10 @@ impl WheelMotion {
 }
 
 impl PageScroll {
-    #[cfg(test)]
+    /// Whether a wheel easing animation is still running.
+    ///
+    /// Consumers can use this in scenario tests and diagnostics; the scroll
+    /// position itself comes from the `Deref<ScrollHandle>` methods.
     pub fn is_animating(&self) -> bool {
         self.wheel.motion.get().is_some()
     }
@@ -473,69 +479,9 @@ pub fn switch_style(on: bool, tokens: &Tokens) -> SwitchStyle {
     }
 }
 
-/// The tone of a droplet: the colour that tints its glass. §4.2
-///
-/// A neutral droplet has no tone, so its shine is white. A tinted droplet's
-/// shine is the tone lightened toward white, never plain white: a white
-/// blob on coloured glass reads as grime, while a coloured shine reads as
-/// light coming through the glass.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Tone {
-    /// No tint: the glass is white.
-    Neutral,
-
-    /// The accent in use.
-    Accent,
-
-    /// The danger ink.
-    Danger,
-}
-
-impl Tone {
-    /// The tone's ink: the colour its label is drawn in. §4.2
-    pub fn ink(self, tokens: &Tokens) -> Color {
-        match self {
-            Self::Neutral => tokens.colors.ink,
-            Self::Accent => tokens.accent_ink,
-            Self::Danger => tokens.colors.danger,
-        }
-    }
-
-    /// The tone's colour: the accent in use or the danger ink. The neutral
-    /// tone has none.
-    fn tint(self, tokens: &Tokens) -> Option<Color> {
-        match self {
-            Self::Neutral => None,
-            Self::Accent => Some(tokens.accent),
-            Self::Danger => Some(tokens.colors.danger),
-        }
-    }
-
-    /// The tone's wash over the droplet's body, at rest or on hover.
-    ///
-    /// The accent takes the droplet's own wash, and the danger ink the
-    /// lighter one, because a wash strong enough for the accent would dull
-    /// the red (section 4.1).
-    fn wash(self, tokens: &Tokens, hovered: bool) -> Option<(Color, Opacity)> {
-        let droplet = tokens.meniscus().droplet;
-        let tint = self.tint(tokens)?;
-        let wash = match self {
-            Self::Accent => droplet.wash,
-            Self::Danger => droplet.tone_wash,
-            Self::Neutral => return None,
-        };
-        let percent = if hovered {
-            (f32::from(wash.percent()) * droplet.hover_wash_scale).min(100.) as u8
-        } else {
-            wash.percent()
-        };
-        Some((tint, Opacity::from_percent(percent)))
-    }
-}
-
 /// A droplet's resolved look.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DropletStyle {
+pub(crate) struct DropletStyle {
     /// The body's gradient: its top and its bottom.
     pub body_top: Rgba,
 
@@ -564,7 +510,7 @@ pub struct DropletStyle {
 /// tokens. The tone is a wash over the body, in the accent's own strength for
 /// the accent and the lighter one for the danger ink, and the hover raises
 /// both the body and the wash.
-pub fn droplet_style(tone: Tone, state: ControlState, tokens: &Tokens) -> DropletStyle {
+pub(crate) fn droplet_style(tone: Tone, state: ControlState, tokens: &Tokens) -> DropletStyle {
     let droplet = tokens.meniscus().droplet;
     let hovered = state == ControlState::Hovered;
     let gradient = match tone {
@@ -615,6 +561,23 @@ pub fn droplet_style(tone: Tone, state: ControlState, tokens: &Tokens) -> Drople
 /// of padding around a control at its edge.
 pub fn focus_ring(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
     keyboard_focus(control, FocusShape::Rectangle, radius, tokens)
+}
+
+/// Draw the focus ring unconditionally for a state catalogue or preview.
+///
+/// Interactive controls use [`focus_ring`] so the ring follows keyboard
+/// focus. This helper exists for [`crate::row::Row`]'s explicit `Focused`
+/// catalogue state and for static previews.
+pub(crate) fn focus_ring_forced(
+    control: Stateful<Div>,
+    radius: f32,
+    tokens: &Tokens,
+) -> Stateful<Div> {
+    control.child(rings(
+        focus_rings(FocusShape::Rectangle, tokens),
+        radius,
+        |_| true,
+    ))
 }
 
 /// Give `control`, a droplet, its keyboard focus: a ring that stands off it
@@ -761,42 +724,9 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
     .right(outset)
 }
 
-/// A ghost control: a tool or secondary action on frost, with no fill until
-/// hover. In [`ControlState::Selected`] it is a selected row or tab and
-/// draws the hug.
-///
-/// The caller adds the label, the click handler, and, for a row or tab, its
-/// role and `aria_selected`.
-#[cfg(test)]
-pub fn ghost(id: impl Into<SharedString>, tokens: &Tokens, state: ControlState) -> Stateful<Div> {
-    let id = id.into();
-    let selected = state == ControlState::Selected;
-    // The hug takes the chip radius (section 6.3, study 5).
-    let radius = if selected {
-        tokens.radii.chip
-    } else {
-        tokens.radii.button
-    };
-    let control = div()
-        .id(ElementId::from(id.clone()))
-        .debug_selector(move || id.to_string())
-        .min_h(px(tokens.controls.target))
-        .px_2()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .text_size(px(LABEL));
-    let control = ghost_face(control, radius, tokens, state);
-    if state == ControlState::Disabled {
-        control
-    } else {
-        focus_ring(control.focusable().tab_index(0), radius, tokens)
-    }
-}
-
 /// Build a ghost control whose complete composed subtree will be projected by
 /// [`projective_press`]. The caller adds content before applying the wrapper.
-pub fn projective_ghost(
+pub(crate) fn projective_ghost(
     id: impl Into<SharedString>,
     tokens: &Tokens,
     state: ControlState,
@@ -825,37 +755,9 @@ pub fn projective_ghost(
     }
 }
 
-/// Give a row with its own layout and focus handling the shared ghost face.
-/// Add the visible contents after the face.
-#[cfg(test)]
-pub fn ghost_face(
-    control: Stateful<Div>,
-    radius: f32,
-    tokens: &Tokens,
-    state: ControlState,
-) -> Stateful<Div> {
-    let (fill, edge, ink) = ghost_style(state, tokens);
-    let selected = state == ControlState::Selected;
-    let control = control
-        .rounded(px(radius))
-        .text_color(ink)
-        .border_1()
-        .border_color(edge.unwrap_or(fill))
-        .when(selected, |control| control.font_weight(FontWeight::BOLD));
-    match state {
-        ControlState::Disabled => control,
-        ControlState::Selected => control_face(control, radius, tokens, [fill; 3]),
-        _ => {
-            let (hovered, _, _) = ghost_style(ControlState::Hovered, tokens);
-            let (pressed, _, _) = ghost_style(ControlState::Pressed, tokens);
-            control_face(control, radius, tokens, [fill, hovered, pressed])
-        }
-    }
-}
-
 /// Give a composed projective control its ghost material without a second
 /// pressure tracker.
-pub fn ghost_face_projective(
+pub(crate) fn ghost_face_projective(
     control: Stateful<Div>,
     radius: f32,
     tokens: &Tokens,
@@ -1067,28 +969,6 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         .child(droplet_glint(knob, tokens, None))
 }
 
-/// A toggle built for [`projective_press`], with its label and switch as one
-/// composed Meniscus surface.
-pub fn projective_toggle(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    on: bool,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let label = label.into();
-    projective_ghost(id, tokens, ControlState::Resting)
-        .w_full()
-        .gap_2()
-        .role(Role::Switch)
-        .aria_label(label.clone())
-        .aria_toggled(toggled(on))
-        .child(press_content(
-            div().flex_1().min_w(px(0.)).truncate().child(label),
-            tokens,
-        ))
-        .child(press_content(switch(on, tokens), tokens))
-}
-
 /// The assistive-technology state of something that is on or off, or chosen
 /// or not.
 pub fn toggled(on: bool) -> Toggled {
@@ -1298,84 +1178,6 @@ fn segment(
     )
 }
 
-/// A droplet button: the shape a button takes in Meniscus. §4
-///
-/// The caller adds the click handler, the role, and the label. The droplet's
-/// body is an absolute child, so the label and press shading can sit above it.
-pub fn droplet_button(
-    id: impl Into<SharedString>,
-    content: impl IntoElement,
-    tone: Tone,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let id = id.into();
-    let resting = droplet_style(tone, ControlState::Resting, tokens);
-    let hovered = droplet_style(tone, ControlState::Hovered, tokens);
-    let body = droplet_body(id.clone(), resting, hovered, tokens);
-    let control = div()
-        .id(ElementId::from(id.clone()))
-        .debug_selector(move || id.to_string())
-        .role(Role::Button)
-        .relative()
-        .flex()
-        .items_stretch()
-        .min_h(px(tokens.controls.target))
-        .focusable()
-        .tab_index(0);
-    let radius = radius(MaterialType::Droplet, tokens);
-    let pressure = Pressure::projective(tokens);
-    let face = div()
-        .id("projective-droplet-face")
-        .relative()
-        .flex()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .shadow(droplet_shadow(tokens))
-        .active(|style| style.shadow(droplet_pressed_shadow(tokens)))
-        .child(body)
-        .child(pressure.layer(radius, tokens))
-        .child(
-            div()
-                .px(px(tokens.spacing.scale[5]))
-                .text_color(resting.ink)
-                .text_size(px(LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(content),
-        );
-    let shadow = tokens.meniscus().droplet.shadow.key;
-    let padding = px(2. * shadow.sigma + shadow.y.abs()).max(px(1.));
-    let effect = pressure.projection(tokens, padding);
-    let control = pressure
-        .track(control)
-        .child(projected_content(face, effect));
-    droplet_focus(control, radius, tokens)
-}
-
-/// Keep the icon and label together on the projected face.
-pub fn droplet_button_with_icon(
-    id: impl Into<SharedString>,
-    label: &'static str,
-    icon_path: impl Into<SharedString>,
-    tone: Tone,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let ink = droplet_style(tone, ControlState::Resting, tokens).ink;
-    let content = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            gpui::svg()
-                .path(icon_path.into())
-                .size(px(LABEL))
-                .text_color(ink),
-        )
-        .child(label);
-    droplet_button(id, content, tone, tokens).aria_label(label)
-}
-
 /// A slider: a pill track and a droplet thumb. §3, §7
 ///
 /// `value` is the value from 0 to 100, or `None` when the control cannot be
@@ -1384,7 +1186,7 @@ pub fn droplet_button_with_icon(
 /// The thumb is the control the keyboard reaches, so the focus rings are the
 /// droplet's two rings around it. The track takes the pointer: a click sets
 /// the value, and a drag keeps setting it.
-pub fn slider(
+pub(crate) fn slider(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     value: Option<u8>,
@@ -1395,7 +1197,7 @@ pub fn slider(
 }
 
 /// The shared level control with an integer range other than percentages.
-pub fn ranged_slider(
+pub(crate) fn ranged_slider(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     value: Option<u8>,
@@ -2193,14 +1995,6 @@ pub(super) fn press_position(bounds: Bounds<Pixels>, position: Point<Pixels>) ->
     ]
 }
 
-#[cfg(test)]
-pub fn press_button(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
-    let pressure = Pressure::new(tokens);
-    pressure
-        .track(control.relative())
-        .child(pressure.layer(radius, tokens))
-}
-
 /// Exposed card background accepts a shallow press after its children handle input.
 pub fn press_panel(
     control: Stateful<Div>,
@@ -2645,129 +2439,6 @@ fn fade_hover(
     )
 }
 
-/// A calm matte sea-glass face with a denser center, translucent rim, and soft sheen.
-fn droplet_body(
-    id: SharedString,
-    resting: DropletStyle,
-    hovered: DropletStyle,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let prefs = tokens.preferences();
-    let high_contrast = prefs.high_contrast;
-    let reduced_transparency = prefs.reduced_transparency;
-    let duration = if prefs.reduced_motion {
-        tokens.motion.reduced
-    } else {
-        tokens.motion.durations.micro
-    };
-    let press_curve = tokens.motion.ease_out;
-    let radius_px = radius(MaterialType::Droplet, tokens);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let resting_base = blend_toward(resting.body_bottom, resting.body_top, 0.5);
-    let hovered_base = blend_toward(hovered.body_bottom, hovered.body_top, 0.5);
-    let link = Rc::new(RefCell::new(None::<Rc<Cell<HoverFade>>>));
-    let on_hover = link.clone();
-    let fill = canvas(
-        move |_, window, _| {
-            window.with_global_id("droplet-sea-glass".into(), |id, window| {
-                window.with_element_state(id, |state: Option<Rc<Cell<HoverFade>>>, window| {
-                    let now = Instant::now();
-                    let state =
-                        state.unwrap_or_else(|| Rc::new(Cell::new(HoverFade::new(0., 0., now))));
-                    let fade = state.get();
-                    let amount = fade.eased(now, duration, press_curve);
-                    if amount != fade.target {
-                        window.request_animation_frame();
-                    }
-                    link.replace(Some(state.clone()));
-                    (amount, state)
-                })
-            })
-        },
-        move |bounds, amount, window, _| {
-            let corner = px(radius_px).min(bounds.size.width.min(bounds.size.height) / 2.);
-            let corners = Corners::all(corner);
-            let base = blend_toward(resting_base, hovered_base, amount);
-            if high_contrast || reduced_transparency {
-                let solid = Rgba { a: 1., ..base };
-                window.paint_quad(quad(
-                    bounds,
-                    corners,
-                    solid,
-                    px(if high_contrast { EDGE } else { 0. }),
-                    if high_contrast {
-                        edge_color
-                    } else {
-                        transparent_black().into()
-                    },
-                    BorderStyle::Solid,
-                ));
-                return;
-            }
-            let center = sea_glass_fill(base, 0.0);
-            let rim = sea_glass_fill(base, 1.0);
-            window.paint_quad(
-                gpui::fill(bounds, vertical_gradient(rim, center)).corner_radii(corner),
-            );
-            let edge_alpha = 0.45 + 0.15 * amount;
-            let edge = Rgba {
-                a: edge_alpha,
-                ..rgb(0xffffff)
-            };
-            window.paint_quad(outline(bounds, edge, BorderStyle::Solid).corner_radii(corner));
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            if w > 0. && h > 0. {
-                let sheen = 0.08 + 0.10 * amount;
-                paint_soft_light(
-                    window,
-                    bounds,
-                    f32::from(corner),
-                    [0.35, 0.18],
-                    [w * 0.90, h * 1.10],
-                    Rgba {
-                        a: sheen,
-                        ..rgb(0xffffff)
-                    },
-                );
-            }
-        },
-    )
-    .absolute()
-    .inset_0();
-    div()
-        .id(ElementId::from(format!("{id}-body")))
-        .absolute()
-        .inset_0()
-        .rounded_full()
-        .on_hover(move |is_hovered, window, _| {
-            if let Some(state) = on_hover.borrow().as_ref() {
-                let target = if *is_hovered { 1. } else { 0. };
-                let fade = state.get();
-                if fade.target != target {
-                    let now = Instant::now();
-                    state.set(HoverFade {
-                        from: fade.eased(now, duration, press_curve),
-                        target,
-                        started: now,
-                    });
-                    window.refresh();
-                }
-            }
-        })
-        .child(fill)
-}
-
-/// The action button's diffuse shadow under the body.
-fn droplet_shadow(tokens: &Tokens) -> Vec<BoxShadow> {
-    vec![shadow_layer(tokens.meniscus().droplet.shadow.key)]
-}
-
-/// The droplet's shadow while it is pressed: smaller and tighter. §4.2
-fn droplet_pressed_shadow(tokens: &Tokens) -> Vec<BoxShadow> {
-    vec![shadow_layer(tokens.meniscus().droplet.pressed.shadow)]
-}
-
 /// One layer of a shadow.
 pub(super) fn shadow_layer(layer: ShadowLayer) -> BoxShadow {
     BoxShadow {
@@ -3090,7 +2761,7 @@ fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
 ///
 /// Stops animating at a static 55% fill under `reduced_motion`, and renders a
 /// solid accent fill under `high_contrast`.
-pub fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div> {
+pub(crate) fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div> {
     let track_h = tokens.controls.slider.track.max(12.);
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
@@ -3221,7 +2892,7 @@ fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
 }
 
 /// A read-only level track.
-pub fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
+pub(crate) fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
     level_body(
         "osd-level-track".into(),
         Some(f32::from(percent.min(100)) / 100.),
@@ -3305,30 +2976,9 @@ fn droplet_glint(
     )
 }
 
-/// Give an interactive face the standard hover, cursor light, and press.
-/// Add the visible contents after the face so the fill stays behind them.
-#[cfg(test)]
-pub fn control_face(
-    control: Stateful<Div>,
-    radius: f32,
-    tokens: &Tokens,
-    [resting, hovered, pressed]: [Rgba; 3],
-) -> Stateful<Div> {
-    let control = fade_hover(
-        control,
-        radius,
-        tokens,
-        Some(pressed),
-        None,
-        true,
-        move |amount| blend_alpha_safe(resting, hovered, amount),
-    );
-    press_button(control, radius, tokens)
-}
-
 /// Give an interactive face its shared hover and pointer light without adding
 /// a second press tracker. Wrap the completed control with [`projective_press`].
-pub fn control_face_projective(
+pub(crate) fn control_face_projective(
     control: Stateful<Div>,
     radius: f32,
     tokens: &Tokens,
@@ -3346,7 +2996,7 @@ pub fn control_face_projective(
 }
 
 /// The raised container used for settings and system level controls.
-pub fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
+pub(crate) fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
     let radius = tokens
         .radii
         .button

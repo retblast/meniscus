@@ -3,8 +3,10 @@ use gpui::{prelude::*, *};
 use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    controls, materials, panel, pebble, tab,
+    button, calendar, controls, dock, fonts, icons, level, materials, osd, panel, pebble,
+    row as row_component, slider, tab, text_input,
     theme::{Preferences, Tokens},
+    toast, toggle, tooltip,
 };
 use pages::{Demo, Page};
 
@@ -66,8 +68,7 @@ fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
 
 struct Gallery {
     demo: Demo,
-    sample: String,
-    sample_focus: FocusHandle,
+    sample_input: Entity<text_input::InputState>,
     focus: FocusHandle,
     scroll: controls::PageScroll,
     dump: Option<SyncSender<serde_json::Value>>,
@@ -78,6 +79,26 @@ struct Gallery {
     tabs: Vec<(usize, String, tab::TabPress)>,
     active_tab: usize,
     next_tab_id: usize,
+    panel_renderer: Rc<RefCell<panel::PanelRenderer>>,
+    osd_renderers: RefCell<Vec<osd::PillRenderer>>,
+    calendar: calendar::CalendarState,
+    wallpaper: std::sync::Arc<RenderImage>,
+}
+
+fn synthetic_wallpaper() -> std::sync::Arc<RenderImage> {
+    let (width, height) = (32_u32, 32_u32);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let blue = 170 + ((x + y) % 48) as u8;
+            let green = 135 + ((x * 2 + y) % 56) as u8;
+            let red = 105 + ((x + y * 2) % 64) as u8;
+            pixels.extend_from_slice(&[blue, green, red, 255]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(width, height, pixels)
+        .unwrap_or_else(|| image::RgbaImage::new(width, height));
+    std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
 }
 
 fn default_tabs() -> Vec<(usize, String, tab::TabPress)> {
@@ -115,6 +136,7 @@ impl Render for Gallery {
             Page::Materials => self.materials(&probe, tokens, cx),
             Page::Type => self.typography(&probe, tokens, cx),
             Page::Tabs => self.tabs_page(&probe, tokens, cx),
+            Page::Overlays => self.overlays_page(&probe, tokens, window, cx),
             Page::Panels => self.panels_page(&probe, tokens, cx),
         };
         let mut options = probe
@@ -137,31 +159,37 @@ impl Render for Gallery {
                 |p: &mut Preferences| &mut p.reduced_transparency,
             ),
         ] {
-            let toggle =
-                controls::projective_toggle(id, label, *field(&mut self.preferences), tokens)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let value = field(&mut this.preferences);
-                        *value = !*value;
-                        this.tokens.set_preferences(this.preferences);
-                        cx.notify();
-                    }));
-            options = options.child(controls::projective_press(toggle, tokens));
-        }
-        let action =
-            controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, tokens)
-                .aria_label("Reset gallery")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.demo = Demo::default();
-                    this.sample.clear();
-                    this.count = 0;
-                    this.pinned = false;
-                    this.tabs = default_tabs();
-                    this.active_tab = 0;
-                    this.next_tab_id = 3;
-                    this.preferences = Preferences::default();
+            let toggle = toggle::row(id, label, *field(&mut self.preferences), tokens).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let value = field(&mut this.preferences);
+                    *value = !*value;
                     this.tokens.set_preferences(this.preferences);
                     cx.notify();
-                }));
+                }),
+            );
+            options = options.child(controls::projective_press(toggle, tokens));
+        }
+        let action = button::droplet(
+            "reset",
+            "Reset gallery",
+            "Reset gallery",
+            button::Tone::Accent,
+            tokens,
+            cx.listener(|this, _, window, cx| {
+                this.demo = Demo::default();
+                this.sample_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                this.count = 0;
+                this.pinned = false;
+                this.tabs = default_tabs();
+                this.active_tab = 0;
+                this.next_tab_id = 3;
+                this.calendar = calendar::CalendarState::default();
+                this.preferences = Preferences::default();
+                this.tokens.set_preferences(this.preferences);
+                cx.notify();
+            }),
+        );
         let dump = self.dump.clone();
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
@@ -262,38 +290,59 @@ impl Render for Gallery {
 }
 
 fn main() {
-    let families = meniscus_ui::fonts::FontPreferences::default().resolve_fontconfig();
-    gpui_platform::application().run(move |cx| {
-        cx.set_global(families);
-        let task = cx.open_window(WindowOptions::default(), |window, cx| {
-            window.set_window_title("Meniscus Gallery");
-            cx.new(|cx| {
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                Gallery {
-                    demo: Demo::default(),
-                    sample: String::new(),
-                    sample_focus: cx.focus_handle(),
-                    focus,
-                    scroll: controls::PageScroll::default(),
-                    dump: dump_channel(),
-                    preferences: Preferences::default(),
-                    tokens: Tokens::default(),
-                    pinned: false,
-                    count: 0,
-                    tabs: default_tabs(),
-                    active_tab: 0,
-                    next_tab_id: 3,
+    let (families, font_files) = fonts::FontPreferences::default().resolve_fontconfig_with_files();
+    gpui_platform::application()
+        .with_assets(icons::Assets)
+        .run(move |cx| {
+            let text_system = std::sync::Arc::clone(cx.text_system());
+            let installed = text_system.all_font_names();
+            let font_file = fonts::resolve_emoji_font_file(font_files.emoji.as_deref());
+            fonts::load_emoji_fallback(&text_system, &installed, font_file.as_deref());
+            cx.set_global(families);
+            let task = cx.open_window(WindowOptions::default(), |window, cx| {
+                window.set_window_title("Meniscus Gallery");
+                cx.new(|cx| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    let sample_input = cx.new(|cx| {
+                        let defaults = Tokens::default();
+                        let mut state = text_input::InputState::new(window, cx)
+                            .cursor_color(defaults.controls.text_cursor)
+                            .placeholder_color(defaults.colors.ink_3);
+                        state.set_placeholder("Type a sample for the Type page", window, cx);
+                        state
+                    });
+                    Gallery {
+                        demo: Demo::default(),
+                        sample_input,
+                        focus,
+                        scroll: controls::PageScroll::default(),
+                        dump: dump_channel(),
+                        preferences: Preferences::default(),
+                        tokens: Tokens::default(),
+                        pinned: false,
+                        count: 0,
+                        tabs: default_tabs(),
+                        active_tab: 0,
+                        next_tab_id: 3,
+                        panel_renderer: Rc::new(RefCell::new(panel::PanelRenderer::new())),
+                        osd_renderers: RefCell::new(vec![
+                            osd::PillRenderer::new(),
+                            osd::PillRenderer::new(),
+                            osd::PillRenderer::new(),
+                        ]),
+                        calendar: calendar::CalendarState::default(),
+                        wallpaper: synthetic_wallpaper(),
+                    }
+                })
+            });
+            cx.spawn(async move |_| {
+                if let Err(error) = task.await {
+                    eprintln!("Cannot open the gallery: {error}");
+                    std::process::exit(1);
                 }
             })
+            .detach();
+            cx.activate(true);
         });
-        cx.spawn(async move |_| {
-            if let Err(error) = task.await {
-                eprintln!("Cannot open the gallery: {error}");
-                std::process::exit(1);
-            }
-        })
-        .detach();
-        cx.activate(true);
-    });
 }

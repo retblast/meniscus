@@ -12,6 +12,7 @@
           ./Cargo.toml
           ./Cargo.lock
           ./core
+          ./client
           ./ui
           ./gallery
           ./docs/mocks/kit/tokens.css

@@ -43,6 +43,15 @@ impl Color {
         Self::new(red, green, blue, 255)
     }
 
+    /// Build a colour from straight sRGB components in `0.0..=1.0`.
+    ///
+    /// Components are clamped and rounded to 8-bit channels. This converts
+    /// renderer colour types without a test-only helper.
+    pub fn from_rgba(red: f32, green: f32, blue: f32, alpha: f32) -> Self {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Self::new(channel(red), channel(green), channel(blue), channel(alpha))
+    }
+
     pub const fn black() -> Self {
         Self::from_rgb(0, 0, 0)
     }
