@@ -244,7 +244,10 @@ and stable hit targets.
   high-saturation "candy" highlights with a broad matte sheen and a radial
   opacity gradient—denser in the center for readable text (4.5:1+), tapering
   slightly translucent at the rounded rim. Use muted mineral tones (`Slate`,
-  `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`).
+  `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`). Pebble buttons stay
+  optically clear through hover and press: their press feedback is the
+  projective recess, tighter shadow, rim and pointer light, never a
+  theme-tinted fill. Only an explicit selected state draws the inset stone.
 - **Recessed paper motif:** Reading and editing surfaces use opaque coastal
   limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
   mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass

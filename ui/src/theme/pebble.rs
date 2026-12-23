@@ -57,9 +57,9 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
     let (base, edge, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Hovered | Focused => (
-            tint(rgba(0xf7fafc78), a, 0.08),
-            rgba(0xffffff66),
-            vec![shadow(rgba(0x182a3812), 0., 2., 6., 0., false)],
+            Rgba::default(),
+            rgba(0xffffff59),
+            vec![shadow(rgba(0x182a3814), 0., 2., 6., 0., false)],
             0.22,
         ),
         Selected => (
@@ -68,10 +68,12 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
             vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
         ),
+        // A press must read as physical depth, not as a theme-coloured fill.
+        // The face's rim, tighter shadow and projective recess carry the press.
         Pressed => (
-            tint(rgba(0xe5eff6eb), a, 0.24),
-            rgba(0xffffff99),
-            vec![shadow(rgba(0x182a3816), 0., 1., 3., 0., false)],
+            Rgba::default(),
+            rgba(0xffffff8c),
+            vec![shadow(rgba(0x182a3824), 0., 1., 3., 0., false)],
             0.14,
         ),
     };
@@ -103,12 +105,14 @@ impl Face {
             shadow.color.a *= opacity;
         }
         window.paint_drop_shadows(bounds, corner, &shadows);
-        let fill = linear_gradient(
-            180.,
-            linear_color_stop(fade(self.top), 0.),
-            linear_color_stop(fade(self.bottom), 1.),
-        );
-        window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+        if self.top.a > 0. || self.bottom.a > 0. {
+            let fill = linear_gradient(
+                180.,
+                linear_color_stop(fade(self.top), 0.),
+                linear_color_stop(fade(self.bottom), 1.),
+            );
+            window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+        }
         window.paint_quad(
             outline(bounds, fade(self.edge), BorderStyle::Solid).corner_radii(px(radius)),
         );
@@ -292,11 +296,12 @@ mod tests {
         assert!(selected.shadows.iter().all(|s| !s.inset));
         assert!(pressed.shadows.iter().all(|s| !s.inset));
         assert_eq!(selected.highlight, 0.);
-        assert!(raised.top.a < selected.top.a);
-        assert!(raised.top.a < pressed.top.a);
-        assert!(raised.top.a > raised.bottom.a);
+        // Hover and press stay optically clear: no theme-coloured fill.
+        assert_eq!((raised.top.a, raised.bottom.a), (0., 0.));
+        assert_eq!((pressed.top.a, pressed.bottom.a), (0., 0.));
         assert!(selected.top.a > selected.bottom.a);
-        assert!(pressed.top.a > pressed.bottom.a);
+        assert!(selected.top.a > 0.);
+        assert!(raised.shadows[0].blur_radius > pressed.shadows[0].blur_radius);
         assert!(raised.highlight < 0.35);
         assert!(pressed.highlight < 0.25);
         assert_eq!(
