@@ -40,9 +40,14 @@ nix develop --command cargo build --locked -p meniscus-core
 
 ## Using Meniscus in another crate
 
+The `retblast/gpui` fork keeps `main` as a mirror of upstream GPUI. Meniscus
+and R-suite work lives on its `meniscus` branch, which is rebased onto upstream
+`main`. Pin consumers to a commit from that branch; the revision lives in
+[`ui/Cargo.toml`](ui/Cargo.toml).
+
 Pin the consuming application to the same `retblast/gpui` revision as
 `meniscus-ui`. Two different GPUI revisions compile two incompatible sets of
-GPUI types. The revision lives in [`ui/Cargo.toml`](ui/Cargo.toml).
+GPUI types.
 
 ```toml
 [dependencies]

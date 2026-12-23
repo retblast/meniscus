@@ -144,6 +144,14 @@ repository.
   `flake.nix`, and use the project development shell with `--locked`. Do not
   activate a host configuration or change system services during verification.
 
+## GPUI fork
+
+Meniscus and R-suite apps consume the `retblast/gpui` fork. Its `main` branch
+mirrors upstream `zed-industries/gpui`; fork-specific work lives on the
+`meniscus` branch, which is rebased onto upstream `main`. Pin consumers to a
+commit from `meniscus` and keep the same revision across workspace crates.
+R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
+
 ## Versions and releases
 
 - Follow Semantic Versioning 2.0.0 (`https://semver.org`). Each change landing
