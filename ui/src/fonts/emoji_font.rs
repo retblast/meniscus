@@ -1,12 +1,11 @@
 //! The colour emoji font, rebuilt so that the text system draws emoji with it
 //! in text of every weight.
 //!
-//! GPUI 0.3.11 and cosmic-text 0.19.0 each pass over Noto Color Emoji as it
-//! ships:
+//! GPUI and cosmic-text 0.19.0 each pass over Noto Color Emoji as it ships:
 //!
 //! - GPUI drops a font fallback whose face has no glyph for the Latin `m`
-//!   (`load_family` in gpui-pre-wgpu's `cosmic_text_system.rs`), and an emoji
-//!   font has no Latin letters. Without the fallback, cosmic-text's own order
+//!   (`load_family` in `gpui_renderer_wgpu`'s `cosmic_text_system.rs`), and an
+//!   emoji font has no Latin letters. Without the fallback, cosmic-text's own order
 //!   decides, and it tries DejaVu Sans before any emoji font.
 //! - cosmic-text takes a named family only from a face of the text's exact
 //!   weight, or from a variable face whose weight axis covers that weight

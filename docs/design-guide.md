@@ -212,9 +212,9 @@ Before migrating a component in a consuming app:
      layer-surface blur/input regions, socket CLI, and settings persistence.
    - `rterm` keeps VT/ANSI colors, PTY lifecycle, cell metrics, pane layout,
      keybindings, selection, and scrollback.
-2. **Add the matching GPUI `[patch.crates-io]` block** in the consumer's root
-   `Cargo.toml` (see [README.md](../README.md#using-meniscus-in-another-crate)).
-   Verify there is only one `gpui-pre` version in `cargo tree -d -p gpui-pre`.
+2. **Pin the same `retblast/gpui` revision** as `meniscus-ui` in the consumer's
+   root `Cargo.toml` (see [README.md](../README.md#using-meniscus-in-another-crate)).
+   Verify `cargo tree -d` does not list two different `gpui` packages.
 3. **Replace one control family at a time.** Do not copy `controls.rs`,
    `materials.rs`, or `pebble.rs` back into the app.
 4. **Match existing tests and captures.** Compare before/after screenshots at
