@@ -460,7 +460,7 @@ pub fn switch_style(on: bool, tokens: &Tokens) -> SwitchStyle {
     // The knob is droplet-like: the top of the droplet's white body, so a
     // trace of the track shows through it. It is solid when transparency
     // is not wanted.
-    let knob = if preferences.reduced_transparency || preferences.high_contrast {
+    let knob = if tokens.uses_solid_fallbacks() {
         Color::white()
     } else {
         Color::white().with_opacity(droplet.gradient.top)
@@ -598,7 +598,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
     let paper = tokens.meniscus().paper;
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
-    let reduced_transparency = prefs.reduced_transparency;
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let inset = BoxShadow {
         color: rgba(0x182a3824).into(),
         offset: point(px(0.), px(1.)),
@@ -606,25 +606,45 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         spread_radius: px(0.),
         inset: true,
     };
+    let accent = tokens.accent;
+    let center = tokens
+        .paper
+        .background
+        .mix(accent, 0.10)
+        .with_opacity(crate::theme::Opacity::from_percent(94));
+    let edge = tokens
+        .ambient
+        .background
+        .with_opacity(crate::theme::Opacity::from_percent(38));
+    let field_surface = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            window.paint_quad(gpui::fill(bounds, to_rgba(edge)).corner_radii(corner));
+            let glow = Background::radial_light(to_rgba(center), [0.5, 0.5], [0.58, 0.92]);
+            window.paint_quad(gpui::fill(bounds, glow).corner_radii(corner));
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full();
     let field = div()
         .id(id)
         .relative()
         .flex_shrink_0()
         .px_3()
         .rounded(px(radius))
-        .bg(if high_contrast || reduced_transparency {
-            to_rgba(if high_contrast {
+        .when(solid_fallback, |field| {
+            field.bg(to_rgba(if high_contrast {
                 tokens.paper.background
             } else {
                 paper.field_fill
-            })
-            .into()
-        } else {
-            vertical_gradient(rgba(0xe2ecf26b), rgba(0xf7f5f0f5))
+            }))
         })
+        .when(!solid_fallback, |field| field.child(field_surface))
         .text_color(to_rgba(tokens.paper.text))
         .border_1()
-        .border_color(if high_contrast || reduced_transparency {
+        .border_color(if solid_fallback {
             if focused {
                 to_rgba(tokens.accent)
             } else {
@@ -633,13 +653,16 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         } else if focused {
             to_rgba(tokens.accent)
         } else {
-            rgba(0xffffff8c)
+            to_rgba(
+                tokens
+                    .accent
+                    .mix(Color::white(), 0.55)
+                    .with_opacity(crate::theme::Opacity::from_percent(55)),
+            )
         });
     block_panel_press(
         field
-            .when(!high_contrast && !reduced_transparency, |field| {
-                field.shadow(vec![inset])
-            })
+            .when(!solid_fallback, |field| field.shadow(vec![inset]))
             .child(field_focus(focused, radius, tokens)),
     )
 }
@@ -763,8 +786,7 @@ pub(crate) fn ghost_face_projective(
     tokens: &Tokens,
     state: ControlState,
 ) -> Stateful<Div> {
-    let prefs = tokens.preferences();
-    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
+    let plain_fallback = tokens.uses_solid_fallbacks();
     let (fill, edge, ink) = ghost_style(state, tokens);
     let selected = state == ControlState::Selected;
     let control = control
@@ -831,6 +853,7 @@ fn sea_glass_row_layer(
     } else {
         motion.durations.small
     };
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let solid_hover = to_rgba(tokens.fallbacks.utility);
     let solid_selected = to_rgba(tokens.selection.fill);
     let edge_color = to_rgba(tokens.fallbacks.edge);
@@ -840,6 +863,13 @@ fn sea_glass_row_layer(
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
+            crate::theme::compositor::record_bounds(
+                window,
+                bounds,
+                radius,
+                crate::theme::SurfaceTag::Frost,
+                prefs,
+            );
             let mark = window.text_style().background_color;
             let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
             let press = button_press(window, cx, bounds, &motion);
@@ -869,7 +899,7 @@ fn sea_glass_row_layer(
                 }
                 return;
             }
-            if prefs.reduced_transparency {
+            if solid_fallback {
                 if selected {
                     window.paint_quad(gpui::fill(bounds, solid_selected).corner_radii(corner));
                 } else if hovered || active > 0. {
@@ -944,6 +974,47 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         knob_size,
         knob_offset,
     } = switch_style(on, tokens);
+    let prefs = tokens.preferences();
+    let high_contrast = prefs.high_contrast;
+    let reduced_motion = prefs.reduced_motion;
+    let accent = to_rgba(tokens.accent);
+    let off_track = to_rgba(tokens.controls.toggle.off);
+    let liquid = canvas(
+        move |_, window, _| {
+            window.with_global_id("switch-liquid".into(), |id, window| {
+                window.with_element_state(id, |state: Option<LiquidSpring>, window| {
+                    let now = Instant::now();
+                    let mut spring = state.unwrap_or_else(|| LiquidSpring::new(0., now));
+                    let dt = now.duration_since(spring.last_tick).as_secs_f32();
+                    spring.last_tick = now;
+                    let visual = spring.step(if on { 1. } else { 0. }, dt, reduced_motion);
+                    if !visual.settled {
+                        window.request_animation_frame();
+                    }
+                    (visual, spring)
+                })
+            })
+        },
+        move |bounds, visual, window, _| {
+            let corner = px(height / 2.).min(bounds.size.width.min(bounds.size.height) / 2.);
+            let corners = Corners::all(corner);
+            window.paint_quad(gpui::fill(bounds, off_track).corner_radii(corner));
+            if visual.fraction > 0. {
+                paint_liquid_fill(
+                    window,
+                    bounds,
+                    0.,
+                    visual.fraction,
+                    visual,
+                    accent,
+                    high_contrast,
+                );
+            }
+            let _ = (track, corners);
+        },
+    )
+    .absolute()
+    .inset_0();
     let knob = div()
         .id("switch-knob")
         .relative()
@@ -960,12 +1031,11 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         .h(px(height))
         .rounded(px(height / 2.))
         .relative()
-        .bg(track)
-        .children(on.then(|| level_fill(1., tokens)))
         .border_1()
         .border_color(edge)
         .flex()
         .items_center()
+        .child(liquid)
         .child(droplet_glint(knob, tokens, None))
 }
 
@@ -994,7 +1064,7 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
         .flex_shrink_0()
         .gap(px(padding * 0.5))
         .p(px(padding))
-        .rounded(px(tokens.radii.group))
+        .rounded(px((tokens.controls.target + padding * 2.) / 2.))
         .bg(to_rgba(track))
         .when(tokens.preferences().high_contrast, |group| {
             group.border_1().border_color(to_rgba(edge))
@@ -1066,12 +1136,12 @@ fn segment(
     } else {
         motion.durations.small
     };
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let solid_hover = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
     let hover_face = crate::theme::pebble::face(ControlState::Hovered, accent);
     let press_face = crate::theme::pebble::face(ControlState::Pressed, accent);
-    let padding = tokens.controls.segmented.padding;
-    let radius = tokens.radii.concentric(tokens.radii.group, padding);
+    let radius = tokens.controls.target / 2.;
     let control = div()
         .id(ElementId::from(id.clone()))
         .debug_selector(move || id.to_string())
@@ -1087,6 +1157,13 @@ fn segment(
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
+            crate::theme::compositor::record_bounds(
+                window,
+                bounds,
+                radius,
+                crate::theme::SurfaceTag::Frost,
+                prefs,
+            );
             if chosen {
                 return;
             }
@@ -1128,7 +1205,7 @@ fn segment(
                 }
                 return;
             }
-            if prefs.reduced_transparency {
+            if solid_fallback {
                 if hovered || active > 0. {
                     window.paint_quad(gpui::fill(bounds, solid_hover).corner_radii(corner));
                 }
@@ -1455,7 +1532,7 @@ fn selection_slide(
         .radii
         .concentric(tokens.radii.group, tokens.controls.segmented.padding);
     let prefs = tokens.preferences();
-    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
+    let plain_fallback = tokens.uses_solid_fallbacks();
     let (fill, _, _) = segment_style(true, tokens);
     let accent = to_rgba(tokens.accent);
     let pill_base = crate::theme::pebble::tint(fill, accent, 0.06);
@@ -1521,6 +1598,22 @@ fn selection_slide(
                         transparent_black(),
                         BorderStyle::Solid,
                     ));
+                } else if let Some(selected_face) =
+                    crate::theme::pebble::face(ControlState::Selected, accent)
+                {
+                    selected_face.paint(bounds, [0.30, 0.10], opacity, radius, window);
+                    let rim = rgba(0xffffff73);
+                    window.paint_quad(
+                        outline(
+                            bounds,
+                            Rgba {
+                                a: rim.a * opacity,
+                                ..rim
+                            },
+                            BorderStyle::Solid,
+                        )
+                        .corner_radii(corners),
+                    );
                 } else {
                     let top = Rgba {
                         a: sea_glass_fill(pill_base, 0.0).a * opacity,
@@ -1532,18 +1625,6 @@ fn selection_slide(
                     };
                     window.paint_quad(
                         gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corners),
-                    );
-                    let rim = rgba(0xffffff99);
-                    window.paint_quad(
-                        outline(
-                            bounds,
-                            Rgba {
-                                a: rim.a * opacity,
-                                ..rim
-                            },
-                            BorderStyle::Solid,
-                        )
-                        .corner_radii(corners),
                     );
                 }
             };
@@ -1841,7 +1922,7 @@ impl Pressure {
         } else {
             transparent_black().into()
         };
-        let body = if prefs.high_contrast || prefs.reduced_transparency {
+        let body = if tokens.uses_solid_fallbacks() {
             to_rgba(tokens.paper.background).into()
         } else {
             let base = blend_toward(style.body_bottom, style.body_top, 0.5);
@@ -2853,44 +2934,6 @@ pub(crate) fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> State
         .child(bar)
 }
 
-/// Shared sea-glass mineral fill and subtle upper sheen for active switches.
-fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
-    let high_contrast = tokens.preferences().high_contrast;
-    let accent = to_rgba(tokens.accent);
-    let deep = blend_toward(accent, rgba(0x285673e0), 0.18);
-    let mineral = blend_toward(accent, rgba(0x82c4c8f0), 0.35);
-    let sheen = rgba(0xffffff66);
-    div()
-        .absolute()
-        .left_0()
-        .top_0()
-        .bottom_0()
-        .w(relative(fraction))
-        .rounded_full()
-        .bg(if high_contrast {
-            accent.into()
-        } else {
-            linear_gradient(
-                90.,
-                linear_color_stop(deep, 0.),
-                linear_color_stop(mineral, 1.),
-            )
-        })
-        .when(!high_contrast, |fill| {
-            fill.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .bg(linear_gradient(
-                        0.,
-                        linear_color_stop(Rgba { a: 0., ..sheen }, 0.5),
-                        linear_color_stop(sheen, 1.),
-                    )),
-            )
-        })
-}
-
 /// A read-only level track.
 pub(crate) fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
     level_body(
@@ -3829,17 +3872,34 @@ mod tests {
 
     #[test]
     fn test_theme_controls_switch_style_solid_preferences_draw_a_solid_knob() -> Result<()> {
+        // -- Setup & Fixtures
+        let mut supported = Tokens::default();
+        supported.set_compositor_blur(crate::theme::BlurCapability::Supported);
+
         // -- Exec & Check
-        assert!(switch_style(true, &Tokens::default()).knob.a < 1.);
+        assert!(switch_style(true, &supported).knob.a < 1.);
         for preferences in [
             Preferences {
                 reduced_transparency: true,
-                ..Preferences::default()
+                ..supported.preferences()
             },
             Preferences {
                 high_contrast: true,
-                ..Preferences::default()
+                ..supported.preferences()
             },
+            Preferences {
+                power_saver: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                force_opaque: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                compositor_blur: crate::theme::BlurCapability::Unsupported,
+                ..supported.preferences()
+            },
+            Preferences::default(),
         ] {
             let tokens = Tokens::new(Default::default(), preferences);
             assert_eq!(switch_style(true, &tokens).knob.a, 1.);

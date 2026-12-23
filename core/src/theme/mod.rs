@@ -19,6 +19,6 @@ pub use depth::{Card, Margin, Pointer};
 pub use meniscus::{Meniscus, Palette};
 pub use motion::{CubicBezier, DockMotion, DragMotion};
 pub use preferences::Preferences;
-pub use surface_tag::{SurfaceOptics, SurfaceRegion, SurfaceTag};
+pub use surface_tag::{BlurCapability, SurfaceOptics, SurfaceRegion, SurfaceTag};
 pub use tokens::{ControlState, MaterialType, Tokens};
 pub mod manifest;

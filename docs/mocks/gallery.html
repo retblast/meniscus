@@ -5,14 +5,14 @@
 <style>
 /* Reference viewport 1280 × 720 at 1x. Use the same local sans-serif font as GPUI. */
 * { box-sizing:border-box }
-body { margin:0; padding:32px; background:#c8dce6; color:#183247; font:14px/21px sans-serif; --a:#3584e4 }
+body { margin:0; padding:32px; background:#070b18 url("kit/galaxy.png") center/cover no-repeat fixed; color:#2e3436; font:14px/21px sans-serif; --a:#3584e4 }
 main,section,.options { display:flex; flex-direction:column }
-main { margin:auto; max-width:640px; padding:24px; gap:20px; border-radius:12px; background:#e0ecf2 }
+main { margin:auto; max-width:640px; padding:24px; gap:20px; border-radius:12px; background:rgba(237,245,251,.631373) }
 h1,h2 { margin:0; font-weight:600 }
 h1 { font-size:26px; line-height:39px }
 h2 { font-size:14px }
 .tools,.actions,button { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
-.tools { padding:12px; border-radius:8px; background:#e5eff5 }
+.tools { padding:12px; border-radius:8px; background:rgba(234,241,247,.65098) }
 button { position:relative; justify-content:center; color:inherit; border:1px solid transparent; border-radius:10px; font:inherit; min-height:30px; padding:0 8px; background:transparent; cursor:pointer; transition:background 180ms ease,box-shadow 180ms ease,border-color 180ms ease }
 button:disabled { opacity:.5; cursor:default }
 button:focus-visible { outline:2px solid #1769b2; outline-offset:3px }
@@ -63,17 +63,18 @@ body.reduced * { transition:none!important; transform:none!important }
 }
 .options button:hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
-nav { background:#c8dae5; border-radius:14px; padding:4px; gap:2px }
-nav button { flex:1; border-radius:9px }
+nav { background:rgba(35,59,76,.08235); border-radius:999px; padding:4px; gap:2px }
+nav button { flex:1; border-radius:999px }
 nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%); border-color:rgba(255,255,255,.40); box-shadow:0 2px 6px rgba(24,42,56,.07) }
 nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
-.sample { padding:12px; border-radius:10px; background:#ffffff60 }
-.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:linear-gradient(0deg,rgba(226,236,242,.42),rgba(247,245,240,.96)); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
+.sample { padding:12px; border-radius:10px; background:rgba(234,241,247,.65098) }
+#frost-sample { background:rgba(237,245,251,.631373) }
+.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:radial-gradient(ellipse at center,rgba(228,234,239,.94) 0%,rgba(234,241,247,.38) 100%); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
 .field:focus-within { border-color:var(--a); box-shadow:inset 0 1px 3px rgba(24,42,56,.12),0 0 0 2px rgba(58,124,165,.25) }
 .field input { flex:1; min-width:0; height:30px; border:0; background:transparent; padding:0; font:inherit; outline:none }
-.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:#f4f1ea; box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
+.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:rgba(234,241,247,.24); box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
 .well-line { display:flex; justify-content:space-between; height:21px; line-height:21px; font-weight:600 }
 .well input[type=range] { width:100%; height:30px; margin:0 }
 .level { height:12px; border-radius:6px; background:rgba(26,36,44,.08); box-shadow:inset 0 1px 3px rgba(20,38,52,.16); overflow:hidden }
@@ -110,8 +111,23 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .tab-panel-note { color:#656769 }
 .tab-panel { gap:8px; position:relative; z-index:1 }
 .tab-panel.first-tab { border-top-left-radius:0 }
+#tab-folder { display:flex; flex-direction:column; gap:12px }
+.grouped-tabs { display:flex; align-items:flex-end; gap:4px; height:32px; width:532px; max-width:100%; overflow:hidden }
+.grouped-tab { display:flex; align-items:center; height:32px; min-width:0; overflow:hidden; box-sizing:border-box; flex:none; border-radius:10px 10px 0 0; border:1px solid transparent; border-bottom:0; background:transparent; color:#2e3436 }
+.grouped-tab.active { background:#f7f5f0; border-color:rgba(0,0,0,.08); color:#1a5fb4 }
+.grouped-pane { display:flex; align-items:center; gap:8px; height:100%; min-width:0; padding:0 12px; min-height:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:inherit; font-size:13px; white-space:nowrap; overflow:hidden; flex:none }
+.grouped-pane.active { font-weight:600 }
+.grouped-pane .gp-icon { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; flex:none }
+.grouped-pane .gp-label { overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
+.grouped-pane .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:10px; flex:none; font-size:13px }
+.grouped-sep { width:1px; height:16px; margin:0 1px; background:rgba(46,52,54,.18); flex:none }
+.shortcut-row { display:flex; gap:12px }
+.shortcut-tile { min-height:30px; padding:0 8px; border-radius:10px; gap:8px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px }
+.shortcut-tile .row-icon { width:15px; height:15px; flex:none }
+.shortcut-copy { display:flex; flex-direction:column; gap:2px; text-align:left }
+.shortcut-copy small { font-size:11px; line-height:12px; color:#656769 }
 #panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
-.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
+.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
 .panel-rows { display:grid; grid-template-columns:repeat(3,1fr); gap:4px }
 .panel-rows button { width:100%; justify-content:flex-start; gap:8px; padding:0 8px; border-radius:10px; min-height:30px }
 .panel-rows .row-icon { width:15px; height:15px; flex:none }
@@ -122,17 +138,17 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .panel-rows .state-disabled { opacity:.55 }
 .panel-rows .row-tag { margin-left:auto; font-size:11px; color:#656769 }
 /* Overlays page */
-.icon-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-radius:8px; background:rgba(224,236,242,.88); color:#2e3436 }
+.icon-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-radius:8px; background:rgba(237,245,251,.631373); color:#2e3436 }
 .icon-strip .icon-dot { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; flex:none }
 .osd-row .osd-surface { position:relative }
-.osd-row .osd-pill { position:absolute; display:flex; align-items:center; gap:8px; padding:0 18px; border-radius:999px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 24px rgba(0,0,0,.2); font-size:13px; white-space:nowrap; overflow:hidden }
+.osd-row .osd-pill { position:absolute; display:flex; align-items:center; gap:8px; padding:0 18px; border-radius:999px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 24px rgba(0,0,0,.2); font-size:13px; white-space:nowrap; overflow:hidden }
 .osd-row .osd-pill.accent { color:#1a5fb4 }
 .osd-row .osd-pill.danger { color:#c01c28 }
 .osd-row .osd-meter { flex:1; height:12px; border-radius:6px; background:rgba(26,36,44,.08); overflow:hidden }
 .osd-row .osd-meter span { display:block; height:100%; background:#3584e4; border-radius:6px }
 .tooltip-wrap { padding:12px; border-radius:8px; background:#a8c0ce }
 .tooltip-card { display:flex; align-items:center; justify-content:center; height:30px; border-radius:8px; background:rgba(46,52,54,.9); color:white; font-size:13px; border:1px solid rgba(255,255,255,.18); white-space:nowrap; overflow:hidden }
-.toast-wrap { border-radius:16px; background:rgba(224,236,242,.88) }
+.toast-wrap { border-radius:16px; background:rgba(237,245,251,.631373); transition:transform 160ms cubic-bezier(0.33,1,0.68,1),opacity 160ms cubic-bezier(0.33,1,0.68,1) }
 .toast-card { display:flex; align-items:flex-start; gap:8px; padding:12px; font-size:13px; height:100%; box-sizing:border-box }
 .toast-card .toast-icon { width:15px; height:15px; border:1.5px solid currentColor; border-radius:4px; flex:none; margin-top:3px }
 .toast-card .toast-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px }
@@ -142,13 +158,13 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .toast-card .toast-actions { display:flex; gap:4px }
 .toast-card .toast-actions button { min-height:30px; flex:1; border-radius:10px }
 .toast-card .toast-close { padding:0 8px; border-radius:10px; min-height:30px }
-.dock-row { padding:8px; border-radius:16px; background:rgba(224,236,242,.88); display:flex; gap:8px; align-items:center }
+.dock-row { padding:8px; border-radius:16px; background:rgba(221,230,241,.721569); display:flex; gap:8px; align-items:center }
 .dock-tile { width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; flex:none }
 .dock-tile.active { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border:1px solid rgba(255,255,255,.55) }
 .dock-tile .dock-dot { position:absolute; bottom:3px; left:20px; width:4px; height:4px; border-radius:50%; background:#2e3436 }
 .anchored-stage { position:relative; border-radius:16px; background:#a8c0ce }
-.anchored-card { position:absolute; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
-.anchored-card .nub { position:absolute; top:-6px; width:22px; height:12px; background:rgba(224,236,242,.88); clip-path:polygon(0 100%,50% 0,100% 100%); }
+.anchored-card { position:absolute; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
+.anchored-card .nub { position:absolute; top:-6px; width:22px; height:12px; background:rgba(237,245,251,.631373); clip-path:polygon(0 100%,50% 0,100% 100%); }
 </style>
 <body>
 <main id="frame">
@@ -173,32 +189,31 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </div>
 <div class="page" data-page hidden>
 <div class="sample" id="ambient-glass">Ambient glass</div><div class="sample" id="frost-sample">Frost</div>
-<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:#203640;color:white">Dark frost</div>
+<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:rgba(47,58,68,.721569);color:white">Dark frost</div>
 <div class="line" id="accent-row">Accent<button id="accent-ocean" aria-pressed="true"><span class="swatch" style="background:#3584e4"></span>Ocean</button><button id="accent-forest" aria-pressed="false"><span class="swatch" style="background:#218455"></span>Forest</button><button id="accent-berry" aria-pressed="false"><span class="swatch" style="background:#ac376b"></span>Berry</button></div>
 </div>
 <div class="page" data-page hidden><section>
 <div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
 </section></div>
 <div class="page" data-page data-tabs hidden>
-<div class="tab-folder" id="tab-folder">
-<div class="tab-strip">
-<div class="tab-list" role="tablist" aria-label="Demo tabs"></div>
-<button type="button" class="tab-add pill" aria-label="Add tab">+</button>
+<div id="tab-folder">
+<div class="grouped-tabs" role="tablist" aria-label="Tabs">
+<div class="grouped-tab active" style="width:104px"><button type="button" class="grouped-pane active" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Overview</span><span class="tab-close">×</span></button></div>
+<div class="grouped-tab" style="width:208px"><button type="button" class="grouped-pane" style="width:102.5px"><span class="gp-icon"></span><span class="gp-label">Terminal — zsh</span><span class="tab-close">×</span></button><span class="grouped-sep"></span><button type="button" class="grouped-pane" style="width:102.5px"><span class="gp-icon"></span><span class="gp-label">Build output</span><span class="tab-close">×</span></button></div>
+<div class="grouped-tab" style="width:104px"><button type="button" class="grouped-pane" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Notes</span><span class="tab-close">×</span></button></div>
+<div class="grouped-tab" style="width:104px"><button type="button" class="grouped-pane" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Long remote session title that scrolls on Alt hover</span><span class="tab-close">×</span></button></div>
 </div>
-<section class="tab-panel first-tab">
+<section class="tab-panel" style="border-radius:0 16px 16px 16px; padding:16px; gap:8px">
 <div class="tab-panel-title">Overview</div>
-<div class="tab-panel-note">Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.</div>
+<div class="tab-panel-note" style="color:#2e3436">One tab system: grouped panes, close controls, Alt-hover reveal and title scrolling share the same TabStyle.</div>
 </section>
+<div hidden><div class="tab-list"></div><div class="tab-panel-title"></div><div class="tab-panel"></div><button class="tab-add"></button></div>
 </div>
 </div>
 <div class="page" data-page hidden>
-<div class="line" id="overlay-controls"><button class="pill">Show OSD (0)</button><span>Overlay ready</span></div>
+<div class="line" id="overlay-controls"><button class="pill">Show OSD (0)</button><button class="pill">Show toast</button><span>Overlay ready</span></div>
 <div class="icon-strip" id="overlay-icons"><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span></div>
-<div class="line" id="overlay-osd">
-<div class="osd-surface" style="width:266px;height:92px"><div class="osd-pill" style="left:32px;top:8px;width:202px;height:40px"><span>Volume</span><span class="osd-meter"><span style="width:65%"></span></span><span>65%</span></div></div>
-<div class="osd-surface" style="width:156px;height:92px"><div class="osd-pill accent" style="left:32px;top:8px;width:92px;height:40px">Saved · 0</div></div>
-<div class="osd-surface" style="width:252px;height:92px"><div class="osd-pill danger" style="left:32px;top:8px;width:188px;height:40px">Couldn't save the document</div></div>
-</div>
+<div id="overlay-osd" style="width:560px;height:92px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#2e3436">Press Show OSD to preview</div>
 <div class="tooltip-wrap" id="overlay-tooltip"><div class="tooltip-card" style="width:157px">Tooltip on dark frost</div></div>
 <div class="toast-wrap" id="overlay-toast" style="width:352px;height:170px"><div class="toast-card"><span class="toast-icon"></span><div class="toast-body"><span class="toast-app">Editor</span><span class="toast-summary">Saved</span><span class="toast-text">All changes were written to disk. The previous revision remains available.</span><div class="toast-actions"><button>Later</button></div></div><button class="toast-close">×</button></div></div>
 <div class="dock-row" id="overlay-dock"><div class="dock-tile active"><span class="dock-dot"></span></div><div class="dock-tile"></div></div>
@@ -216,6 +231,10 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <button type="button" class="state-focused"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Focused</span></button>
 <button type="button" class="state-pressed"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Pressed</span></button>
 <button type="button" class="state-disabled" disabled><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Disabled</span></button>
+</div>
+<div class="shortcut-row">
+<button type="button" class="shortcut-tile"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="shortcut-copy"><span>Terminal</span><small>Ctrl+Alt+T</small></span></button>
+<button type="button" class="shortcut-tile"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span class="shortcut-copy"><span>Browser</span><small>Ctrl+Alt+B</small></span></button>
 </div>
 <div class="line"><span class="tab-panel-note">Isolated inner control</span><button type="button" class="pill panel-ping">Ping</button></div>
 </div></div>
@@ -341,6 +360,17 @@ emergeBtn.onclick = () => {
     emergeBtn.textContent = "Emerge " + emerge + "%";
     emergeBtn.setAttribute("aria-pressed", String(emerge < 100));
     frostDemo.style.background = `rgba(224,236,242,${(0.88 * emerge / 100).toFixed(3)})`;
+};
+const toastWrap = document.getElementById("overlay-toast");
+document.querySelectorAll("#overlay-controls button")[1].onclick = () => {
+    toastWrap.style.transition = "none";
+    toastWrap.style.transform = "translateX(12px)";
+    toastWrap.style.opacity = "0";
+    requestAnimationFrame(() => {
+        toastWrap.style.transition = "";
+        toastWrap.style.transform = "translateX(0)";
+        toastWrap.style.opacity = "1";
+    });
 };
 document.querySelector(".panel-ping").onclick = () => {
     pings += 1;

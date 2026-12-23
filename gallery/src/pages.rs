@@ -55,6 +55,7 @@ pub(super) struct Demo {
     pub steps: u8,
     pub panel_emerge: u8,
     pub panel_pings: usize,
+    pub panel_row_selected: usize,
     pub osd_notices: usize,
     pub overlay_note: &'static str,
 }
@@ -69,6 +70,7 @@ impl Default for Demo {
             steps: 4,
             panel_emerge: 100,
             panel_pings: 0,
+            panel_row_selected: 2,
             osd_notices: 0,
             overlay_note: "Overlay ready",
         }
@@ -386,95 +388,235 @@ impl Gallery {
         card
     }
 
-    pub(super) fn tabs_page(&self, probe: &Probe, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
-        let len = self.tabs.len();
-        let can_close = len > 1;
-        let entries = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, (tab_id, title, _))| {
-                let on_close = can_close.then(|| {
-                    let close_handler: tab::TabCloseHandler =
-                        Box::new(cx.listener(move |this, _, _, cx| {
-                            let current_len = this.tabs.len();
-                            if current_len <= 1 || index >= current_len {
-                                return;
-                            }
-                            this.tabs.remove(index);
-                            if let Some(next) = meniscus_ui::core::patterns::neighbor_after_close(
-                                current_len,
-                                index,
-                            ) {
-                                this.active_tab = next;
-                            } else {
-                                this.active_tab = 0;
-                            }
-                            cx.notify();
-                        }));
-                    close_handler
-                });
-                tab::TabFolderEntry {
-                    id: format!("demo-tab-{tab_id}").into(),
-                    label: title.clone().into(),
-                    content: tab::tab_label(title.clone()).into_any_element(),
-                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                        this.active_tab = index;
-                        cx.notify();
-                    })),
-                    on_close,
-                    close_label: format!("Close {title}").into(),
-                }
-            })
-            .collect();
-        let add_btn = pebble::button(
-            "add-demo-tab",
-            "Add tab",
-            "+",
-            None,
-            true,
-            tokens,
-            cx.listener(|this, _, _, cx| {
-                let id = this.next_tab_id;
-                this.next_tab_id += 1;
-                this.tabs
-                    .push((id, format!("Tab {}", id + 1), tab::TabPress::default()));
-                this.active_tab = this.tabs.len() - 1;
-                cx.notify();
-            }),
-        );
+    pub(super) fn tabs_page(
+        &self,
+        probe: &Probe,
+        tokens: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let style = tab::TabStyle::from_tokens(tokens);
         let (_, ink, secondary) = materials::frost_palette(tokens);
-        let panel_title = self
-            .tabs
-            .get(self.active_tab)
-            .or_else(|| self.tabs.first())
-            .map_or_else(|| "No tabs".to_string(), |(_, title, _)| title.clone());
-        let panel_body = div()
+        type GroupedDemoPane = (&'static str, &'static str, icons::IconName);
+        type GroupedDemoGroup = (usize, Vec<GroupedDemoPane>);
+        let group_defs: [GroupedDemoGroup; 4] = [
+            (
+                0,
+                vec![("overview", "Overview", icons::IconName::AppWindow)],
+            ),
+            (
+                1,
+                vec![
+                    ("zsh", "Terminal — zsh", icons::IconName::Monitor),
+                    ("logs", "Build output", icons::IconName::Activity),
+                ],
+            ),
+            (2, vec![("notes", "Notes", icons::IconName::Grid2x2)]),
+            (
+                3,
+                vec![(
+                    "long",
+                    "Long remote session title that scrolls on Alt hover",
+                    icons::IconName::Network,
+                )],
+            ),
+        ];
+        let active_position = if self.grouped_order.is_empty() {
+            0
+        } else {
+            self.grouped_active_group.min(self.grouped_order.len() - 1)
+        };
+        let closed = self.grouped_closed.clone();
+        let groups_built = self
+            .grouped_order
+            .iter()
+            .copied()
+            .filter_map(|def_index| {
+                let (group_index, defs) = group_defs.get(def_index)?;
+                let group_index = *group_index;
+                let group_id = format!("grouped-group-{group_index}");
+                let group_keys: Vec<String> = defs
+                    .iter()
+                    .map(|(pane_id, _, _)| format!("{group_index}-{pane_id}"))
+                    .collect();
+                let group_key = group_id.clone();
+                let panes = defs
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pane_index, (pane_id, label, icon))| {
+                        let pane_key = format!("{group_index}-{pane_id}");
+                        if closed.contains(&pane_key) {
+                            return None;
+                        }
+                        let weak_select = cx.weak_entity();
+                        let select_key = group_key.clone();
+                        let weak_close = cx.weak_entity();
+                        let close_keys = group_keys.clone();
+                        let pane_key_text = pane_key.clone();
+                        Some(tab::GroupedTabPane {
+                            id: format!("grouped-pane-{group_index}-{pane_id}").into(),
+                            label: (*label).into(),
+                            icon: Some(*icon),
+                            on_select: Box::new(move |_, _, cx| {
+                                let _ = weak_select.update(cx, |this, cx| {
+                                    if let Some(pos) = this.grouped_order.iter().position(|index| {
+                                        format!("grouped-group-{index}") == select_key
+                                    }) {
+                                        this.grouped_active_group = pos;
+                                        this.grouped_active_pane = pane_index;
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                            on_close: Some(Box::new(move |_, _, cx| {
+                                let _ = weak_close.update(cx, |this, cx| {
+                                    if !this.grouped_closed.contains(&pane_key_text) {
+                                        this.grouped_closed.push(pane_key_text.clone());
+                                    }
+                                    let remaining = close_keys
+                                        .iter()
+                                        .filter(|key| !this.grouped_closed.contains(key))
+                                        .count();
+                                    if remaining == 0 {
+                                        this.grouped_order.retain(|index| *index != group_index);
+                                    }
+                                    this.grouped_active_group = 0;
+                                    this.grouped_active_pane = 0;
+                                    cx.notify();
+                                });
+                            })),
+                            close_label: format!("Close {label}").into(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if panes.is_empty() {
+                    return None;
+                }
+                let weak_group_close = cx.weak_entity();
+                let on_close_group: Option<tab::TabCloseHandler> =
+                    Some(Box::new(move |_, _, cx| {
+                        let _ = weak_group_close.update(cx, |this, cx| {
+                            this.grouped_order.retain(|index| *index != group_index);
+                            this.grouped_active_group = 0;
+                            this.grouped_active_pane = 0;
+                            cx.notify();
+                        });
+                    }));
+                Some((
+                    group_index,
+                    tab::GroupedTabEntry {
+                        id: group_id.into(),
+                        panes,
+                        on_close_group,
+                        close_group_label: format!("Close group {group_index}").into(),
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        let active_group_index = groups_built
+            .get(active_position)
+            .map(|(index, _)| *index)
+            .unwrap_or(0);
+        let active_pane_index = self.grouped_active_pane;
+        let panel_title = group_defs
+            .iter()
+            .find(|(index, _)| *index == active_group_index)
+            .and_then(|(_, panes)| panes.get(active_pane_index))
+            .map_or_else(
+                || "No tabs".to_string(),
+                |(_, label, _)| (*label).to_string(),
+            );
+        let groups = groups_built.into_iter().map(|(_, group)| group).collect();
+        let weak_reorder = cx.weak_entity();
+        let weak_cycle = cx.weak_entity();
+        let weak_reveal = cx.weak_entity();
+        let grouped = tab::grouped_tabs(
+            tab::GroupedTabStrip::new("gallery-grouped-tabs", "Tabs", groups, style.clone())
+                .active(active_position, active_pane_index)
+                .with_reveal(self.grouped_reveal.clone())
+                .with_trailing(pebble::button(
+                    "add-demo-tab",
+                    "Add tab",
+                    "+",
+                    None,
+                    true,
+                    tokens,
+                    cx.listener(|this, _, _, cx| {
+                        if this.grouped_closed.is_empty() {
+                            this.grouped_closed.push("3-long".into());
+                        } else {
+                            this.grouped_closed.clear();
+                        }
+                        this.grouped_active_group = 0;
+                        this.grouped_active_pane = 0;
+                        cx.notify();
+                    }),
+                ))
+                .with_reorder(move |dragged, target, _, cx| {
+                    let _ = weak_reorder.update(cx, |this, cx| {
+                        let parse = |id: &SharedString| -> Option<usize> {
+                            id.strip_prefix("grouped-group-")?.parse().ok()
+                        };
+                        let Some((from, to)) = parse(dragged).zip(parse(target)) else {
+                            return;
+                        };
+                        let Some(from_pos) = this.grouped_order.iter().position(|v| *v == from)
+                        else {
+                            return;
+                        };
+                        let Some(to_pos) = this.grouped_order.iter().position(|v| *v == to) else {
+                            return;
+                        };
+                        let moved = this.grouped_order.remove(from_pos);
+                        this.grouped_order.insert(to_pos, moved);
+                        cx.notify();
+                    });
+                })
+                .with_cycle(move |backward, _, cx| {
+                    let _ = weak_cycle.update(cx, |this, cx| {
+                        if this.grouped_order.is_empty() {
+                            return;
+                        }
+                        let count = this.grouped_order.len();
+                        this.grouped_active_group = if backward {
+                            (this.grouped_active_group + count - 1) % count
+                        } else {
+                            (this.grouped_active_group + 1) % count
+                        };
+                        this.grouped_active_pane = 0;
+                        cx.notify();
+                    });
+                })
+                .with_reveal_change(move |_, cx| {
+                    let _ = weak_reveal.update(cx, |_, cx| cx.notify());
+                }),
+            tokens,
+            window,
+            cx,
+        );
+        let sheet = div()
+            .w_full()
+            .rounded_b(px(style.panel_radius))
+            .rounded_tr(px(style.panel_radius))
+            .bg(materials::to_rgba(style.selected_face))
+            .border_1()
+            .border_color(materials::to_rgba(style.panel_edge))
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
+            .text_color(ink)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(ink)
                     .child(panel_title),
             )
             .child(div().text_color(secondary).child(
-                "Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.",
+                "One tab system: grouped panes, close controls, Alt-hover reveal and title scrolling share the same TabStyle.",
             ));
-        let folder = tab::tab_folder(
-            "gallery-tabs",
-            entries,
-            self.active_tab,
-            Some(add_btn),
-            |_, _, _| {},
-            panel_body,
-            tokens,
-        );
         probe
             .group(div().flex().flex_col().flex_shrink_0(), &["tab-folder"])
-            .child(folder)
+            .child(div().flex().flex_col().gap_3().child(grouped).child(sheet))
     }
 
     pub(super) fn overlays_page(
@@ -487,19 +629,81 @@ impl Gallery {
         let (_, ink, secondary) = materials::frost_palette(tokens);
         let controls_row = row()
             .justify_between()
-            .child(pebble::button(
-                "show-osd",
-                "Show OSD notice",
-                format!("Show OSD ({})", self.demo.osd_notices),
-                None,
-                true,
-                tokens,
-                cx.listener(|this, _, _, cx| {
-                    this.demo.osd_notices += 1;
-                    this.demo.overlay_note = "OSD notice shown";
-                    cx.notify();
-                }),
-            ))
+            .child(
+                row()
+                    .child(pebble::button(
+                        "show-osd",
+                        "Show OSD notice",
+                        format!("Show OSD ({})", self.demo.osd_notices),
+                        None,
+                        true,
+                        tokens,
+                        cx.listener(|this, _, _, cx| {
+                            let now = Instant::now();
+                            let cycle = {
+                                let mut demo = this.osd_demo.borrow_mut();
+                                let cycle = demo.cycle;
+                                let notice = match cycle % 3 {
+                                    0 => osd::OsdNotice::level("Volume", this.demo.volume),
+                                    1 => osd::OsdNotice::message(format!(
+                                        "Saved · {}",
+                                        this.demo.osd_notices
+                                    ))
+                                    .tone(osd::OsdTone::Accent)
+                                    .icon(Some(icons::IconName::Info)),
+                                    _ => osd::OsdNotice::failure("Couldn't save the document"),
+                                };
+                                demo.cycle = cycle.wrapping_add(1);
+                                demo.presenter.publish_at(notice.clone(), now);
+                                demo.notice = Some(notice);
+                                demo.presence = osd::Presence::entering(now);
+                                demo.presenter.deadline()
+                            };
+                            if let Some(deadline) = cycle {
+                                let executor = cx.background_executor().clone();
+                                let weak = cx.weak_entity();
+                                cx.spawn(async move |_, cx| {
+                                    executor.timer(osd::OSD_DURATION).await;
+                                    let now = Instant::now();
+                                    let _ = weak.update(cx, |this, cx| {
+                                        let mut demo = this.osd_demo.borrow_mut();
+                                        if demo.presenter.deadline() == Some(deadline) {
+                                            demo.presenter.expire(now);
+                                            let duration =
+                                                osd::PillMotion::new(&this.tokens).duration;
+                                            demo.presence.turn(0., now, duration);
+                                            cx.notify();
+                                        }
+                                    });
+                                })
+                                .detach();
+                            }
+                            this.demo.osd_notices += 1;
+                            this.demo.overlay_note = "OSD notice shown";
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pebble::button(
+                        "show-toast",
+                        "Show notification toast",
+                        "Show toast",
+                        None,
+                        true,
+                        tokens,
+                        cx.listener(|this, _, _, cx| {
+                            let now = Instant::now();
+                            let mut demo = this.toast_demo.borrow_mut();
+                            demo.version = demo.version.wrapping_add(1);
+                            let version = demo.version;
+                            let data = demo.data.clone();
+                            demo.presenter.present(data, version, now);
+                            demo.presence = toast::ToastPresence::entering(now);
+                            drop(demo);
+                            this.demo.overlay_note = "Toast shown";
+                            cx.notify();
+                        }),
+                    )),
+            )
             .child(div().text_color(secondary).child(self.demo.overlay_note));
 
         let icons_panel = div()
@@ -516,25 +720,38 @@ impl Gallery {
                     .map(|name| icons::sized_icon(*name, 16., ink)),
             );
 
-        let notices = [
-            osd::OsdNotice::level("Volume", self.demo.volume),
-            osd::OsdNotice::message(format!("Saved · {}", self.demo.osd_notices))
-                .tone(osd::OsdTone::Accent)
-                .icon(Some(icons::IconName::Info)),
-            osd::OsdNotice::failure("Couldn't save the document"),
-        ];
+        let osd_frame = {
+            let mut demo = self.osd_demo.borrow_mut();
+            let now = Instant::now();
+            let motion = osd::PillMotion::new(tokens);
+            if demo
+                .presenter
+                .deadline()
+                .is_some_and(|deadline| now >= deadline)
+            {
+                demo.presenter.expire(now);
+                demo.presence.turn(0., now, motion.duration);
+            }
+            let presence = demo.presence.at(now, motion.duration);
+            let leaving = demo.presence.leaving();
+            if presence != demo.presence.target() {
+                window.request_animation_frame();
+            }
+            if leaving && presence <= 0.001 {
+                demo.notice = None;
+            }
+            demo.notice.clone().map(|notice| {
+                let layout = osd::OsdLayout::new(&notice, tokens, None, cx);
+                let pose = motion.pose(presence, leaving, 48.);
+                (notice, layout, pose)
+            })
+        };
         let mut renderers = self.osd_renderers.borrow_mut();
-        let mut osd_row = row();
-        for (index, notice) in notices.iter().enumerate() {
-            let layout = osd::OsdLayout::new(notice, tokens, None, cx);
-            let pose = osd::Pose {
-                offset: 0.,
-                opacity: 1.,
-            };
-            if let Some(renderer) = renderers.get_mut(index) {
+        let osd_row = if let Some((notice, layout, pose)) = osd_frame {
+            if let Some(renderer) = renderers.first_mut() {
                 let pill = renderer.render(
                     osd::PillFrame {
-                        notice,
+                        notice: &notice,
                         layout: &layout,
                         pose,
                         backdrop: None,
@@ -543,14 +760,26 @@ impl Gallery {
                     window,
                     cx,
                 );
-                osd_row = osd_row.child(
+                div().w(px(560.)).h(px(92.)).relative().child(
                     div()
                         .w(layout.surface.width)
                         .h(layout.surface.height)
                         .child(pill),
-                );
+                )
+            } else {
+                div().w(px(560.)).h(px(92.))
             }
-        }
+        } else {
+            div()
+                .w(px(560.))
+                .h(px(92.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(secondary)
+                .child("Press Show OSD to preview")
+        };
         drop(renderers);
 
         let tooltip_label: SharedString = "Tooltip on dark frost".into();
@@ -567,28 +796,26 @@ impl Gallery {
                 )),
         );
 
-        let toast_data = toast::ToastData {
-            app: "Editor".into(),
-            summary: "Saved".into(),
-            body: "All changes were written to disk. The previous revision remains available."
-                .into(),
-            actions: vec![
-                toast::ToastAction {
-                    key: "default".into(),
-                    label: "Open".into(),
-                },
-                toast::ToastAction {
-                    key: "later".into(),
-                    label: "Later".into(),
-                },
-            ],
+        let (toast_data, toast_pose) = {
+            let demo = self.toast_demo.borrow();
+            let motion = toast::ToastMotion::new(tokens);
+            let now = Instant::now();
+            let presence = demo.presence.at(now, motion.duration);
+            let pose = motion.pose(presence, demo.presence.leaving(), 12.);
+            if presence != demo.presence.target() {
+                window.request_animation_frame();
+            }
+            (demo.data.clone(), pose)
         };
         let toast_height = toast::toast_height(&toast_data, tokens);
         let weak_open = cx.weak_entity();
         let weak_action = cx.weak_entity();
         let weak_dismiss = cx.weak_entity();
-        let toast_card = toast::toast_card(
-            &toast_data,
+        let rendered_toast = self.toast_renderer.clone().borrow_mut().render(
+            toast::ToastFrame {
+                data: &toast_data,
+                pose: toast_pose,
+            },
             tokens,
             cx,
             move |_, cx| {
@@ -609,6 +836,12 @@ impl Gallery {
             },
             move |_, cx| {
                 let _ = weak_dismiss.update(cx, |this, cx| {
+                    let now = Instant::now();
+                    let duration = toast::ToastMotion::new(&this.tokens).duration;
+                    this.toast_demo
+                        .borrow_mut()
+                        .presence
+                        .turn(0., now, duration);
                     this.demo.overlay_note = "Toast dismissed";
                     cx.notify();
                 });
@@ -617,9 +850,7 @@ impl Gallery {
         let toast_wrap = div()
             .w(px(toast::TOAST_WIDTH))
             .h(px(toast_height))
-            .rounded(px(tokens.radii.container))
-            .bg(materials::frost_palette(tokens).0)
-            .child(toast_card);
+            .child(rendered_toast);
 
         let dock_row = div()
             .p_2()
@@ -834,10 +1065,17 @@ impl Gallery {
             ("Disabled", meniscus_ui::theme::ControlState::Disabled, true),
         ];
         let mut state_rows = div().flex().flex_wrap().gap_1();
-        for (label, state, disabled) in state_entries {
-            let selected = state == meniscus_ui::theme::ControlState::Selected;
+        for (index, (label, state, disabled)) in state_entries.into_iter().enumerate() {
+            let selected = index == self.demo.panel_row_selected;
+            let visual_state = if selected {
+                meniscus_ui::theme::ControlState::Selected
+            } else if state == meniscus_ui::theme::ControlState::Selected {
+                meniscus_ui::theme::ControlState::Resting
+            } else {
+                state
+            };
             let mut item = row_component::Row::new(format!("row-{}", label.to_lowercase()), label)
-                .state(state)
+                .state(visual_state)
                 .disabled(disabled)
                 .focusable(false)
                 .role(Role::ListBoxOption)
@@ -850,6 +1088,12 @@ impl Gallery {
                 });
             if selected {
                 item = item.trailing_label("Default");
+            }
+            if !disabled {
+                item = item.on_click(cx.listener(move |this, _, _, cx| {
+                    this.demo.panel_row_selected = index;
+                    cx.notify();
+                }));
             }
             state_rows = state_rows.child(div().w(px(172.)).child(item.build(tokens)));
         }
@@ -883,6 +1127,40 @@ impl Gallery {
                     .child(div().text_color(secondary).child("Press empty space")),
             )
             .child(state_rows)
+            .child(
+                row()
+                    .gap_3()
+                    .child(
+                        row_component::Row::new("row-shortcut-terminal", "Terminal")
+                            .full_width(false)
+                            .stacked(true)
+                            .secondary("Ctrl+Alt+T")
+                            .leading_icon(icons::IconName::Monitor)
+                            .focusable(false)
+                            .role(Role::Button)
+                            .aria_label("Terminal shortcut, Ctrl+Alt+T")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.demo.panel_pings += 1;
+                                cx.notify();
+                            }))
+                            .build(tokens),
+                    )
+                    .child(
+                        row_component::Row::new("row-shortcut-browser", "Browser")
+                            .full_width(false)
+                            .stacked(true)
+                            .secondary("Ctrl+Alt+B")
+                            .leading_icon(icons::IconName::Network)
+                            .focusable(false)
+                            .role(Role::Button)
+                            .aria_label("Browser shortcut, Ctrl+Alt+B")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.demo.panel_pings += 1;
+                                cx.notify();
+                            }))
+                            .build(tokens),
+                    ),
+            )
             .child(
                 row()
                     .justify_between()

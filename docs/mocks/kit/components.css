@@ -619,3 +619,77 @@
 	color: var(--mn-accent-ink);
 	font-weight: 600;
 }
+
+
+/* Grouped fixed-width tab strip and stacked shortcut row tiles. */
+.mn-tab-group {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--mn-space-1, 4px);
+	min-height: 32px;
+	overflow: hidden;
+}
+
+.mn-tab-group > .mn-tab {
+	display: flex;
+	align-items: center;
+	height: 32px;
+	min-width: 0;
+	overflow: hidden;
+	border-radius: 8px 8px 0 0;
+	background: var(--mn-paper-tab);
+	color: var(--mn-ink);
+}
+
+.mn-tab-group > .mn-tab[aria-selected="true"] {
+	background: var(--mn-paper);
+	color: var(--mn-accent-ink);
+	font-weight: 600;
+}
+
+.mn-tab-pane {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 100%;
+	min-width: 0;
+	padding: 0 8px;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.mn-row-tile {
+	display: flex;
+	align-items: center;
+	gap: var(--mn-space-3, 8px);
+	min-height: var(--mn-control-target, 30px);
+	padding: 0 var(--mn-space-3, 8px);
+	border: 1px solid transparent;
+	border-radius: var(--mn-radius-button, 10px);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+}
+
+.mn-row-tile .mn-row-secondary {
+	display: block;
+	font-size: 11px;
+	color: var(--mn-ink-2);
+}
+
+/* Grouped tabs can express a dark terminal surface without cloning tokens. */
+.mn-tab-group.terminal > .mn-tab {
+	background: #1e1e1e;
+	border-color: #1e1e1e;
+	color: #e4e4e0;
+}
+
+.mn-tab-group.terminal > .mn-tab[aria-selected="true"] {
+	background: #242424;
+	border-color: #242424;
+	color: #e4e4e0;
+}

@@ -146,17 +146,11 @@ impl DockTile {
     fn icon_element(&self, tokens: &Tokens) -> AnyElement {
         let (_, ink, _) = dock_palette(DockSurface::Persistent, tokens);
         match &self.icon {
-            DockIcon::Image(path) => controls::press_content(
-                img(gpui::ImageSource::from(path.clone()))
-                    .size(gpui::px(APP_ICON_SIZE))
-                    .object_fit(gpui::ObjectFit::Contain),
-                tokens,
-            )
-            .into_any_element(),
-            DockIcon::Icon(name) => {
-                controls::press_content(sized_icon(*name, SYMBOL_SIZE, ink), tokens)
-                    .into_any_element()
-            }
+            DockIcon::Image(path) => img(gpui::ImageSource::from(path.clone()))
+                .size(gpui::px(APP_ICON_SIZE))
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            DockIcon::Icon(name) => sized_icon(*name, SYMBOL_SIZE, ink).into_any_element(),
         }
     }
 
@@ -183,7 +177,7 @@ impl DockTile {
                 })
             });
         if self.running {
-            tile.child(controls::press_content(
+            tile.child(
                 div()
                     .absolute()
                     .bottom(gpui::px(3.))
@@ -191,8 +185,7 @@ impl DockTile {
                     .size(gpui::px(4.))
                     .rounded_full()
                     .bg(materials::to_rgba(tokens.accent_mark)),
-                tokens,
-            ))
+            )
         } else {
             tile
         }
@@ -226,7 +219,8 @@ mod tests {
     #[test]
     fn test_ui_dock_running_dot_stands_out_at_three_to_one_on_its_tile() -> Result<()> {
         let white = Backdrop::solid(Color::white());
-        let unknown = Tokens::default();
+        let mut unknown = Tokens::default();
+        unknown.set_compositor_blur(crate::theme::BlurCapability::Supported);
         let over_white = unknown.over(white);
         assert_eq!(unknown.accent_mark, unknown.colors.ink);
         assert_eq!(over_white.accent_mark, over_white.accent);

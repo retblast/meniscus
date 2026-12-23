@@ -16,6 +16,7 @@
           ./ui
           ./gallery
           ./docs/mocks/kit/tokens.css
+          ./docs/mocks/kit/galaxy.png
         ];
       };
       runtimePath = pkgs.lib.makeLibraryPath (

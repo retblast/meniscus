@@ -443,7 +443,13 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
             .role(Role::Tooltip)
             .aria_label(label.clone())
             .debug_selector(|| "tooltip".to_owned())
+            .relative()
             .size_full()
+            .child(crate::theme::compositor::surface_hint(
+                corner_radius(tokens),
+                crate::theme::SurfaceTag::DarkFrost,
+                tokens.preferences(),
+            ))
             .px(px(tokens.meniscus().tooltip.padding - 1.))
             .flex()
             .items_center()

@@ -18,9 +18,9 @@ use std::{
 };
 
 use gpui::{
-    Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point, RenderImage, Rgba,
-    Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, rgba,
+    AnyElement, Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point,
+    RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgba,
 };
 
 use crate::theme::depth::{self, Card};
@@ -141,15 +141,25 @@ pub fn paper_card(tokens: &Tokens) -> Div {
         .text_color(ink)
 }
 
-/// Build a Utility control whose complete subtree is pressed by the shared
-/// projective surface wrapper.
+/// Build the Utility control face without press tracking.
+///
+/// This returns a plain [`gpui::Stateful<gpui::Div>`] so callers can add their
+/// own children. It deliberately does **not** install projective press
+/// physics. Finish the composed control with
+/// [`finish_projective_control`] (or prefer [`projective_control_pressed`])
+/// so the complete subtree receives the shared press wrapper:
+///
+/// ```ignore
+/// let control = materials::projective_control("volume", tokens, ControlState::Resting)
+///     .child("Volume");
+/// let control = materials::finish_projective_control(control, tokens);
+/// ```
 pub fn projective_control(
     id: impl Into<gpui::ElementId>,
     tokens: &Tokens,
     state: ControlState,
 ) -> gpui::Stateful<gpui::Div> {
-    let prefs = tokens.preferences();
-    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
+    let plain_fallback = tokens.uses_solid_fallbacks();
     let kind = MaterialType::Utility;
     let (background, edge, ink) = resolve_style(state, kind, tokens);
     let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
@@ -213,7 +223,64 @@ pub fn projective_control(
         };
         controls::control_face_projective(control, radius, tokens, faces)
     });
+    let control = control.child(super::compositor::surface_hint(
+        radius,
+        super::SurfaceTag::Frost,
+        tokens.preferences(),
+    ));
     controls::focus_ring(control, radius, tokens)
+}
+
+/// Finish a composed [`projective_control`] with the shared projective press
+/// wrapper. The returned element preserves layout, focus and hit testing.
+pub fn finish_projective_control(
+    control: gpui::Stateful<gpui::Div>,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    controls::projective_press(control, tokens)
+}
+
+/// Build one complete pressed Utility control with `content` already placed
+/// inside the subtree.
+///
+/// This is the preferred composed helper: it returns an element that already
+/// carries the shared projective press wrapper, so callers cannot forget the
+/// second step.
+pub fn projective_control_pressed(
+    id: impl Into<gpui::ElementId>,
+    tokens: &Tokens,
+    state: ControlState,
+    content: impl IntoElement + 'static,
+) -> AnyElement {
+    finish_projective_control(projective_control(id, tokens, state).child(content), tokens)
+        .into_any_element()
+}
+
+/// Ambient glass chrome wrapper for a bar or persistent surface.
+///
+/// The wrapper paints the resolved ambient fill, edge and ink and records its
+/// compositor glass region automatically. The host still owns the window or
+/// layer surface lifecycle.
+pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -> gpui::Div {
+    let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Ambient, tokens);
+    let border = if tokens.preferences().high_contrast {
+        to_rgba(tokens.fallbacks.edge)
+    } else {
+        edge.unwrap_or_else(|| to_rgba(tokens.hairline))
+    };
+    div()
+        .relative()
+        .rounded(px(radius))
+        .bg(fill)
+        .border_1()
+        .border_color(border)
+        .text_color(ink)
+        .child(super::compositor::surface_hint(
+            radius,
+            super::SurfaceTag::Glass,
+            tokens.preferences(),
+        ))
+        .child(content)
 }
 
 /// The bar's chrome background: ambient glass, with preference fallbacks.
@@ -1005,8 +1072,7 @@ impl CursorHalo {
         let lighting = tokens.controls.lighting;
         (preferences.cursor_halo
             && !preferences.reduced_motion
-            && !preferences.high_contrast
-            && !preferences.reduced_transparency
+            && !tokens.uses_solid_fallbacks()
             && lighting.cursor_halo_radius > 0.)
             .then_some(Self {
                 opacity: lighting.cursor_halo,
@@ -1125,8 +1191,7 @@ impl FrostDepth {
         let shadow = self.shadow(card, surface, frost.shadow, window, cx);
         let (tint, _, _) = frost_palette(tokens);
         let high_contrast = tokens.preferences().high_contrast;
-        let feather_edge =
-            !high_contrast && !tokens.preferences().reduced_transparency && tint.a < 1.;
+        let feather_edge = !high_contrast && !tokens.uses_solid_fallbacks() && tint.a < 1.;
         let band = tokens
             .meniscus()
             .droplet
@@ -1151,11 +1216,22 @@ impl FrostDepth {
         };
 
         let lighting = tokens.controls.lighting;
+        let preferences = tokens.preferences();
         let light_travel = f32::from(lighting.press_light_travel.percent()) / 100.
             * (sink / lighting.press_offset.max(sink).max(1.));
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
+                super::compositor::record_bounds(
+                    window,
+                    Bounds::new(
+                        bounds.origin + point(px(card.left), px(card.top)),
+                        gpui::size(px(card.width), px(card.height)),
+                    ),
+                    card.radius,
+                    super::SurfaceTag::Frost,
+                    preferences,
+                );
                 let visual = press
                     .as_ref()
                     .map_or_else(controls::PressVisual::default, |press| press.get());
@@ -1322,12 +1398,14 @@ pub fn set_frost_backdrop(window: &mut gpui::Window, tokens: &Tokens) {
 }
 
 /// The compositor background treatment for a glass surface.
+///
+/// Only a supported, enabled blur keeps a translucent window background.
+/// Unknown or unsupported capabilities, reduced transparency, high contrast,
+/// power saver and forced opaque fallbacks all request an opaque window so no
+/// translucent surface is exposed over an unknown backdrop.
 pub fn glass_window_background(tokens: &Tokens) -> WindowBackgroundAppearance {
-    if tokens.preferences().power_saver
-        || tokens.preferences().reduced_transparency
-        || tokens.preferences().high_contrast
-    {
-        WindowBackgroundAppearance::Transparent
+    if tokens.uses_solid_fallbacks() {
+        WindowBackgroundAppearance::Opaque
     } else {
         WindowBackgroundAppearance::Blurred
     }
@@ -1343,6 +1421,28 @@ mod tests {
     use crate::theme::Backdrop;
     use crate::theme::Preferences;
     use crate::theme::color::MIN_TEXT_CONTRAST;
+
+    fn translucent_tokens() -> Tokens {
+        let mut tokens = Tokens::default();
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
+        tokens
+    }
+
+    #[test]
+    fn test_theme_materials_projective_control_requires_finalizer() -> Result<()> {
+        let tokens = Tokens::default();
+        let raw = projective_control("raw-control", &tokens, ControlState::Resting).child("Raw");
+        let finished = finish_projective_control(raw, &tokens);
+        let _ = finished;
+        let composed = projective_control_pressed(
+            "composed-control",
+            &tokens,
+            ControlState::Resting,
+            "Composed",
+        );
+        let _ = composed;
+        Ok(())
+    }
 
     #[test]
     fn test_theme_materials_thumb_aim_follows_the_moving_thumb() -> Result<()> {
@@ -1372,7 +1472,7 @@ mod tests {
     fn test_theme_materials_frost_palette_secondary_ink_falls_back_where_it_would_not_read()
     -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
         let over_white = tokens.over(Backdrop::solid(Color::white()));
 
         // -- Exec
@@ -1559,7 +1659,7 @@ mod tests {
     fn test_theme_materials_resolve_style_power_saver_keeps_tint_and_asks_for_no_blur() -> Result<()>
     {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = translucent_tokens();
         tokens.set_preferences(Preferences {
             power_saver: true,
             ..Preferences::default()
@@ -1576,22 +1676,57 @@ mod tests {
         );
         assert_eq!(
             glass_window_background(&tokens),
-            WindowBackgroundAppearance::Transparent
+            WindowBackgroundAppearance::Opaque
         );
 
         Ok(())
     }
 
     #[test]
-    fn test_theme_materials_glass_window_background_default_asks_for_blur() -> Result<()> {
+    fn test_theme_materials_glass_window_background_requires_supported_blur() -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
+        let mut unsupported = Tokens::default();
+        unsupported.set_compositor_blur(crate::theme::BlurCapability::Unsupported);
 
         // -- Exec & Check
         assert_eq!(
             glass_window_background(&tokens),
             WindowBackgroundAppearance::Blurred
         );
+        // Unknown, unsupported and forced opaque use the opaque window path.
+        assert_eq!(
+            glass_window_background(&Tokens::default()),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            glass_window_background(&unsupported),
+            WindowBackgroundAppearance::Opaque
+        );
+        for preferences in [
+            Preferences {
+                reduced_transparency: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                high_contrast: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                power_saver: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                force_opaque: true,
+                ..tokens.preferences()
+            },
+        ] {
+            let tokens = Tokens::new(crate::theme::Meniscus::default(), preferences);
+            assert_eq!(
+                glass_window_background(&tokens),
+                WindowBackgroundAppearance::Opaque
+            );
+        }
 
         Ok(())
     }
@@ -1661,7 +1796,7 @@ mod tests {
     fn test_theme_materials_bar_inks_fall_back_to_the_darkest_ink_where_glass_ink_would_not_read()
     -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
         let over_white = tokens.over(Backdrop::solid(Color::white()));
         let tint = bar_background(&tokens);
         assert!(tint.a < 0.7);

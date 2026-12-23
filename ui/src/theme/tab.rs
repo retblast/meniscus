@@ -12,7 +12,7 @@ use super::controls::{
 };
 use super::materials::to_rgba;
 use super::pebble::face;
-use super::{ControlState, Tokens};
+use super::{Color, ControlState, Preferences, SurfaceTag, Tokens};
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Display,
     Element, ElementId, FlexDirection, FontWeight, GlobalElementId, Hsla, InspectorElementId,
@@ -30,6 +30,215 @@ const HOVER_MARK: Hsla = Hsla {
     l: 0.5,
     a: 0.,
 };
+
+/// Visual ownership for Meniscus folder tabs and grouped tabs.
+///
+/// `TabStyle` carries every surface decision so an application can style a
+/// dark terminal notebook or an editor surface without cloning `Tokens` or
+/// hiding the paper face. Start from [`TabStyle::from_tokens`] and override
+/// the fields you need.
+#[derive(Clone, Debug)]
+pub struct TabStyle {
+    /// Face of the selected tab ear and folder sheet.
+    pub selected_face: Color,
+
+    /// Ink on the selected tab ear.
+    pub selected_ink: Color,
+
+    /// Face of an inactive tab ear. Transparent keeps the ear optically clear.
+    pub inactive_face: Color,
+
+    /// Ink on an inactive tab ear.
+    pub inactive_ink: Color,
+
+    /// Edge line of the selected ear and sheet.
+    pub selected_edge: Color,
+
+    /// Edge line of the content panel.
+    pub panel_edge: Color,
+
+    /// Optional edge line for inactive ears.
+    pub inactive_edge: Color,
+
+    /// Drop shadow cast by the sheet; `None` removes it.
+    pub shadow: Option<super::meniscus::Shadow>,
+
+    /// Top corner radius of a tab ear.
+    pub ear_radius: f32,
+
+    /// Outer corner radius of the folder panel.
+    pub panel_radius: f32,
+
+    /// Concave fillet radius where the active ear joins the panel.
+    pub foot_radius: f32,
+
+    /// Horizontal padding inside a tab.
+    pub padding: f32,
+
+    /// Gap between a tab's icon, label and close control.
+    pub gap: f32,
+
+    /// Least height of a tab ear.
+    pub height: f32,
+
+    /// Square size of the close control.
+    pub close_size: f32,
+
+    /// Corner radius of the close control.
+    pub close_radius: f32,
+
+    /// Hover fill of the close control.
+    pub close_hover: Color,
+
+    /// Visible glyph or content of the close control.
+    pub close_glyph: SharedString,
+
+    /// Fill the available width when placed in a sized parent.
+    pub fill_width: bool,
+}
+
+impl Default for TabStyle {
+    fn default() -> Self {
+        let meniscus = super::Meniscus::default();
+        let paper = meniscus.paper;
+        Self {
+            selected_face: meniscus.colors.paper,
+            selected_ink: meniscus.colors.accent_ink,
+            inactive_face: Color::new(0, 0, 0, 0),
+            inactive_ink: meniscus.colors.ink,
+            selected_edge: paper.edge,
+            panel_edge: paper.edge,
+            inactive_edge: Color::new(0, 0, 0, 0),
+            shadow: Some(paper.shadow),
+            ear_radius: meniscus.radii.button,
+            panel_radius: meniscus.radii.container,
+            foot_radius: 6.,
+            padding: 12.,
+            gap: 8.,
+            height: meniscus.controls.target,
+            close_size: meniscus.controls.target.min(24.),
+            close_radius: meniscus.radii.chip,
+            close_hover: Color::new(255, 255, 255, 0x73),
+            close_glyph: "×".into(),
+            fill_width: false,
+        }
+    }
+}
+
+impl TabStyle {
+    /// Resolve the default tab style from a token snapshot.
+    pub fn from_tokens(tokens: &Tokens) -> Self {
+        let meniscus = tokens.meniscus();
+        let high_contrast = tokens.preferences().high_contrast;
+        let edge = if high_contrast {
+            tokens.fallbacks.edge
+        } else {
+            tokens.paper.border.unwrap_or(meniscus.paper.edge)
+        };
+        Self {
+            selected_face: tokens.paper.background,
+            selected_ink: tokens.accent_ink,
+            inactive_face: Color::new(0, 0, 0, 0),
+            inactive_ink: tokens.colors.ink,
+            selected_edge: edge,
+            panel_edge: edge,
+            inactive_edge: Color::new(0, 0, 0, 0),
+            shadow: (!high_contrast).then_some(meniscus.paper.shadow),
+            ear_radius: tokens.radii.button,
+            panel_radius: tokens.radii.container,
+            foot_radius: 6.,
+            padding: 12.,
+            gap: 8.,
+            height: tokens.controls.target,
+            close_size: tokens.controls.target.min(24.),
+            close_radius: tokens.radii.button,
+            close_hover: Color::new(255, 255, 255, 0x73),
+            close_glyph: "×".into(),
+            fill_width: false,
+        }
+    }
+
+    pub fn with_fill_width(mut self, fill_width: bool) -> Self {
+        self.fill_width = fill_width;
+        self
+    }
+
+    pub fn with_selected_face(mut self, face: Color) -> Self {
+        self.selected_face = face;
+        self
+    }
+
+    pub fn with_selected_ink(mut self, ink: Color) -> Self {
+        self.selected_ink = ink;
+        self
+    }
+
+    pub fn with_inactive_face(mut self, face: Color) -> Self {
+        self.inactive_face = face;
+        self
+    }
+
+    pub fn with_inactive_ink(mut self, ink: Color) -> Self {
+        self.inactive_ink = ink;
+        self
+    }
+
+    pub fn with_selected_edge(mut self, edge: Color) -> Self {
+        self.selected_edge = edge;
+        self
+    }
+
+    pub fn with_panel_edge(mut self, edge: Color) -> Self {
+        self.panel_edge = edge;
+        self
+    }
+
+    pub fn with_inactive_edge(mut self, edge: Color) -> Self {
+        self.inactive_edge = edge;
+        self
+    }
+
+    pub fn with_shadow(mut self, shadow: Option<super::meniscus::Shadow>) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    pub fn with_radii(mut self, ear: f32, panel: f32, foot: f32) -> Self {
+        self.ear_radius = ear;
+        self.panel_radius = panel;
+        self.foot_radius = foot;
+        self
+    }
+
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn with_height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn with_close(
+        mut self,
+        glyph: impl Into<SharedString>,
+        size: f32,
+        radius: f32,
+        hover: Color,
+    ) -> Self {
+        self.close_glyph = glyph.into();
+        self.close_size = size;
+        self.close_radius = radius;
+        self.close_hover = hover;
+        self
+    }
+}
 
 /// Shared live press state linking a [`tab_item`] to its paired [`tab_panel`].
 #[derive(Clone, Default)]
@@ -79,6 +288,9 @@ pub fn coupled_visual(visual: PressVisual) -> Option<PressVisual> {
 /// When `on_close` is provided, the inner close button blocks the tab's press
 /// and stops click propagation so closing never selects or depresses the tab
 /// or its paired panel.
+/// Legacy standalone tab item. Prefer [`tab_folder_styled`] or
+/// [`tab_item_styled`] with a [`TabStyle`].
+#[deprecated(note = "use tab_folder_styled or tab_item_styled with a TabStyle")]
 #[expect(
     clippy::too_many_arguments,
     reason = "Matches the existing public tab_item API across meniscus consumers"
@@ -94,14 +306,56 @@ pub fn tab_item(
     close_label: impl Into<SharedString>,
     tokens: &Tokens,
 ) -> impl IntoElement {
+    let style = TabStyle::from_tokens(tokens);
+    tab_item_styled(
+        id,
+        label,
+        content,
+        selected,
+        press,
+        on_select,
+        on_close,
+        close_label,
+        style,
+        tokens,
+    )
+}
+
+/// Standalone tab item with a caller-owned [`TabStyle`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tab id, label, content, state, press, callbacks and style are explicit UI inputs"
+)]
+pub fn tab_item_styled(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    selected: bool,
+    press: TabPress,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: Option<TabCloseHandler>,
+    close_label: impl Into<SharedString>,
+    style: TabStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
     let tab_id: SharedString = id.into();
     let close_id = SharedString::from(format!("{tab_id}-close"));
     let close_label: SharedString = close_label.into();
-    let radius = tokens.radii.button;
+    let radius = style.ear_radius;
     let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
-    let close_size = tokens.controls.target.min(24.);
-    let close_hover_bg = rgba(0xffffff73);
+    let close_size = style.close_size;
+    let close_hover_bg = to_rgba(style.close_hover);
+    let close_glyph = style.close_glyph.clone();
+    let close_radius = style.close_radius;
+    let selected_edge_color = to_rgba(style.selected_edge);
+    let selected_ink = to_rgba(style.selected_ink);
+    let inactive_ink = to_rgba(style.inactive_ink);
+    let inactive_face = to_rgba(style.inactive_face);
+    let inactive_edge = to_rgba(style.inactive_edge);
+    let padding_x = px(style.padding);
+    let tab_gap = px(style.gap);
+    let min_height = px(style.height);
     let tab_progress = press.0.clone();
     let visual_progress = press.0.clone();
     let (depth, tilt) = panel_press_params(tokens);
@@ -109,6 +363,7 @@ pub fn tab_item(
     let accent = to_rgba(tokens.accent);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let duration = if prefs.reduced_motion {
         Duration::ZERO
     } else {
@@ -157,7 +412,7 @@ pub fn tab_item(
                 }
                 return;
             }
-            if prefs.reduced_transparency {
+            if solid_fallback {
                 if selected || hovered || active > 0. {
                     window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
@@ -193,11 +448,16 @@ pub fn tab_item(
     .absolute()
     .inset_0();
 
-    let selected_bg = to_rgba(tokens.paper.background);
-    let selected_edge = if prefs.high_contrast {
+    let surface_tag = if selected && style.selected_face.alpha == 255 {
+        SurfaceTag::Paper
+    } else {
+        SurfaceTag::Frost
+    };
+    let selected_bg = to_rgba(style.selected_face);
+    let selected_edge = if prefs.high_contrast && style.selected_face == tokens.paper.background {
         edge_color
     } else {
-        tokens.paper.border.map_or(rgba(0x00000014), to_rgba)
+        selected_edge_color
     };
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -212,19 +472,29 @@ pub fn tab_item(
         .flex()
         .items_center()
         .min_w_0()
-        .overflow_hidden()
-        .gap_2()
+        .gap(tab_gap)
         .rounded_t(px(radius))
-        .min_h(px(tokens.controls.target))
-        .px_3()
+        .min_h(min_height)
+        .px(padding_x)
+        .when(style.fill_width, |tab| tab.w_full())
         .when(selected, |tab| {
             tab.bg(selected_bg)
                 .border_t_1()
                 .border_l_1()
                 .border_r_1()
                 .border_color(selected_edge)
-                .text_color(to_rgba(tokens.accent_ink))
+                .text_color(selected_ink)
                 .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |tab| {
+            tab.text_color(inactive_ink)
+                .when(style.inactive_face.alpha > 0, |tab| {
+                    tab.bg(inactive_face)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(inactive_edge)
+                })
         })
         .focusable()
         .tab_index(0)
@@ -238,8 +508,9 @@ pub fn tab_item(
         .track_where(tab, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
-        .when(!selected, |tab| tab.child(bg_layer))
+        .child(bg_layer)
         .child(pressure.shade(radius, tokens, Some(press.0), None))
+        .child(super::compositor::surface_hint(radius, surface_tag, prefs))
         .child(content);
 
     if let Some(on_close) = on_close {
@@ -253,11 +524,11 @@ pub fn tab_item(
                 .justify_center()
                 .min_w(px(close_size))
                 .min_h(px(close_size))
-                .rounded(px(radius))
+                .rounded(px(close_radius))
                 .hover(move |style| style.bg(close_hover_bg))
                 .focusable()
                 .tab_index(0)
-                .child("×")
+                .child(close_glyph)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = true;
                     cx.stop_propagation();
@@ -289,6 +560,7 @@ pub fn tab_item(
 ///
 /// Projective warping is skipped when `reduced_motion` or `high_contrast` is
 /// enabled, while layout and hit targets remain unchanged.
+#[deprecated(note = "prefer tab_folder_styled for unified folder sheets")]
 pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -> impl IntoElement {
     let (depth, tilt) = panel_press_params(tokens);
     let progress = press.0.clone();
@@ -321,22 +593,57 @@ pub fn tab_folder(
     panel_content: impl IntoElement,
     tokens: &Tokens,
 ) -> impl IntoElement {
+    let style = TabStyle::from_tokens(tokens);
+    tab_folder_styled(
+        id,
+        entries,
+        active,
+        trailing,
+        on_drag_start,
+        panel_content,
+        style,
+        tokens,
+    )
+}
+
+/// Build a unified folder tab sheet with a caller-owned [`TabStyle`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tab folder layout, callbacks, style and tokens are explicit UI inputs"
+)]
+pub fn tab_folder_styled(
+    id: impl Into<SharedString>,
+    entries: Vec<TabFolderEntry>,
+    active: usize,
+    trailing: Option<AnyElement>,
+    on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    panel_content: impl IntoElement,
+    style: TabStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
     let folder_id: SharedString = id.into();
     let prefs = tokens.preferences();
-    let ear_radius = tokens.radii.button;
-    let panel_radius = tokens.radii.container;
-    let paper = tokens.meniscus().paper;
-    let paper_bg = to_rgba(tokens.paper.background);
-    let paper_edge = if prefs.high_contrast {
-        to_rgba(tokens.fallbacks.edge)
-    } else {
-        tokens.paper.border.map_or(rgba(0x00000014), to_rgba)
-    };
-    let close_size = tokens.controls.target.min(24.);
-    let close_hover_bg = rgba(0xffffff73);
+    let ear_radius = style.ear_radius;
+    let panel_radius = style.panel_radius;
+    let foot_radius = style.foot_radius;
+    let paper_bg = to_rgba(style.selected_face);
+    let paper_edge = to_rgba(style.panel_edge);
+    let close_size = style.close_size;
+    let close_hover_bg = to_rgba(style.close_hover);
+    let close_glyph = style.close_glyph.clone();
+    let close_radius = style.close_radius;
+    let selected_ink = to_rgba(style.selected_ink);
+    let inactive_ink = to_rgba(style.inactive_ink);
+    let inactive_face = to_rgba(style.inactive_face);
+    let inactive_edge = to_rgba(style.inactive_edge);
+    let selected_edge = to_rgba(style.selected_edge);
+    let padding_x = px(style.padding);
+    let tab_gap = px(style.gap);
+    let tab_height = px(style.height);
     let accent = to_rgba(tokens.accent);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let duration = if prefs.reduced_motion {
         Duration::ZERO
     } else {
@@ -367,18 +674,34 @@ pub fn tab_folder(
             .flex()
             .items_center()
             .min_w_0()
-            .overflow_hidden()
-            .gap_2()
+            .gap(tab_gap)
             .rounded_t(px(ear_radius))
-            .min_h(px(tokens.controls.target))
-            .px_3()
+            .min_h(tab_height)
+            .px(padding_x)
             .focusable()
             .tab_index(0)
             .when(selected, |tab| {
-                tab.text_color(to_rgba(tokens.accent_ink))
+                tab.text_color(selected_ink)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .when(style.selected_face.alpha > 0, |tab| {
+                        tab.bg(paper_bg)
+                            .border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(selected_edge)
+                    })
             })
-            .when(!selected, |tab| tab.hover(|s| s.text_bg(HOVER_MARK)))
+            .when(!selected, |tab| {
+                tab.text_color(inactive_ink)
+                    .when(style.inactive_face.alpha > 0, |tab| {
+                        tab.bg(inactive_face)
+                            .border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(inactive_edge)
+                    })
+                    .hover(|s| s.text_bg(HOVER_MARK))
+            })
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
             })
@@ -396,11 +719,11 @@ pub fn tab_folder(
                         .justify_center()
                         .min_w(px(close_size))
                         .min_h(px(close_size))
-                        .rounded(px(ear_radius))
+                        .rounded(px(close_radius))
                         .hover(move |style| style.bg(close_hover_bg))
                         .focusable()
                         .tab_index(0)
-                        .child("×")
+                        .child(close_glyph.clone())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.default_global::<ButtonLightFocus>().control_down = true;
                             cx.stop_propagation();
@@ -472,7 +795,7 @@ pub fn tab_folder(
                         }
                         return;
                     }
-                    if prefs.reduced_transparency {
+                    if solid_fallback {
                         if hovered || active > 0. {
                             window.paint_quad(
                                 gpui::fill(bounds, solid_fill).corner_radii(px(ear_radius)),
@@ -565,13 +888,20 @@ pub fn tab_folder(
         padding: project_panel_padding(tokens),
         ear_radius,
         panel_radius,
+        foot_radius,
         paper_bg,
         paper_edge,
-        key_shadow: shadow_layer(paper.shadow.key),
-        contact_shadow: shadow_layer(paper.shadow.contact),
+        key_shadow: style.shadow.map(|shadow| shadow_layer(shadow.key)),
+        contact_shadow: style.shadow.map(|shadow| shadow_layer(shadow.contact)),
         ear_shadow,
         high_contrast: prefs.high_contrast,
         reduced_motion: prefs.reduced_motion,
+        preferences: prefs,
+        surface_tag: if style.selected_face.alpha == 255 {
+            SurfaceTag::Paper
+        } else {
+            SurfaceTag::Frost
+        },
     }
 }
 
@@ -588,13 +918,16 @@ struct FolderTabsElement {
     padding: Pixels,
     ear_radius: f32,
     panel_radius: f32,
+    foot_radius: f32,
     paper_bg: Rgba,
     paper_edge: Rgba,
-    key_shadow: BoxShadow,
-    contact_shadow: BoxShadow,
+    key_shadow: Option<BoxShadow>,
+    contact_shadow: Option<BoxShadow>,
     ear_shadow: BoxShadow,
     high_contrast: bool,
     reduced_motion: bool,
+    preferences: Preferences,
+    surface_tag: SurfaceTag,
 }
 
 struct FolderTabsLayout {
@@ -733,8 +1066,26 @@ impl Element for FolderTabsElement {
         let high_contrast = self.high_contrast;
         let padding_px = self.padding;
         let tokens_depth = self.tokens_depth;
+        let preferences = self.preferences;
+        let surface_tag = self.surface_tag;
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
+            super::compositor::record_bounds(
+                window,
+                panel_bounds,
+                self.panel_radius,
+                surface_tag,
+                preferences,
+            );
+            if let Some(ear) = ear_bounds {
+                super::compositor::record_bounds(
+                    window,
+                    ear,
+                    self.ear_radius,
+                    surface_tag,
+                    preferences,
+                );
+            }
             if !self.high_contrast {
                 let top_left = if ear_bounds
                     .is_some_and(|ear| f32::from(ear.left() - panel_bounds.left()) <= 1.)
@@ -756,11 +1107,14 @@ impl Element for FolderTabsElement {
                     bottom_right: px(self.panel_radius),
                     bottom_left: px(self.panel_radius),
                 };
-                window.paint_drop_shadows(
-                    panel_bounds,
-                    panel_corners,
-                    &[self.key_shadow.clone(), self.contact_shadow.clone()],
-                );
+                let shadows: Vec<BoxShadow> =
+                    [self.key_shadow.clone(), self.contact_shadow.clone()]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                if !shadows.is_empty() {
+                    window.paint_drop_shadows(panel_bounds, panel_corners, &shadows);
+                }
                 if let Some(ear) = ear_bounds {
                     let ear_corners = Corners {
                         top_left: px(self.ear_radius),
@@ -776,8 +1130,13 @@ impl Element for FolderTabsElement {
                 }
             }
 
-            let outline_pts =
-                folder_outline(panel_bounds, ear_bounds, self.ear_radius, self.panel_radius);
+            let outline_pts = folder_outline(
+                panel_bounds,
+                ear_bounds,
+                self.ear_radius,
+                self.panel_radius,
+                self.foot_radius,
+            );
             let fill_pts: Vec<_> = outline_pts
                 .iter()
                 .map(|&[x, y]| point(px(x), px(y)))
@@ -839,6 +1198,7 @@ pub(super) fn folder_outline(
     ear: Option<Bounds<Pixels>>,
     ear_radius: f32,
     panel_radius: f32,
+    foot_radius: f32,
 ) -> Vec<[f32; 2]> {
     const STEPS: usize = 6;
     let pl = f32::from(panel.left());
@@ -901,12 +1261,20 @@ pub(super) fn folder_outline(
     let r_fl = if left_gap <= 1. {
         0.
     } else {
-        6.0_f32.min(left_gap / 2.).min(eh / 2.).min(pr_clamped)
+        foot_radius
+            .max(0.)
+            .min(left_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
     };
     let r_fr = if right_gap <= 1. {
         0.
     } else {
-        6.0_f32.min(right_gap / 2.).min(eh / 2.).min(pr_clamped)
+        foot_radius
+            .max(0.)
+            .min(right_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
     };
     let r_tl = if left_gap <= 1. {
         0.
@@ -1028,9 +1396,40 @@ pub fn tab_strip(
     row
 }
 
+pub use super::tab_group::*;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tab_style_from_tokens_and_dark_terminal_customization() {
+        let tokens = Tokens::default();
+        let default_style = TabStyle::from_tokens(&tokens);
+        assert_eq!(default_style.selected_face, tokens.paper.background);
+        assert_eq!(default_style.selected_ink, tokens.accent_ink);
+        assert_eq!(default_style.ear_radius, tokens.radii.button);
+        assert_eq!(default_style.panel_radius, tokens.radii.container);
+        assert_eq!(default_style.close_glyph.as_ref(), "×");
+
+        let dark = default_style
+            .clone()
+            .with_selected_face(tokens.colors.terminal)
+            .with_selected_ink(tokens.colors.terminal_text)
+            .with_inactive_face(tokens.colors.terminal)
+            .with_inactive_ink(tokens.colors.terminal_text)
+            .with_selected_edge(tokens.colors.terminal)
+            .with_panel_edge(tokens.colors.terminal)
+            .with_radii(8., 8., 10.)
+            .with_padding(6.)
+            .with_close("✕", 20., 6., Color::new(0, 0, 0, 40));
+        assert_eq!(dark.selected_face, Color::from_rgb(0x24, 0x24, 0x24));
+        assert_eq!(dark.selected_ink, Color::from_rgb(0xE4, 0xE4, 0xE0));
+        assert_eq!(dark.padding, 6.);
+        assert_eq!(dark.foot_radius, 10.);
+        assert_eq!(dark.close_glyph.as_ref(), "✕");
+        assert!(dark.selected_face.contrast_ratio(dark.selected_ink) >= 4.5);
+    }
 
     #[test]
     fn test_tab_press_default_is_idle() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -1079,7 +1478,7 @@ mod tests {
             )),
             Some(Bounds::new(point(px(8.), px(0.)), size(px(18.), px(30.)))),
         ] {
-            let pts = folder_outline(panel, ear, 10., 16.);
+            let pts = folder_outline(panel, ear, 10., 16., 6.);
             assert!(!pts.is_empty());
             let min_x = f32::from(panel.left());
             let max_x = f32::from(panel.right());

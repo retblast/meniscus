@@ -186,6 +186,57 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
 
 ## Project — Meniscus
 
+### Meniscus component contracts
+
+Read these before changing controls or porting a consumer. Each contract exists
+because a workaround previously lived in `rshell` or `rterm`.
+
+- **Row press physics and accessibility:** `row::Row` applies
+  `controls::projective_press` only when `on_click` is present. Passive rows
+  (selected radios, selected list entries, unavailable rows without a click)
+  must not animate as pressed. Disabled rows keep `block_panel_press` so they
+  consume presses without depressing the panel. Keep focus ring, selection hug,
+  layout and hit area. `Row::selected(bool)` sets default `aria_selected`;
+  explicit `aria_selected`/`aria_toggled` overrides win in any builder order.
+  `full_width(false)` and `stacked(true)` support fit-content stacked shortcut
+  tiles; full-width single-line remains default.
+- **Toast host rendering:** `toast::ToastRenderer` renders `ToastFrame { data,
+  pose }` with `ToastLayout`, `ToastPresenter`, `ToastPresence` and
+  `ToastMotion` on a host-owned surface. Meniscus never opens windows or layer
+  surfaces. Preserve static `toast_card` for simple consumers and gallery use.
+- **Projective control:** `materials::projective_control` returns only the
+  Utility face and does not add press physics. Finish it with
+  `materials::finish_projective_control`, or use
+  `materials::projective_control_pressed` for a complete pressed control.
+  Never ship a raw `projective_control` without a finalizer.
+- **Momentary vs toggle buttons:** `button::button`, `button::icon_button` and
+  `button::styled` take `selected: Option<bool>` and forward it to
+  `pebble::button`. Use `None` for momentary actions; `Some(bool)` is only for
+  a real toggle. `button::droplet` and toast close are momentary.
+- **Tab ownership:** `tab::TabStyle` owns selected/inactive faces and ink,
+  edges, shadow, radii, padding, close content and metrics. Express dark
+  terminal `#242424` surfaces with `TabStyle`, never by cloning tokens or
+  hiding the paper face. `tab::grouped_tabs` owns fixed-width grouped pane
+  tabs, responsive overflow, drag reorder, Alt-hover reveal and title
+  scrolling; applications supply generic labels/icons/callbacks. Legacy
+  `tab_item`/`tab_panel` are deprecated.
+- **Blur capability and opaque fallback:** Report
+  `tokens.set_compositor_blur(BlurCapability::Supported)` only after confirming
+  the compositor blurs the window. Unknown, unsupported,
+  `reduced_transparency`, `high_contrast`, `power_saver` and
+  `Preferences::force_opaque` resolve materials, panels, pebbles, rows, tabs,
+  OSD/tooltip/toast and `glass_window_background` to solid/opaque fallbacks.
+  `force_opaque` is the host override when blur is advertised but renders
+  badly.
+- **Automatic compositor regions:** Components record semantic tag, bounds and
+  radius during paint; Meniscus collects one ordered deduplicated list per
+  window/frame with `on_next_frame`, and `compositor::configure_window` owns
+  background appearance and overlay-split fallback. Hosts still own windows,
+  layer surfaces, output routing and lifecycle. Do not make consumers
+  hand-compute bounds for buttons, rows, panels, tabs or chrome. Low-level
+  `apply_regions`/`overlay_layer` stay for advanced hosts.
+
+
 Read [PLAN.md](PLAN.md) first. Keep the current milestone inside this repository.
 
 | Task | Entry point | Evidence |

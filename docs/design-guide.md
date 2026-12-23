@@ -26,6 +26,11 @@ let tokens = Tokens::new(Meniscus::default(), Preferences::default());
   `Preferences`. All three preserve the underlying action.
 - On NixOS, `meniscus_core::policy::Policy` reads `/etc/meniscus/policy.json`
   for `programs.meniscus.reducedMotion`. Hosts opt into applying it.
+- Report compositor blur support explicitly with
+  `tokens.set_compositor_blur(BlurCapability::Supported)` after confirming the
+  compositor blurs the window. `Unknown` and `Unsupported` resolve to solid
+  fallbacks, so a default snapshot never exposes translucent fills over an
+  unknown backdrop.
 
 ## 2. Materials
 
@@ -34,7 +39,7 @@ let tokens = Tokens::new(Meniscus::default(), Preferences::default());
 | Ambient glass | Persistent bars and status chrome | `bar_background`, `bar_edge`, `bar_inks`, `glass_window_background` | Materials, Buttons |
 | Frost | Temporary panels, menus, popovers | `frost_palette`, `set_frost_backdrop`, `FrostDepth` | Materials |
 | Paper | Sustained reading, editing, settings cards (coastal limestone / sea-worn sand `#F7F5F0` in light mode) | `paper_card` | Materials, Inputs, Type |
-| Dark frost | High-contrast dark overlays and OSDs | `dark_frost_palette` | Materials |
+| Dark frost | High-contrast dark overlays and OSDs; accent-tinted, translucent (~72% floor) | `dark_frost_palette` | Materials |
 | Utility | Neutral/accented helper buttons on light surfaces | `projective_control`, `resolve_style` | Materials |
 
 Rules:
@@ -44,6 +49,21 @@ Rules:
 - When `reduced_transparency` is enabled, `resolve_style` switches to opaque
   fallback fills automatically.
 - `high_contrast` replaces subtle edges with explicit borders.
+- Dark frost follows the active accent like glass and frost, with a translucent
+  72% floor raised only when light text needs it.
+- Text fields use an accent-tinted radial sea-glass fill: denser at the centre
+  for text readability and thinner toward the rounded rim, with the same
+  solid fallback when blur is unavailable.
+- Toggle switches reuse the slider's liquid accent fill and spring pulse when
+  toggled; segmented choices share the pebble sea-glass selected stone and
+  pill radius.
+- **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
+  tabs, OSD, tooltips and toast cards only draw translucent fills when the host
+  reported `BlurCapability::Supported` and no preference disables blur. Unknown
+  or unsupported blur, `power_saver`, `reduced_transparency`, `high_contrast`,
+  and `Preferences::force_opaque` all resolve to the solid `fallbacks` and
+  `WindowBackgroundAppearance::Opaque`. `Preferences::force_opaque` is the host
+  override for a compositor that advertises blur but renders it badly.
 - Never replace a terminal's ANSI/VT content palette with a chrome accent.
 
 ## 3. Controls
@@ -59,28 +79,66 @@ Rules:
 | Text input | Single-line editable input with real focus, Backspace, paste, clear and mask | `text_input::InputState`, `text_input::Input`, `controls::field` | Inputs |
 | Slider / ranged slider | Numeric value with drag and keyboard input | `slider::slider`, `slider::ranged_slider` | Inputs |
 | Level well / indicator | Framed numeric readout and live bar | `level::well`, `level::indicator`, `level::loading_bar` | Inputs |
-| Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder`, `tab::TabFolderEntry` (legacy: `tab::tab_item`, `tab::tab_panel`) | Tabs |
+| Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder_styled`, `tab::TabStyle`, `tab::TabFolderEntry` (`tab::tab_folder` uses default style; legacy `tab_item`/`tab_panel` remain deprecated) | Tabs |
+| Grouped pane tabs | Fixed-width groups holding several pane buttons, responsive overflow, drag reorder, Alt-hover reveal and title scrolling | `tab::grouped_tabs`, `tab::GroupedTabStrip`, `tab::GroupedTabLayout`, `tab::GroupedTabReveal`, `tab::TabStyle` | Tabs |
+| Toast card renderer | Host-supplied toast surface with slide/fade motion, reduced-motion crossfade and timeout/replacement lifecycle | `toast::ToastRenderer`, `toast::ToastFrame`, `toast::ToastLayout`, `toast::ToastPresenter`, `toast::ToastMotion` | Overlays |
 | Pressable frost panel | Translucent emerging card with panel press physics and selectable rows | `panel::pressable_frost_panel`, `panel::frost_panel` | Panels |
 
-### Tabs (unified folder sheet & close isolation)
-- **Unified folder sheet:** Use `tab::tab_folder` with `tab::TabFolderEntry` items.
-  The active tab ear and content panel share one continuous `folder_outline`
-  polygon, outer border, drop shadow, and projective press layer, so pressing
-  either the ear or empty panel space moves the entire sheet around one pivot
-  with no seam split. Inactive tabs stay clear at rest and reveal matte
-  sea-glass on hover.
-- **Coupled legacy API:** `tab::TabPress`, `tab::tab_item`, and `tab::tab_panel`
-  remain available for consumers that lay out the tab strip separately from the
-  content area.
-- **Close isolation:** When `on_close` is provided, the inner close (`×`) button
-  gets its own `Role::Button`, accessible label, and stable id
-  (`"{tab_id}-close"`). It blocks the sheet's press via `block_panel_press` and
-  stops propagation on left `mouse_down` and `click`, so closing a tab never
-  selects it or depresses the folder sheet.
+### Tabs (style ownership, unified folder sheet & grouped tabs)
+- **Tab style ownership:** `tab::TabStyle` owns selected/inactive faces and
+  ink, selected/panel/inactive edges, optional shadow, ear/panel/foot radii,
+  padding, gap, height, close glyph/content, close size, close hover and close
+  radius. Start with `TabStyle::from_tokens(&tokens)` and override fields. A
+  dark terminal tab surface such as `#242424` with light `#E4E4E0` ink is
+  expressed directly, without cloning `Tokens` or clearing `tokens.paper`:
+  ```rust
+  let style = tab::TabStyle::from_tokens(tokens)
+      .with_selected_face(tokens.colors.terminal)
+      .with_selected_ink(tokens.colors.terminal_text)
+      .with_inactive_face(Color::from_rgb(0x1E, 0x1E, 0x1E))
+      .with_inactive_ink(tokens.colors.terminal_text)
+      .with_selected_edge(tokens.colors.terminal)
+      .with_panel_edge(tokens.colors.terminal);
+  let folder = tab::tab_folder_styled(
+      "notebook", entries, active, trailing, on_drag, panel, style, tokens,
+  );
+  ```
+  `tab::tab_folder` remains the default-style convenience. `tab::tab_item` and
+  `tab::tab_panel` are deprecated; migrate them to `tab_folder_styled`, or to
+  `tab_item_styled` where a consumer keeps a separate strip and panel.
+- **Grouped tabs move into Meniscus:** `tab::grouped_tabs` takes a
+  `GroupedTabStrip` with generic `GroupedTabEntry`/`GroupedTabPane` data;
+  applications supply labels, optional `IconName` and callbacks. Meniscus owns
+  the fixed-width responsive layout (`GroupedTabLayout`), overflow window and
+  arrows, drag reorder hook, Alt-hover reveal (`GroupedTabReveal`), title
+  marquee (`title_scroll_offset`) and close-group/pane accessibility. Pass
+  `with_reveal_change` so the host repaints during reveal animation and
+  `with_cycle` for overflow arrows. Because GPUI dispatches modifier changes
+  along the focused path, the host view root should also notify on
+  `on_modifiers_changed` so pressing Alt while already hovering starts the
+  reveal without a mouse move (the gallery does this; `grouped_tabs` also
+  listens on its own strip for focused descendants). Reveal expansion measures
+  the actual hovered title width instead of using a static extra width, and
+  any remaining overflow scrolls far enough to include the final glyph. The
+  gallery Tabs page presents a single TabStyle row with grouped panes, close
+  controls and the sheet below, rather than separate tab demos. The old rterm
+  local `Layout::grouped`, `Reveal`, `scroll_offset` and title-width
+  calculations are no longer needed.
+- **Unified folder sheet:** The active tab ear and content panel share one
+  continuous `folder_outline` polygon, outer border, drop shadow, and projective
+  press layer, so pressing either the ear or empty panel space moves the entire
+  sheet around one pivot with no seam split. Inactive ears keep their style's
+  face/ink and reveal matte sea-glass on hover.
+- **Close isolation:** When `on_close` is provided, the inner close control gets
+  its own `Role::Button`, accessible label and stable id (`"{tab_id}-close"`).
+  It blocks the sheet press with `block_panel_press` and stops propagation on
+  left `mouse_down` and `click`, so closing never selects or depresses the
+  sheet.
 - **Accessibility & motion:** Tabs set `Role::Tab`, `aria_label`,
   `aria_toggled`, `focusable`, `tab_index(0)`, and `controls::focus_ring`.
   Projective warping is skipped when `reduced_motion` or `high_contrast` is
-  enabled while keeping layout and hit targets unchanged.
+  enabled while keeping layout and hit targets unchanged. Idle frames are not
+  requested; marquee and reveal frames only run while active.
 
 ### Sea-glass rows and switchers
 - `controls::segmented` uses matte sea-glass hover/press faces on unselected
@@ -139,32 +197,47 @@ The earlier "never stack glass on glass" rule is replaced for pebble chrome:
 `meniscus_ui::compositor` bridges Meniscus region hints to the generic GPUI
 compositor API. GPUI never sees Meniscus tag names or shader rules.
 
-- `compositor_tag` maps `SurfaceTag::as_str()` to an opaque `CompositorTag`.
-- `region` clips one `SurfaceRegion` with `SurfaceRegion::clipped`, preserves
-  the logical pixel geometry and clamps the radius to half the shorter side.
-- `regions` applies `SurfaceTag::effective(preferences)`, skips roles that do
-  not request blur (including `None`, `Paper`, and blur tags disabled by
-  `reduced_transparency`, `high_contrast` or `power_saver`), preserves order
-  and keeps at most 64 entries.
-- `apply_regions` submits the list to the window's active effect layer. GPUI
-  ignores repeated identical lists, so it is idempotent. `clear_regions`
-  removes all hints.
-- `overlay_layer` wraps glass or pebble chrome through
-  `gpui::compositor_layer(CompositorLayer::Overlay, ...)` when
-  `set_overlay_split` enabled the split. Otherwise it paints the same subtree
-  on the base layer, so the tree works without a split or compositor support.
-- `cursor_light`, `cursor_light_in_window`, `observe_cursor_light` and
-  `follow_cursor_light` expose the optional compositor cursor light. When no
-  position arrives, components keep their static rest highlight.
+**Automatic component regions (default):** Meniscus components record their
+semantic `SurfaceTag`, painted bounds and corner radius while they paint.
+`pebble::button`, `row::Row`, `materials::projective_control`,
+`materials::ambient_chrome`, folder and grouped tabs, panels, OSD, tooltip and
+toast cards all emit hints. `compositor::record_region`/`record_bounds` clips
+and deduplicates in paint order, applies preference and capability fallback,
+and submits one ordered list per window/frame through GPUI's `on_next_frame`
+hook. No GPUI fork change is required. Consumers must not hand-compute bounds
+for these components. Custom chrome can use `compositor::surface_hint(radius,
+tag, tokens.preferences())` as a transparent child.
+
+**Host boundary:** The host still owns windows, layer surfaces, output routing,
+input regions and shutdown. Call `compositor::configure_window(window, tokens,
+overlay_split)` once per render or preference change to let Meniscus set the
+window background appearance and enable or disable the base/overlay split.
+When blur is unavailable or forced opaque, the split is disabled and the
+opaque fallback path paints. On a compositor without the protocol every call
+is a no-op and the static tint/rim path stays visible. `overlay_layer` still
+wraps app-internal chrome so it can paint on the overlay when a split is
+enabled; without a split it paints on the base layer. A window without an
+overlay split still receives base-layer region hints and degrades gracefully.
+
+**Low-level adapter for advanced hosts:** `compositor_tag`, `region`,
+`regions`, `apply_regions`, `clear_regions`, `set_overlay_split`,
+`set_layer_split`, `base_layer`, `overlay_layer`, `region_from_bounds`,
+`pebble_region`, `surface_size` and cursor-light helpers remain public. Use
+them only for custom surface composition outside Meniscus components.
 
 Minimal integration pattern:
 
 ```rust
-use meniscus_ui::theme::compositor;
+use meniscus_ui::theme::{BlurCapability, compositor};
 
-compositor::set_overlay_split(window, split_enabled);
-compositor::apply_regions(window, &regions, tokens.preferences());
+// At startup, after querying the compositor:
+tokens.set_compositor_blur(BlurCapability::Supported);
 
+// In window/frame setup:
+compositor::configure_window(window, tokens, overlay_split);
+
+// Components record regions automatically; the host owns only its window
+// and layer surfaces, and toggles chrome with overlay_layer when split.
 div()
     .size_full()
     .child(base_content)
@@ -172,9 +245,9 @@ div()
 ```
 
 `gallery/examples/compositor_adapter.rs` demonstrates a glass toolbar, nested
-pebble hints, the four toggles and the optional layer split using only this
-adapter and the generic GPUI API. It renders its static tint and rim fallbacks
-when the compositor protocol is absent.
+pebbles, the four toggles and the optional layer split using automatic
+component hints and only this integration. It renders opaque static tint and
+rim fallbacks when the compositor protocol is absent or blur is unavailable.
 
 ## Shared UI extraction (rshell audit)
 
@@ -196,11 +269,56 @@ Emoji font reconstruction moved to `meniscus_ui::fonts`:
 
 ### Rows
 
-Use `row::Row` for every selectable row/list item. It composes the shared projective ghost face, press content, focus ring and projective press with role, `aria_selected`/`aria_toggled`, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old `controls::ghost`/`controls::ghost_face`/`projective_ghost`/`control_face_projective` helpers are no longer public. The gallery Panels page shows resting, hover, selected, focused, disabled and pressed rows.
+Use `row::Row` for every selectable row/list item. It composes the shared projective ghost face, press content, focus ring and selection hug with role, accessible state, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old `controls::ghost`/`controls::ghost_face`/`projective_ghost`/`control_face_projective` helpers are no longer public.
+
+- **Press physics contract:** An interactive row with `on_click` gets
+  `controls::projective_press`. A passive row with no `on_click` does **not**
+  use projective press, so selected radios, selected list entries and
+  unavailable rows do not animate as pressed. A disabled row keeps
+  `block_panel_press` so it still consumes presses and never depresses the
+  panel beneath it. Focus ring, selection hug, layout and hit area stay in all
+  cases.
+- **Accessibility:** `Row::selected(bool)` sets the visual selection and also
+  sets `aria_selected(bool)` by default. Explicit `aria_selected(...)` and
+  `aria_toggled(...)` calls win regardless of builder order. Use `aria_toggled`
+  for radio/check rows that expose toggled state instead of selected state.
+- **Fit-content and stacked tiles:** `Row::full_width(false)` makes a
+  fit-content tile. `Row::stacked(true)` puts secondary text under the primary
+  label for shortcut tiles. Full-width single-line rows remain the default.
+- **Gallery coverage:** The Panels page shows resting, hover, selected,
+  focused, disabled and pressed rows, plus fit-content stacked shortcut tiles.
+  Every non-disabled row and shortcut tile is interactive, so pressing one
+  tilts the control and blocks the surrounding panel press.
 
 ### Buttons
 
 There is one button style: the pebble. `pebble::button` owns the shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style; `button::styled` accepts a `Style` with a `fill` and `ink` (text colour) for primary, neutral or destructive emphasis. The former droplet buttons are now filled pebble buttons: `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are convenience wrappers over `button::styled`. There is no separate droplet button surface.
+
+- **Momentary vs toggle ARIA:** `button::button`, `button::icon_button` and
+  `button::styled` take `selected: Option<bool>`, matching `pebble::button`.
+  Pass `None` for a momentary action (including toast close) so assistive
+  technology receives no `aria_toggled(false)`. Pass `Some(true)` or
+  `Some(false)` only for an actual toggle. `button::droplet` and
+  `button::droplet_with_icon` are momentary and pass `None`.
+- **`projective_control` contract:** `materials::projective_control` returns
+  the Utility face only; it does not install press physics. Either finish it
+  explicitly with `materials::finish_projective_control(control, tokens)` or,
+  preferably, use `materials::projective_control_pressed(id, tokens, state,
+  content)` which returns a complete pressed control. Calling raw
+  `projective_control` without a finalizer is the contract mistake rshell hit;
+  the raw face must always be composed and finished. Low-level
+  `controls::projective_press` remains available for hand-built controls.
+  ```rust
+  // Preferred: complete pressed control.
+  let action = materials::projective_control_pressed(
+      "settings-volume", tokens, ControlState::Resting, "Volume",
+  );
+  // Builder form: raw face plus explicit finalizer.
+  let raw = materials::projective_control("settings-theme", tokens, ControlState::Resting)
+      .child("Theme");
+  let action = materials::finish_projective_control(raw, tokens);
+  // Wrong: raw projective_control without a finalizer has no press physics.
+  ```
 
 | Need | Public path | Older primitive |
 | --- | --- | --- |
@@ -232,7 +350,16 @@ The panel edge glint/refraction is drawn only when the host supplies a `Refracti
 
 - `osd::OsdPresenter`, `Presence`, `PillMotion`, `OsdLayout`, `PillFrame` and `PillRenderer`: pill layout from `osd`/`motion` tokens, slide from the bar, replacement timing, auto-dismiss, reduced-motion crossfade, neutral/accent/danger tone and optional level. Failure wording stays in the application.
 - `tooltip::TooltipPresenter`, `TooltipAnchor`, `TooltipEdge`, `Entrance`, `card_size`, `card`, `attach` and `Host`: placement, dark-frost surface, show delay/rise/fade motion, single-tooltip disclosure hooks and accessibility.
-- `toast::ToastPresenter`, `ToastData`, `toast_card`, `ToastMotion` and `toast_height`: frost notification card with two-line body clamp, optional actions, dismiss/timeout motion and accessibility.
+- `toast::ToastPresenter`, `ToastData`, `toast_card`, `ToastMotion`, `toast_height`, `ToastLayout`, `ToastFrame` and `ToastRenderer`: frost notification card with two-line body clamp, optional actions, dismiss/timeout motion and accessibility. `ToastRenderer` is the host-facing motion path: pass `ToastFrame { data, pose }`, resolved tokens and callbacks to render the existing card at the correct offset, opacity and size. `ToastPresenter` owns replacement deadlines; `ToastPresence` + `ToastMotion::pose` own entrance/exit/reduced-motion crossfade; the host owns the layer surface and its lifecycle. Preserve static `toast_card` only for simple in-window consumers and the gallery static fallback.
+  ```rust
+  let motion = toast::ToastMotion::new(&tokens);
+  let pose = motion.pose(presence.at(now, motion.duration), presence.leaving(), 12.);
+  let element = renderer.render(
+      toast::ToastFrame { data: &data, pose },
+      &tokens, cx, on_open, on_action, on_dismiss,
+  );
+  // Wrong: reimplementing card layout or opening a window inside Meniscus.
+  ```
 - `dock::DockTile`, `DockSurface`, `dock_palette`: icon tile, running dot (3:1 checked), hover/press, active state and tooltip trigger. The application owns the dock list, activation, pinning, edge reveal and compositor integration.
 
 All four expose presenters/state plus visuals and never create layer surfaces.
@@ -270,10 +397,11 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
 - **Buttons (`meniscus_ui::button`):** `button` and `icon_button` are the
   public button path (backed by `pebble::button`); see the mapping table above.
   `button::droplet_with_icon` takes `icons::IconName`.
-- **Tabs (`meniscus_ui::tab`):** `tab_item` clips its own content with
-  `.min_w_0().overflow_hidden()`. `tab_label` ellipsizes overflowing text.
-  `tab_strip` clips the strip and attaches `on_drag_start` only to the empty
-  spacer `div().flex_1().min_w_0()`, never to an overlay behind the tabs.
+- **Tabs (`meniscus_ui::tab`):** Prefer `tab_folder_styled` with `TabStyle` and
+  `grouped_tabs` for fixed-width grouped tabs. `tab_label` ellipsizes
+  overflowing text. The legacy `tab_strip` clips the strip and attaches
+  `on_drag_start` only to the empty spacer `div().flex_1().min_w_0()`, never to
+  an overlay behind the tabs.
 - **Emerging frost panels (`meniscus_ui::panel`):** `frost_panel` keeps the
   same resolved translucent frost RGB throughout `0.0..=1.0` via
   `emerge_frost_fill` and clips content with `.overflow_hidden()`. Under
@@ -282,10 +410,10 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
   stable role tag (`None`, `Glass`, `Frost`, `DarkFrost`, `Paper`) instead of
   hand-rolling blur per widget. `as_str()` returns the wire identifier
   (`"none"`, `"glass"`, `"frost"`, `"dark-frost"`, `"paper"`).
-  `effective(preferences)` downgrades blur tags to `SurfaceTag::None` when
-  `reduced_transparency`, `high_contrast` or `power_saver` is enabled. The
-  compositor adapter skips those fallback regions and leaves static tint and
-  rim painting in place.
+  `effective(preferences)` downgrades blur tags to `SurfaceTag::None` when blur
+  is unknown or unsupported, `force_opaque` is set, or
+  `reduced_transparency`, `high_contrast`, `power_saver` is enabled. Components
+  paint opaque fallbacks instead of translucent fills in those cases.
 - **Layered preference overlay (`meniscus_core::policy::PreferenceOverlay`):**
   Resolve boolean preferences in order `EnforcedPolicy > Preview > UserOverride
   > ManagedDefault > BuiltIn`. Store only user overrides in a sparse JSON file

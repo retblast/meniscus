@@ -7,13 +7,15 @@ The kit implements the adopted **matte sea-glass** and **optical clear pebble** 
 ## Files
 
 - `tokens.css` — Generated CSS custom properties (`--mn-*`) from `core/src/theme/css.rs`. Do not edit by hand.
+- `galaxy.png` — Shared galaxy backdrop used by the gallery and consumer blur/refraction previews.
 - `states.css` — State modifiers (`body.contrast`, `body.solid`, `body.reduced`, `body.reduced-motion`, focus-visible ring, disabled opacity).
 - `components.css` — Reusable layout and control classes:
   - Layout: `.mn-frame`, `.mn-tools`, `.mn-actions`, `.mn-card`, `.mn-dark-frost`.
   - Sea-glass buttons: `.mn-pebble` is the one button style; `.mn-pebble.primary` / `.mn-pebble.accent` / `.mn-pebble.danger` are filled style variants, `.mn-pebble.optical` is clear at rest, and `.mn-pill` is the filled-pill customization recipe.
   - Mineral tones: `.mn-tone-slate`, `.mn-tone-ocean`, `.mn-tone-sage`, `.mn-tone-amber`, `.mn-tone-rose`, `.mn-tone-plum`, `.mn-tone-graphite`.
   - Inputs and switches: `.mn-field` / `.mn-sea-field` (recessed sea-glass input well), `.mn-toggle`, `.mn-tabs`, `.mn-well`.
-  - Rows: `.mn-row` (hover, `.selected` via `aria-selected`/`aria-pressed`, disabled via `aria-disabled`, focus-visible ring).
+  - Rows: `.mn-row` (hover, `.selected` via `aria-selected`/`aria-pressed`, disabled via `aria-disabled`, focus-visible ring). `.mn-row-tile` holds a compact stacked shortcut with `.mn-row-secondary`.
+  - Grouped tabs: `.mn-tab-group` / `.mn-tab` / `.mn-tab-pane` and the `.terminal` dark-surface variant (`#242424` with light ink) mirror `meniscus_ui::tab::grouped_tabs` and `TabStyle`.
   - Overlays and dock: `.mn-osd`, `.mn-tooltip`, `.mn-toast`, `.mn-dock-tile`, `.mn-dock-dot`.
 - Token additions for new surfaces live in `tokens.css` (`--mn-text-cursor`, `--mn-drag-rail`, `--mn-drag-card`).
 - `controls.js` — Optional ES module helper for global cursor light (`--lx`, `--ly`), sea-glass pebble pointer tilt/recede (`--mx`, `--my`, `--tz`, `--rx`, `--ry`), and accessible toggle/tab state switching.

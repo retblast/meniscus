@@ -29,7 +29,7 @@ use super::controls::{
     ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, project_panel_padding,
     projected_content, shadow_layer,
 };
-use super::{Tokens, controls, materials};
+use super::{SurfaceTag, Tokens, controls, materials};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, IntoElement, PathBuilder, Rgba, SharedString, Size,
     Window, canvas, div, point, prelude::*, px, size,
@@ -78,14 +78,24 @@ pub fn frost_panel(
     let (frost, ink, _secondary) = materials::frost_palette(tokens);
     let reduced = tokens.preferences().reduced_motion;
     let fill = emerge_frost_fill(frost, progress, reduced);
-    let radius = px(tokens.radii.container);
+    let radius_f32 = tokens.radii.container;
+    let radius = px(radius_f32);
+    let rim = tokens.meniscus().frost.rim;
+    let (dark, light) = (materials::to_rgba(rim.dark), materials::to_rgba(rim.light));
 
     div()
         .id(ElementId::from(id.into()))
+        .relative()
         .bg(fill)
         .text_color(ink)
         .rounded(radius)
         .overflow_hidden()
+        .child(super::compositor::surface_hint(
+            tokens.radii.container,
+            SurfaceTag::Frost,
+            tokens.preferences(),
+        ))
+        .child(materials::surface_rim(radius_f32, light, dark))
         .child(content)
 }
 
@@ -150,6 +160,16 @@ pub fn pressable_frost_panel(
             !cx.default_global::<ButtonLightFocus>().control_down
         })
         .child(pressure.shade(radius_f32, tokens, Some(press), None))
+        .child(super::compositor::surface_hint(
+            radius_f32,
+            SurfaceTag::Frost,
+            tokens.preferences(),
+        ))
+        .child(materials::surface_rim(
+            radius_f32,
+            materials::to_rgba(frost_tokens.rim.light),
+            materials::to_rgba(frost_tokens.rim.dark),
+        ))
         .child(content);
     projected_content(
         panel,

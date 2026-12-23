@@ -8,7 +8,7 @@
 use gpui::{prelude::*, *};
 use gpui_platform::application;
 use meniscus_ui::pebble;
-use meniscus_ui::theme::{Preferences, SurfaceTag, Tokens, compositor, materials};
+use meniscus_ui::theme::{Preferences, Tokens, compositor, materials};
 
 const MARGIN: f32 = 24.;
 const TOOLBAR_HEIGHT: f32 = 64.;
@@ -155,48 +155,50 @@ impl AdapterDemo {
         cursor_light: Option<Point<Pixels>>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (bar_fill, edge, bar_ink) = (
-            materials::bar_background(&self.tokens),
-            materials::bar_edge(&self.tokens),
-            materials::bar_inks(&self.tokens).0,
-        );
-        let blur_allowed = SurfaceTag::Glass.effective(self.preferences).wants_blur();
+        let bar_ink = materials::bar_inks(&self.tokens).0;
+        let blur_allowed = self.tokens.blur_available();
         let toolbar = div()
             .absolute()
             .left(layout.toolbar.origin.x)
             .top(layout.toolbar.origin.y)
             .w(layout.toolbar.size.width)
             .h(layout.toolbar.size.height)
-            .rounded_full()
-            .bg(bar_fill)
-            .border_1()
-            .border_color(edge)
             .text_color(bar_ink)
             .child(
-                div()
-                    .absolute()
-                    .left(px(20.))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .text_sm()
-                    .child("GLASS CHROME"),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(22.))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .child(if blur_allowed {
-                        "blur + bevel hints"
-                    } else {
-                        "static tint + rim fallback"
-                    }),
+                materials::ambient_chrome(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(20.))
+                                .top_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .child("GLASS CHROME"),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(22.))
+                                .top_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .child(if blur_allowed {
+                                    "blur + bevel hints"
+                                } else {
+                                    "static opaque fallback"
+                                }),
+                        ),
+                    TOOLBAR_HEIGHT / 2.,
+                    &self.tokens,
+                )
+                .size_full(),
             );
 
         let pebble_labels = ["Open", "Frost", "Refract"];
@@ -331,8 +333,7 @@ impl AdapterDemo {
                     .text_xs()
                     .text_color(rgba(0xdbeafecc))
                     .child(format!(
-                        "regions: {} · overlay split: {}",
-                        layout.pebbles.len() + layout.toggles.len() + 1,
+                        "automatic region hints · overlay split: {}",
                         on_off(self.overlay_enabled),
                     )),
             )
@@ -347,21 +348,10 @@ impl Render for AdapterDemo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_size = window.viewport_size();
         let layout = Layout::new(window_size, self.tokens.controls.target);
-        compositor::set_overlay_split(window, self.overlay_enabled);
-
-        let mut regions = Vec::new();
-        regions.push(compositor::region_from_bounds(
-            layout.toolbar,
-            TOOLBAR_HEIGHT / 2.,
-            SurfaceTag::Glass,
-        ));
-        for bounds in layout.pebbles {
-            regions.push(compositor::pebble_region(bounds, SurfaceTag::Frost));
-        }
-        for bounds in layout.toggles {
-            regions.push(compositor::pebble_region(bounds, SurfaceTag::Frost));
-        }
-        compositor::apply_regions(window, &regions, self.tokens.preferences());
+        // Components record their own glass, pebble and row surface regions
+        // during paint. Meniscus flushes one deduplicated list per frame and
+        // disables the split when blur is unavailable.
+        compositor::configure_window(window, &self.tokens, self.overlay_enabled);
         let cursor_light = compositor::cursor_light(window);
 
         let base = self.base_content(window_size);

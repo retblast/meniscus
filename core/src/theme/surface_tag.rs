@@ -5,6 +5,32 @@
 //! backdrop effects centrally.
 use super::Preferences;
 
+/// What the host knows about the compositor's blur capability.
+///
+/// A host starts with `Unknown` until it queries or configures the
+/// compositor. Both `Unknown` and `Unsupported` resolve as opaque fallbacks:
+/// translucent fills over an unblurred backdrop are not safe. Only an explicit
+/// `Supported` keeps glass and frost translucent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlurCapability {
+    /// The host confirmed that the compositor renders blur for this window.
+    Supported,
+
+    /// The compositor does not provide a blur protocol or renders it off.
+    Unsupported,
+
+    /// The host has not reported a capability yet.
+    #[default]
+    Unknown,
+}
+
+impl BlurCapability {
+    /// Whether translucent compositor blur is known to work.
+    pub const fn is_supported(self) -> bool {
+        matches!(self, Self::Supported)
+    }
+}
+
 /// Stable material role tag exported for compositor-managed blur and frosting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceTag {
@@ -37,16 +63,20 @@ impl SurfaceTag {
         matches!(self, Self::Glass | Self::Frost | Self::DarkFrost)
     }
 
-    /// Resolve the effective tag after applying accessibility and power preferences.
+    /// Resolve the effective tag after applying accessibility, power and
+    /// compositor capability rules.
     ///
-    /// Reduced transparency, high contrast and power saver all disable
-    /// compositor blur while preserving the surface role for opaque styling.
+    /// Reduced transparency, high contrast, power saver, forced opaque
+    /// fallbacks, and unknown or unsupported compositor blur all resolve a
+    /// blur role to [`SurfaceTag::None`] while preserving the surface for
+    /// opaque styling.
     pub fn effective(self, preferences: Preferences) -> Self {
-        if (preferences.reduced_transparency
-            || preferences.high_contrast
-            || preferences.power_saver)
-            && self.wants_blur()
-        {
+        let blur_available = preferences.compositor_blur.is_supported()
+            && !preferences.force_opaque
+            && !preferences.reduced_transparency
+            && !preferences.high_contrast
+            && !preferences.power_saver;
+        if !blur_available && self.wants_blur() {
             Self::None
         } else {
             self
@@ -194,7 +224,24 @@ mod tests {
 
     #[test]
     fn test_surface_tag_effective_respects_preferences() {
-        let normal = Preferences::default();
+        let normal = Preferences {
+            compositor_blur: BlurCapability::Supported,
+            ..Preferences::default()
+        };
+        assert_eq!(
+            SurfaceTag::Frost.effective(Preferences::default()),
+            SurfaceTag::None
+        );
+        let unsupported = Preferences {
+            compositor_blur: BlurCapability::Unsupported,
+            ..normal
+        };
+        assert_eq!(SurfaceTag::Frost.effective(unsupported), SurfaceTag::None);
+        let forced = Preferences {
+            force_opaque: true,
+            ..normal
+        };
+        assert_eq!(SurfaceTag::Glass.effective(forced), SurfaceTag::None);
         assert_eq!(SurfaceTag::Frost.effective(normal), SurfaceTag::Frost);
 
         let power_saver = Preferences {
@@ -221,7 +268,10 @@ mod tests {
 
     #[test]
     fn test_surface_tag_optics_defaults_and_fallbacks() {
-        let normal = Preferences::default();
+        let normal = Preferences {
+            compositor_blur: BlurCapability::Supported,
+            ..Preferences::default()
+        };
         assert_eq!(
             SurfaceTag::Glass.optics(normal),
             SurfaceOptics {

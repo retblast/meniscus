@@ -74,6 +74,11 @@ mod tests {
     fn test_surface_optics_honors_token_preferences() {
         let mut tokens = Tokens::default();
         assert_eq!(
+            surface_optics(SurfaceTag::Glass, &tokens),
+            SurfaceOptics::NONE
+        );
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
+        assert_eq!(
             surface_optics(SurfaceTag::Glass, &tokens).refraction_px,
             18.0
         );

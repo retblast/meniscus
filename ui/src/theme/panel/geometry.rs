@@ -513,8 +513,7 @@ pub fn frame_outline(
     );
     let neck_strength =
         smooth(phase(top - y, 0., seed / 2.)) * (1. - smooth(phase(progress, 0.46, 0.80)));
-    let neck =
-        (!tokens.preferences().power_saver && neck_strength > 0.).then_some((x, y, neck_strength));
+    let neck = (tokens.blur_available() && neck_strength > 0.).then_some((x, y, neck_strength));
     let blob = Blob {
         left,
         top,

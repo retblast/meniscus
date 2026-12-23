@@ -33,6 +33,13 @@ use crate::theme::{ControlState, Tokens, controls, materials};
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RowPress {
+    None,
+    Block,
+    Projective,
+}
+
 /// Builder for one selectable row or list item.
 pub struct Row {
     id: SharedString,
@@ -42,12 +49,15 @@ pub struct Row {
     aria_label: Option<SharedString>,
     aria_selected: Option<bool>,
     aria_toggled: Option<bool>,
+    selected: Option<bool>,
     leading_icon: Option<IconName>,
     leading_icon_ink: Option<gpui::Rgba>,
     leading: Option<AnyElement>,
     secondary: Option<SharedString>,
     trailing_hint: Option<SharedString>,
     trailing_label: Option<SharedString>,
+    full_width: bool,
+    stacked: bool,
     disabled: bool,
     focusable: bool,
     focus_handle: Option<FocusHandle>,
@@ -66,12 +76,15 @@ impl Row {
             aria_label: None,
             aria_selected: None,
             aria_toggled: None,
+            selected: None,
             leading_icon: None,
             leading_icon_ink: None,
             leading: None,
             secondary: None,
             trailing_hint: None,
             trailing_label: None,
+            full_width: true,
+            stacked: false,
             disabled: false,
             focusable: true,
             focus_handle: None,
@@ -86,13 +99,31 @@ impl Row {
         self
     }
 
-    /// Mark the row selected. Selection draws the shared hug.
+    /// Mark the row selected. Selection draws the shared hug and sets the
+    /// default accessible selected state.
+    ///
+    /// Explicit [`Row::aria_selected`] and [`Row::aria_toggled`] calls win
+    /// regardless of builder order.
     pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
         self.state = if selected {
             ControlState::Selected
         } else {
             ControlState::Resting
         };
+        self
+    }
+
+    /// Draw a full-width row (the default) or a fit-content tile.
+    pub fn full_width(mut self, full_width: bool) -> Self {
+        self.full_width = full_width;
+        self
+    }
+
+    /// Stack secondary text under the primary label for compact shortcut
+    /// tiles. The default keeps primary and secondary inline.
+    pub fn stacked(mut self, stacked: bool) -> Self {
+        self.stacked = stacked;
         self
     }
 
@@ -196,6 +227,26 @@ impl Row {
         self
     }
 
+    fn resolved_aria_selected(&self) -> Option<bool> {
+        self.aria_selected.or_else(|| {
+            if self.aria_toggled.is_some() {
+                None
+            } else {
+                self.selected
+            }
+        })
+    }
+
+    fn press_wrap(&self, state: ControlState) -> RowPress {
+        if state == ControlState::Disabled {
+            RowPress::Block
+        } else if self.on_click.is_some() {
+            RowPress::Projective
+        } else {
+            RowPress::None
+        }
+    }
+
     /// Build the row element with resolved tokens.
     pub fn build(self, tokens: &Tokens) -> AnyElement {
         let state = if self.disabled {
@@ -211,10 +262,13 @@ impl Row {
         };
         let (_, _, ink) = controls::ghost_style(state, tokens);
         let secondary_ink = materials::to_rgba(tokens.text.frost_2);
+        let full_width = self.full_width;
+        let stacked = self.stacked;
+        let aria_selected = self.resolved_aria_selected();
+        let press_wrap = self.press_wrap(state);
         let role = self.role.unwrap_or(Role::Button);
         let aria_label = self.aria_label.unwrap_or_else(|| self.label.clone());
         let focus_handle = self.focus_handle;
-        let has_pointer_click = self.on_click.is_some();
 
         let base = div()
             .id(ElementId::from(self.id.clone()))
@@ -224,7 +278,7 @@ impl Row {
             })
             .role(role)
             .aria_label(aria_label)
-            .w_full()
+            .when(full_width, |row| row.w_full())
             .px_2()
             .min_h(px(tokens.controls.target))
             .flex_shrink_0()
@@ -232,7 +286,7 @@ impl Row {
             .items_center()
             .gap_2()
             .text_size(px(13.))
-            .when_some(self.aria_selected, |row, value| row.aria_selected(value))
+            .when_some(aria_selected, |row, value| row.aria_selected(value))
             .when_some(self.aria_toggled, |row, value| {
                 row.aria_toggled(if value { Toggled::True } else { Toggled::False })
             })
@@ -267,25 +321,26 @@ impl Row {
         let icon = self
             .leading_icon
             .map(|name| controls::press_content(render_icon(name, icon_ink), tokens));
-        let label = controls::press_content(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
-                .child(self.label.clone()),
-            tokens,
-        );
+        let label_text = div()
+            .min_w(px(0.))
+            .truncate()
+            .when(stacked, |label| label.line_height(px(15.)))
+            .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
+            .child(self.label.clone());
+        let label = if stacked {
+            controls::press_content(label_text, tokens)
+        } else {
+            controls::press_content(label_text.flex_1(), tokens)
+        };
         let secondary = self.secondary.map(|text| {
-            controls::press_content(
-                div()
-                    .max_w(px(190.))
-                    .truncate()
-                    .text_size(px(11.))
-                    .text_color(secondary_ink)
-                    .child(text),
-                tokens,
-            )
+            let secondary = div()
+                .when(!stacked, |text| text.max_w(px(190.)))
+                .when(stacked, |text| text.w_full().line_height(px(12.)))
+                .truncate()
+                .text_size(px(11.))
+                .text_color(secondary_ink)
+                .child(text);
+            controls::press_content(secondary, tokens)
         });
         let hint = self.trailing_hint.map(|text| {
             controls::press_content(
@@ -308,31 +363,43 @@ impl Row {
             )
         });
 
-        let content = div()
+        let mut content = div()
             .flex()
             .items_center()
             .gap_2()
-            .w_full()
+            .when(full_width, |row| row.w_full())
             .min_w(px(0.))
             .when_some(leading, |row, element| row.child(element))
-            .when_some(icon, |row, element| row.child(element))
-            .child(label)
-            .when_some(secondary, |row, text| row.child(text))
+            .when_some(icon, |row, element| row.child(element));
+        if stacked {
+            content = content.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(label)
+                    .when_some(secondary, |column, text| column.child(text)),
+            );
+        } else {
+            content = content
+                .child(label)
+                .when_some(secondary, |row, text| row.child(text));
+        }
+        let content = content
             .when_some(hint, |row, text| row.child(text))
             .when_some(trailing, |row, text| row.child(text));
         let built = base.child(content);
-        let built: AnyElement = if state == ControlState::Disabled || !has_pointer_click {
-            // Disabled rows still consume presses, so the panel beneath them
-            // does not depress.
-            if state == ControlState::Disabled {
+        match press_wrap {
+            RowPress::Block => {
+                // Disabled rows still consume presses, so the panel beneath
+                // them does not depress.
                 controls::block_panel_press(built).into_any_element()
-            } else {
-                controls::projective_press(built, tokens).into_any_element()
             }
-        } else {
-            controls::projective_press(built, tokens).into_any_element()
-        };
-        built
+            RowPress::Projective => controls::projective_press(built, tokens).into_any_element(),
+            RowPress::None => built.into_any_element(),
+        }
     }
 }
 
@@ -346,14 +413,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ui_row_resolves_state_and_selection() {
+    fn test_ui_row_without_on_click_uses_no_press_physics() {
         let tokens = Tokens::default();
-        let _ = row("id", "Label")
-            .selected(true)
-            .disabled(false)
-            .build(&tokens);
-        // The builder is pure state; this test guards the construction path.
-        let disabled = Row::new("disabled", "Label").selected(true).disabled(true);
-        assert!(disabled.disabled);
+        let passive = Row::new("passive", "Passive");
+        assert_eq!(
+            passive.press_wrap(ControlState::Resting),
+            RowPress::None,
+            "a row without on_click must not use projective press"
+        );
+        let clickable = Row::new("clickable", "Clickable").on_click(|_, _, _| {});
+        assert_eq!(
+            clickable.press_wrap(ControlState::Resting),
+            RowPress::Projective,
+            "a clickable row keeps projective press"
+        );
+        let disabled = Row::new("disabled", "Disabled")
+            .on_click(|_, _, _| {})
+            .disabled(true);
+        assert_eq!(
+            disabled.press_wrap(ControlState::Disabled),
+            RowPress::Block,
+            "a disabled row must keep block_panel_press"
+        );
+        let _ = passive.build(&tokens);
+    }
+
+    #[test]
+    fn test_ui_row_selected_sets_default_accessibility_and_preserves_overrides() {
+        let selected = Row::new("a", "A").selected(true);
+        assert_eq!(selected.resolved_aria_selected(), Some(true));
+        let unselected = Row::new("b", "B").selected(false);
+        assert_eq!(unselected.resolved_aria_selected(), Some(false));
+
+        let explicit_after = Row::new("c", "C").selected(true).aria_selected(false);
+        assert_eq!(explicit_after.resolved_aria_selected(), Some(false));
+        let explicit_before = Row::new("d", "D").aria_selected(false).selected(true);
+        assert_eq!(explicit_before.resolved_aria_selected(), Some(false));
+        let toggled_after = Row::new("e", "E").selected(true).aria_toggled(false);
+        assert_eq!(toggled_after.resolved_aria_selected(), None);
+        assert_eq!(toggled_after.aria_toggled, Some(false));
+        let toggled_before = Row::new("f", "F").aria_toggled(true).selected(true);
+        assert_eq!(toggled_before.resolved_aria_selected(), None);
+        assert_eq!(toggled_before.aria_toggled, Some(true));
+    }
+
+    #[test]
+    fn test_ui_row_full_width_fit_content_and_stacked_layout() {
+        let tokens = Tokens::default();
+        let fit = Row::new("tile", "Terminal")
+            .full_width(false)
+            .stacked(true)
+            .secondary("Ctrl+Alt+T");
+        assert!(!fit.full_width);
+        assert!(fit.stacked);
+        assert_eq!(fit.secondary.as_deref(), Some("Ctrl+Alt+T"));
+        let _ = fit.build(&tokens);
+
+        let default = Row::new("full", "Full");
+        assert!(default.full_width);
+        assert!(!default.stacked);
+        let _ = default.build(&tokens);
     }
 }

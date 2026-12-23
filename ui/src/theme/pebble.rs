@@ -160,6 +160,13 @@ impl Face {
                 }),
             );
         }
+        if self.top.a > 0. || self.bottom.a > 0. {
+            let rim = Rgba {
+                a: 0.38 * opacity,
+                ..rgb(0xffffff)
+            };
+            window.paint_quad(outline(bounds, rim, BorderStyle::Solid).corner_radii(px(radius)));
+        }
     }
 }
 
@@ -217,10 +224,18 @@ pub fn button_with_style(
     let press_face = face(ControlState::Pressed, accent);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let radius = tokens.controls.target / 2.;
     let layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
+            crate::theme::compositor::record_bounds(
+                window,
+                bounds,
+                radius,
+                crate::theme::SurfaceTag::Frost,
+                prefs,
+            );
             if !enabled {
                 return;
             }
@@ -255,7 +270,7 @@ pub fn button_with_style(
             let active = press.amount.clamp(0., 1.);
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
             if let Some(fill) = fill {
-                if !prefs.high_contrast && !prefs.reduced_transparency {
+                if !solid_fallback {
                     window.paint_drop_shadows(
                         bounds,
                         Corners::all(corner),
@@ -263,7 +278,10 @@ pub fn button_with_style(
                     );
                 }
                 window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
-                if !prefs.high_contrast && !prefs.reduced_transparency {
+                window.paint_quad(
+                    outline(bounds, rgba(0xffffff59), BorderStyle::Solid).corner_radii(corner),
+                );
+                if !solid_fallback {
                     let w = f32::from(bounds.size.width);
                     let h = f32::from(bounds.size.height);
                     if w > 0. && h > 0. {
@@ -289,7 +307,7 @@ pub fn button_with_style(
                 }
                 return;
             }
-            if prefs.reduced_transparency {
+            if solid_fallback {
                 if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
                     window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
