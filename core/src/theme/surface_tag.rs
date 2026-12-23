@@ -237,7 +237,7 @@ mod tests {
         let region = SurfaceRegion::pebble(-4., 6., 80., 30., SurfaceTag::Glass);
         assert_eq!(
             region.clipped([64., 40.]),
-            Some(SurfaceRegion::new(0., 6., 60., 30., 15., SurfaceTag::Glass))
+            Some(SurfaceRegion::new(0., 6., 64., 30., 15., SurfaceTag::Glass))
         );
         // A square region clamps the radius to half its shorter side.
         let square =
