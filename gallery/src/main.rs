@@ -305,8 +305,10 @@ fn main() {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     let sample_input = cx.new(|cx| {
+                        let defaults = Tokens::default();
                         let mut state = text_input::InputState::new(window, cx)
-                            .cursor_color(Tokens::default().controls.text_cursor);
+                            .cursor_color(defaults.controls.text_cursor)
+                            .placeholder_color(defaults.colors.ink_3);
                         state.set_placeholder("Type a sample for the Type page", window, cx);
                         state
                     });

@@ -131,7 +131,7 @@ A future theme slots in by replacing the asset namespace, `IconName::path` and `
 
 ### Text input and emoji pipeline
 
-`text_input::InputState` owns single-line editing: printable characters, Space, Backspace (key or `text_input::Backspace` action), `Ctrl+V` with newlines stripped, `Ctrl+U`, control-character rejection, placeholder, masked mode, value getters/setters and `InputEvent::Change`. Pair `text_input::Input` with `controls::field` for the field chrome. The caret uses the `controls.text_cursor` token (`#183247` by default), not a literal renderer colour. While focused it blinks at 530 ms; an empty focused field draws the caret before the placeholder. Clicking the input focuses it directly.
+`text_input::InputState` owns single-line editing: printable characters, Space, Backspace (key or `text_input::Backspace` action), `Ctrl+V` with newlines stripped, `Ctrl+U`, control-character rejection, placeholder, masked mode, value getters/setters and `InputEvent::Change`. Pair `text_input::Input` with `controls::field` for the field chrome. The caret uses the `controls.text_cursor` token (`#183247` by default) and the placeholder uses `colors.ink_3`, not a literal renderer colour. While focused the caret blinks at 530 ms in a fixed-width slot; an empty focused field draws the caret before the placeholder without moving the placeholder text. Clicking the input focuses it directly.
 
 Emoji font reconstruction moved to `meniscus_ui::fonts`:
 

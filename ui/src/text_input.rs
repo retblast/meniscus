@@ -36,6 +36,7 @@ pub enum InputEvent {
 pub struct InputState {
     value: String,
     placeholder: SharedString,
+    placeholder_color: Color,
     masked: bool,
     cursor_color: Color,
     blink_visible: bool,
@@ -58,6 +59,7 @@ impl InputState {
         Self {
             value: String::new(),
             placeholder: SharedString::default(),
+            placeholder_color: Tokens::default().colors.ink_3,
             masked: false,
             cursor_color: Tokens::default().controls.text_cursor,
             blink_visible: true,
@@ -121,6 +123,20 @@ impl InputState {
     pub fn set_cursor_color(&mut self, color: Color, cx: &mut Context<Self>) {
         if self.cursor_color != color {
             self.cursor_color = color;
+            cx.notify();
+        }
+    }
+
+    /// Sets the placeholder ink, normally `tokens.colors.ink_3`.
+    pub fn placeholder_color(mut self, color: Color) -> Self {
+        self.placeholder_color = color;
+        self
+    }
+
+    /// Updates the placeholder ink.
+    pub fn set_placeholder_color(&mut self, color: Color, cx: &mut Context<Self>) {
+        if self.placeholder_color != color {
+            self.placeholder_color = color;
             cx.notify();
         }
     }
@@ -266,15 +282,19 @@ impl Render for InputState {
             self.value.clone().into()
         };
         let cursor = materials::to_rgba(self.cursor_color);
+        let placeholder_ink = materials::to_rgba(self.placeholder_color);
         let show_cursor = focused && self.blink_visible;
-        let cursor_element = || {
+        let cursor_slot = |show: bool| {
             div()
-                .w(px(2.))
+                .w(px(3.))
                 .h(px(16.))
-                .ml(px(1.))
-                .rounded_full()
                 .flex_shrink_0()
-                .bg(cursor)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(show, |slot| {
+                    slot.child(div().w(px(2.)).h(px(16.)).rounded_full().bg(cursor))
+                })
         };
         let content = div()
             .flex()
@@ -282,14 +302,14 @@ impl Render for InputState {
             .flex_1()
             .min_w(px(0.))
             .overflow_hidden()
-            .when(empty && show_cursor, |row| row.child(cursor_element()))
+            .when(empty, |row| row.child(cursor_slot(show_cursor)))
             .when(empty, |row| {
                 row.child(
                     div()
                         .min_w(px(0.))
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .opacity(0.55)
+                        .text_color(placeholder_ink)
                         .child(self.placeholder.clone()),
                 )
             })
@@ -302,7 +322,18 @@ impl Render for InputState {
                         .child(display),
                 )
             })
-            .when(!empty && show_cursor, |row| row.child(cursor_element()));
+            .when(!empty && show_cursor, |row| {
+                row.child(
+                    div()
+                        .w(px(3.))
+                        .h(px(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().w(px(2.)).h(px(16.)).rounded_full().bg(cursor)),
+                )
+            });
         div()
             .id(("text-input", cx.entity_id()))
             .track_focus(&self.focus_handle)
