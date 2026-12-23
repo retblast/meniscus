@@ -404,12 +404,14 @@ impl Gallery {
         let len = self.tabs.len();
         let can_close = len > 1;
         let weak = cx.weak_entity();
+        let root_focus = self.focus.clone();
         let close_for = |index: usize| -> Option<tab::TabCloseHandler> {
             if !can_close {
                 return None;
             }
             let weak = weak.clone();
-            Some(Box::new(move |_, _, cx| {
+            let root_focus = root_focus.clone();
+            Some(Box::new(move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     let current_len = this.tabs.len();
                     if current_len <= 1 || index >= current_len {
@@ -424,6 +426,7 @@ impl Gallery {
                         this.active_tab = 0;
                     }
                     this.tab_active_pane = 0;
+                    super::restore_focus_after_render(window, &root_focus);
                     cx.notify();
                 });
             }))

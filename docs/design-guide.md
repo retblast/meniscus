@@ -52,9 +52,10 @@ Rules:
 - Dark frost follows the active accent with a stronger accent share than
   glass and frost (20% more than the base accent mix), with a translucent 72%
   floor raised only when light text needs it.
-- Text fields use an accent-tinted sea-glass field fill at 82% opacity across
-  the full inner width, inset 3 px on all sides inside a thinner translucent
-  rim, with the same solid fallback when blur is unavailable.
+- Text fields use the same sea-glass surface family as pebble buttons: a
+  smooth darker fill gradient edge, a thinner translucent rim, and an
+  accent-tinted inner fill at 82% opacity across the full width inset 3 px on
+  all sides, with the same solid fallback when blur is unavailable.
 - Toggle switches reuse the slider's liquid accent fill and spring pulse when
   toggled; segmented choices are a vector of pebble buttons inside the restored
   track, sharing the exact pill radius, padding, hover/press faces and selected
@@ -118,29 +119,36 @@ Rules:
   `with_reveal_change` so the host repaints during reveal animation and
   `with_cycle` for overflow arrows. Because GPUI dispatches modifier changes
   along the focused path, the host view root should also notify on
-  `on_modifiers_changed` so pressing Alt while already hovering starts the
-  reveal without a mouse move (the gallery does this; `grouped_tabs` also
-  listens on its own strip for focused descendants). Reveal expansion measures
-  the actual hovered title width instead of using a static extra width, and
-  any remaining overflow scrolls far enough to include the final glyph. The
-  gallery Tabs page uses the unified folder sheet and includes a grouped pane
-  ear, so folder and group behavior share one `TabStyle` and one press plane.
-  Folder entries can also carry a `GroupedTabReveal`; hovering a grouped ear
-  while Alt is held animates its close-all control into the ear. The old rterm
-  local `Layout::grouped`, `Reveal`, `scroll_offset` and title-width
-  calculations are no longer needed.
+  `on_modifiers_changed` and keep a rendered focus target: when a page switch
+  or removal drops the focused child, restore the root focus after the new
+  frame so holding Alt over a group still starts the reveal without a mouse
+  move. Grouped hover listeners use `HoverListenerMode::InputModalityIndependent`
+  so keyboard input does not clear the hovered group or pane. Reveal expansion
+  measures the actual hovered title width instead of using a static extra
+  width, and any remaining overflow scrolls far enough to include the final
+  glyph. The gallery Tabs page uses the unified folder sheet and includes a
+  grouped pane ear, so folder and group behavior share one `TabStyle` and one
+  press plane. Folder entries can also carry a `GroupedTabReveal`; hovering a
+  grouped ear while Alt is held animates its close-all control, a rounded close
+  chip, into the ear while single tabs flex around it. The old rterm local
+  `Layout::grouped`, `Reveal`, `scroll_offset` and title-width calculations
+  are no longer needed.
 - **Unified folder sheet:** The active tab ear and content panel share one
   continuous `folder_outline` polygon, outer border, drop shadow, and projective
   press layer, so pressing either the ear or empty panel space moves the entire
-  sheet around one pivot with no seam split. Tabs use paper-tab styling, never
-  pebble-button fills: the active ear is part of the sheet polygon, inactive
-  ears stay optically clear unless `TabStyle::inactive_face` is set, and hover
-  tints their label, icon and close glyph toward `selected_ink` over a flat
-  accent wash clipped to the tab ear shape. Keyboard focus on the active ear
-  draws one inset ring right on the ear-plus-panel contour; inactive ears and
-  grouped ears use the same inset contour, and a focused tab never outlines its
-  close button. A grouped ear keeps per-pane hover washes so an unselected pane
-  inside the selected ear still reads as hovered.
+  sheet around one pivot with no seam split. Tab press tilt coordinates are
+  measured in the pressed ear or panel rather than the whole strip, so pressing
+  an ear's centre recedes without unwanted corner tilt. Tabs use paper-tab
+  styling, never pebble-button fills: the active ear is part of the sheet
+  polygon, inactive ears stay optically clear unless
+  `TabStyle::inactive_face` is set, and hover tints their label, icon and close
+  glyph toward `selected_ink` over a flat accent wash clipped to the tab ear
+  shape. Keyboard focus on the active ear draws one inset ring right on the
+  ear-plus-panel contour; inactive ears and grouped ears use the same inset
+  contour, and a focused tab never outlines its close button. Grouped ears show
+  a faint group wash plus a stronger wash on the hovered pane, so hovering an
+  unselected pane inside the selected ear clearly reads while the whole group
+  still responds.
 - **Close isolation:** When `on_close` is provided, the inner close control gets
   its own `Role::Button`, accessible label and stable id (`"{tab_id}-close"`).
   It blocks the sheet press with `block_panel_press` and stops propagation on
@@ -173,9 +181,10 @@ Rules:
 - **Stable hit target:** Pressure transforms the projected face inside its
   outer bounds. A press must not shrink or shift the hit target, and must not
   move the parent surface.
-- **Focus vs. selection:** Keep keyboard focus rings (`controls::focus_ring`,
-  `controls::droplet_focus`) visually distinct from selected state. Reserve
-  room for the outermost ring with `controls::ring_room` near clipped edges.
+- **Focus vs. selection:** Keep keyboard focus indications
+  (`controls::focus_ring`, `controls::droplet_focus`, `field_focus`) visually
+  distinct from selected state. Focus contours are drawn inset on each
+  widget's own edge so keyboard browsing reads as selecting the widget itself.
 - **Accessibility:** Give every interactive control a `Role`, an accessible
   label, and state (`aria_toggled` via `controls::toggled`, or disabled state).
 - **Reduced motion:** Stop transitions and projective tilt when

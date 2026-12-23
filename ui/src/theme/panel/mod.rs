@@ -179,6 +179,7 @@ pub fn pressable_frost_panel(
             tilt,
             padding,
             face: None,
+            tab_ear: false,
         }),
     )
 }

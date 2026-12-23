@@ -46,6 +46,25 @@ impl Probe {
     }
 }
 
+// Focus stays on the last widget the keyboard reached. When that widget is
+// removed by a page switch or a layout change, modifier events fall back to the
+// view root, so restore the gallery's persistent focus handle after the new
+// frame has been published.
+fn restore_focus_after_render(window: &Window, focus: &FocusHandle) {
+    let focus = focus.clone();
+    window.on_next_frame(move |window, _| {
+        let focus = focus.clone();
+        window.on_next_frame(move |window, cx| {
+            if window
+                .focused(cx)
+                .is_some_and(|focused| !focused.is_rendered(window))
+            {
+                window.focus(&focus, cx);
+            }
+        });
+    });
+}
+
 // Only emit fixture values. The bounded channel keeps output off the render thread.
 fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
     if !std::env::args().any(|arg| arg == "--dump") {
@@ -272,8 +291,9 @@ impl Render for Gallery {
                 page.label(),
                 page.label(),
                 self.demo.page == page,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     this.demo.page = page;
+                    restore_focus_after_render(window, &this.focus);
                     cx.notify();
                 }),
             );
@@ -339,6 +359,7 @@ impl Render for Gallery {
                 this.osd_demo = RefCell::new(OsdDemo::default());
                 this.tab_active_pane = 0;
                 this.grouped_reveal = tab::GroupedTabReveal::default();
+                restore_focus_after_render(window, &this.focus);
                 cx.notify();
             }),
         );

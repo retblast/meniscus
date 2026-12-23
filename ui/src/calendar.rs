@@ -479,6 +479,7 @@ fn month_grid_interactive(
                                 .focusable()
                                 .tab_index(0)
                                 .on_click(move |_, window, cx| on_select(date, window, cx));
+                            button = controls::focus_ring(button, tokens.inset_radius(), tokens);
                         }
                         cell.child(button)
                     } else {

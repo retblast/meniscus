@@ -15,7 +15,7 @@ h2 { font-size:14px }
 .tools { padding:12px; border-radius:8px; background:rgba(234,241,247,.65098) }
 button { position:relative; justify-content:center; color:inherit; border:1px solid transparent; border-radius:10px; font:inherit; min-height:30px; padding:0 8px; background:transparent; cursor:pointer; transition:background 180ms ease,box-shadow 180ms ease,border-color 180ms ease }
 button:disabled { opacity:.5; cursor:default }
-button:focus-visible { outline:2px solid #1769b2; outline-offset:3px }
+button:focus-visible { outline:2px solid #1769b2; outline-offset:-2px }
 output { margin-left:auto }
 section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#f7f5f0; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
 .options { gap:8px }
@@ -43,9 +43,9 @@ body.reduced * { transition:none!important; transform:none!important }
   box-shadow:0 1px 3px rgba(24,42,56,.09)
 }
 :is(.tools,#ghost,#accent-row) button[aria-pressed="true"] {
-  background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%) padding-box,linear-gradient(180deg,rgba(158,176,196,.871) 0%,rgba(158,176,196,.366) 100%) border-box;
+  background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%);
   border-color:transparent;
-  box-shadow:0 2px 6px rgba(24,42,56,.094);
+  box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24);
   color:#1a5fb4;
   font-weight:600
 }
@@ -66,13 +66,15 @@ nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
 nav { background:rgba(35,59,76,.08235); border-radius:999px; padding:4px; gap:2px }
 nav button { flex:1; border-radius:999px; padding:0 14px; font-weight:600 }
 nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.20) 0%,rgba(247,250,252,.08) 100%); border-color:transparent; box-shadow:0 2px 6px rgba(24,42,56,.078) }
-nav [aria-pressed=true] { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%) padding-box,linear-gradient(180deg,rgba(158,176,196,.871) 0%,rgba(158,176,196,.366) 100%) border-box; border-color:transparent; box-shadow:0 2px 6px rgba(24,42,56,.094); color:#1a5fb4; font-weight:600 }
+nav [aria-pressed=true] { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%); border-color:transparent; box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24); color:#1a5fb4; font-weight:600 }
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
 .sample { padding:12px; border-radius:10px; background:rgba(234,241,247,.65098) }
 #frost-sample { background:rgba(237,245,251,.631373) }
-.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:rgba(228,234,239,.82); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 0 0 3px rgba(250,250,249,.38),inset 0 1px 3px rgba(24,42,56,.14) }
-.field:focus-within { border-color:var(--a); box-shadow:inset 0 1px 3px rgba(24,42,56,.12),0 0 0 2px rgba(58,124,165,.25) }
+.field { height:34px; border:1px solid transparent; border-radius:11px; background:rgba(228,234,239,.55); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 0 2px rgba(182,187,191,.35),inset 0 1px 5px rgba(182,187,191,.18),inset 0 1px 3px rgba(24,42,56,.14); position:relative }
+.field::before { content:""; position:absolute; inset:3px; border-radius:8px; background:rgba(228,234,239,.82); pointer-events:none }
+.field input { position:relative; z-index:1 }
+.field:focus-within { border-color:transparent; box-shadow:inset 0 0 0 1px var(--a),inset 0 0 0 3px rgba(58,124,165,.22),inset 0 1px 3px rgba(24,42,56,.12) }
 .field input { flex:1; min-width:0; height:30px; border:0; background:transparent; padding:0; font:inherit; outline:none }
 .well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:rgba(234,241,247,.24); box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
 .well-line { display:flex; justify-content:space-between; height:21px; line-height:21px; font-weight:600 }
@@ -142,7 +144,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .panel-rows button[aria-pressed="true"] { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 2px 6px rgba(24,42,56,.09); color:#1a5fb4; font-weight:600 }
 .panel-rows .state-hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 .panel-rows .state-pressed { background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 3px rgba(24,42,56,.09) }
-.panel-rows .state-focused { outline:2px solid rgba(53,132,228,.6); outline-offset:3px }
+.panel-rows .state-focused { outline:2px solid rgba(53,132,228,.6); outline-offset:-2px }
 .panel-rows .state-disabled { opacity:.55 }
 .panel-rows .row-tag { margin-left:auto; font-size:11px; color:#656769 }
 /* Overlays page */
@@ -168,7 +170,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .toast-card .toast-close { padding:0 8px; border-radius:10px; min-height:30px }
 .dock-row { padding:8px; border-radius:16px; background:rgba(221,230,241,.721569); display:flex; gap:8px; align-items:center }
 .dock-tile { width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; flex:none }
-.dock-tile.active { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%) padding-box,linear-gradient(180deg,rgba(158,176,196,.871) 0%,rgba(158,176,196,.366) 100%) border-box; border:1px solid transparent; box-shadow:0 2px 6px rgba(24,42,56,.094) }
+.dock-tile.active { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%); border:1px solid transparent; box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24) }
 .dock-tile svg { width:22px; height:22px; flex:none }
 .dock-tile .dock-dot { position:absolute; bottom:3px; left:20px; width:4px; height:4px; border-radius:50%; background:#2e3436 }
 .anchored-stage { position:relative; border-radius:16px; background:#a8c0ce }

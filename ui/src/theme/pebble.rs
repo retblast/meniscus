@@ -91,6 +91,36 @@ pub(super) fn edge_fill(fill: Rgba) -> Rgba {
     }
 }
 
+/// Soft inset edge shadows for a sea-glass fill. They fade the darker fill
+/// into the face over a few pixels instead of drawing a hard border.
+pub(super) fn soft_edge_shadows(base: Rgba) -> Vec<BoxShadow> {
+    let dark = edge_fill(base);
+    vec![
+        shadow(
+            Rgba {
+                a: dark.a * 0.55,
+                ..dark
+            },
+            0.,
+            0.,
+            2.,
+            0.,
+            true,
+        ),
+        shadow(
+            Rgba {
+                a: dark.a * 0.28,
+                ..dark
+            },
+            0.,
+            1.,
+            5.,
+            0.,
+            true,
+        ),
+    ]
+}
+
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
@@ -147,23 +177,15 @@ impl Face {
             shadow.color.a *= opacity;
         }
         window.paint_drop_shadows(bounds, corner, &shadows);
-        if self.top.a > 0. || self.bottom.a > 0. {
-            let edge = linear_gradient(
+        let has_fill = self.top.a > 0. || self.bottom.a > 0.;
+        if has_fill {
+            let fill = linear_gradient(
                 180.,
-                linear_color_stop(fade(edge_fill(self.top)), 0.),
-                linear_color_stop(fade(edge_fill(self.bottom)), 1.),
+                linear_color_stop(fade(self.top), 0.),
+                linear_color_stop(fade(self.bottom), 1.),
             );
-            window.paint_quad(gpui::fill(bounds, edge).corner_radii(px(radius)));
-            let inner = bounds.inset(px(1.));
-            if inner.size.width > px(0.) && inner.size.height > px(0.) {
-                let fill = linear_gradient(
-                    180.,
-                    linear_color_stop(fade(self.top), 0.),
-                    linear_color_stop(fade(self.bottom), 1.),
-                );
-                let inner_radius = (radius - 1.).max(0.);
-                window.paint_quad(gpui::fill(inner, fill).corner_radii(px(inner_radius)));
-            }
+            window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+            shadows.extend(soft_edge_shadows(fade(self.top)));
         }
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
@@ -381,28 +403,40 @@ pub(crate) fn face_layer(
             let mark = window.text_style().background_color;
             let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
             let press = button_press(window, cx, bounds, &motion);
-            let amount = window.with_global_id("pebble-hover".into(), |id, window| {
-                window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                    let now = Instant::now();
-                    let target = if hovered { 1. } else { 0. };
-                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                    if fade.target() != target {
-                        fade = HoverFade::new(fade.amount(now, duration), target, now);
-                    }
-                    let amount = fade.amount(now, duration);
-                    if amount != target {
-                        window.request_animation_frame();
-                    }
-                    (amount, fade)
-                })
-            });
             let rest = [0.30, 0.10];
+            let (amount, last_light) =
+                window.with_global_id("pebble-hover".into(), |id, window| {
+                    window.with_element_state(
+                        id,
+                        |previous: Option<(HoverFade, [f32; 2])>, window| {
+                            let now = Instant::now();
+                            let target = if hovered { 1. } else { 0. };
+                            let (mut fade, previous_light) =
+                                previous.unwrap_or_else(|| (HoverFade::new(0., target, now), rest));
+                            if fade.target() != target {
+                                fade = HoverFade::new(fade.amount(now, duration), target, now);
+                            }
+                            let last_light = if mark == Some(HOVER_MARK) {
+                                press_position(bounds, window.mouse_position())
+                            } else if press.amount > 0. {
+                                press_position(bounds, press.position)
+                            } else {
+                                previous_light
+                            };
+                            let amount = fade.amount(now, duration);
+                            if amount != target {
+                                window.request_animation_frame();
+                            }
+                            ((amount, last_light), (fade, last_light))
+                        },
+                    )
+                });
             let pos = if prefs.reduced_motion || prefs.high_contrast {
                 rest
             } else if press.amount > 0. {
                 press_position(bounds, press.position)
-            } else if mark == Some(HOVER_MARK) {
-                press_position(bounds, window.mouse_position())
+            } else if amount > 0. {
+                last_light
             } else {
                 rest
             };
@@ -416,23 +450,13 @@ pub(crate) fn face_layer(
                         &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
                     );
                 }
-                let edge = linear_gradient(
-                    180.,
-                    linear_color_stop(edge_fill(fill), 0.),
-                    linear_color_stop(
-                        Rgba {
-                            a: fill.a * 0.72,
-                            ..edge_fill(fill)
-                        },
-                        1.,
-                    ),
-                );
-                window.paint_quad(gpui::fill(bounds, edge).corner_radii(corner));
-                let inner = bounds.inset(px(1.));
-                if inner.size.width > px(0.) && inner.size.height > px(0.) {
-                    let inner_corner =
-                        px((radius - 1.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
-                    window.paint_quad(gpui::fill(inner, fill).corner_radii(inner_corner));
+                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+                if !solid_fallback {
+                    window.paint_inset_shadows(
+                        bounds,
+                        Corners::all(corner),
+                        &soft_edge_shadows(fill),
+                    );
                 }
                 if !solid_fallback {
                     let w = f32::from(bounds.size.width);

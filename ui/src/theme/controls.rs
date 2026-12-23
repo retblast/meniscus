@@ -9,7 +9,7 @@
 //! | on or off | a pill track with an accent fill and a droplet knob | `toggle`, [`switch`] |
 //! | one of a few | a vector of pebble choices in one track | [`segmented`] |
 //! | selected row or tab | the hug, with a bold accent-ink label | `ghost` or `materials::control` in [`ControlState::Selected`] |
-//! | keyboard focus | a ring that stands off the control: one on a rounded rectangle, two on a droplet, and a ring at the edge of a text input with an accent border | [`focus_ring`], [`droplet_focus`], [`field`] |
+//! | keyboard focus | an inset contour on the control edge: one on a rounded rectangle, two on a droplet, and an accent edge plus halo on a text input | [`focus_ring`], [`droplet_focus`], [`field`] |
 //! | a tool on frost | no fill until hover | `ghost` |
 //!
 //! A failure is not a control state. It is danger ink with an icon, drawn by
@@ -608,24 +608,38 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         inset: true,
     };
     let accent = tokens.accent;
-    let center = tokens
-        .paper
-        .background
-        .mix(accent, 0.10)
-        .with_opacity(crate::theme::Opacity::from_percent(82));
-    let edge = tokens
-        .ambient
-        .background
-        .with_opacity(crate::theme::Opacity::from_percent(38));
+    let field_color = tokens.paper.background.mix(accent, 0.10);
+    let center = field_color.with_opacity(crate::theme::Opacity::from_percent(82));
+    let center_rgba = to_rgba(center);
+    let rim_top = Rgba {
+        a: center_rgba.a * 0.72,
+        ..center_rgba
+    };
+    let rim_bottom = Rgba {
+        a: center_rgba.a * 0.52,
+        ..center_rgba
+    };
     let field_surface = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-            window.paint_quad(gpui::fill(bounds, to_rgba(edge)).corner_radii(corner));
+            let rim_fill = linear_gradient(
+                180.,
+                linear_color_stop(rim_top, 0.),
+                linear_color_stop(rim_bottom, 1.),
+            );
+            window.paint_quad(gpui::fill(bounds, rim_fill).corner_radii(corner));
             let inner = bounds.inset(px(3.));
-            let inner_corner =
-                px((radius - 3.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
-            window.paint_quad(gpui::fill(inner, to_rgba(center)).corner_radii(inner_corner));
+            if inner.size.width > px(0.) && inner.size.height > px(0.) {
+                let inner_corner =
+                    px((radius - 3.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
+                window.paint_quad(gpui::fill(inner, center_rgba).corner_radii(inner_corner));
+            }
+            window.paint_inset_shadows(
+                bounds,
+                Corners::all(corner),
+                &crate::theme::pebble::soft_edge_shadows(center_rgba),
+            );
         },
     )
     .absolute()
@@ -653,15 +667,8 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
             } else {
                 to_rgba(tokens.fallbacks.edge)
             }
-        } else if focused {
-            to_rgba(tokens.accent)
         } else {
-            to_rgba(
-                tokens
-                    .accent
-                    .mix(Color::white(), 0.55)
-                    .with_opacity(crate::theme::Opacity::from_percent(55)),
-            )
+            transparent_black().into()
         });
     block_panel_press(
         field
@@ -672,8 +679,6 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
 
 fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement + use<> {
     let rings = focus_rings(FocusShape::Input, tokens);
-    let reach = reach(&rings) + EDGE;
-    let outset = px(-reach);
     let target = if focused { 1. } else { 0. };
     let high_contrast = tokens.preferences().high_contrast;
     let duration = if high_contrast {
@@ -684,11 +689,6 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
         tokens.motion.durations.small
     };
     let ease = tokens.motion.ease_out;
-    let edge = to_rgba(if high_contrast {
-        tokens.fallbacks.edge
-    } else {
-        tokens.meniscus().paper.field_edge
-    });
     let accent = to_rgba(tokens.focus.color);
     canvas(
         move |_, window, _| {
@@ -708,46 +708,41 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
             })
         },
         move |bounds, amount, window, cx| {
-            let field = Bounds::new(
-                bounds.origin + point(px(reach - EDGE), px(reach - EDGE)),
-                size(
-                    bounds.size.width - px((reach - EDGE) * 2.),
-                    bounds.size.height - px((reach - EDGE) * 2.),
-                ),
-            );
-            window.paint_quad(quad(
-                field,
-                Corners::all(px(radius)),
-                transparent_black(),
-                px(EDGE),
-                blend_toward(edge, accent, amount),
-                BorderStyle::default(),
-            ));
             if focused {
                 reveal(bounds, window, cx);
             }
-            if amount > 0. {
-                for ring in ring_quads(bounds, radius, &rings) {
-                    window.paint_quad(quad(
-                        ring.bounds,
-                        Corners::all(ring.radius),
-                        transparent_black(),
-                        ring.width,
-                        Rgba {
-                            a: ring.color.a * amount,
-                            ..ring.color
-                        },
-                        BorderStyle::default(),
-                    ));
-                }
+            if amount <= 0. {
+                return;
+            }
+            let corners = Corners::all(px(radius).min(bounds.size.height / 2.));
+            window.paint_quad(quad(
+                bounds,
+                corners,
+                transparent_black(),
+                px(EDGE),
+                Rgba {
+                    a: accent.a * amount,
+                    ..accent
+                },
+                BorderStyle::default(),
+            ));
+            for ring in ring_quads(bounds, radius, &rings) {
+                window.paint_quad(quad(
+                    ring.bounds,
+                    Corners::all(ring.radius),
+                    transparent_black(),
+                    ring.width,
+                    Rgba {
+                        a: ring.color.a * amount,
+                        ..ring.color
+                    },
+                    BorderStyle::default(),
+                ));
             }
         },
     )
     .absolute()
-    .top(outset)
-    .bottom(outset)
-    .left(outset)
-    .right(outset)
+    .inset_0()
 }
 
 /// Build a ghost control whose complete composed subtree will be projected by
@@ -1390,6 +1385,24 @@ impl PressVisual {
         }
     }
 
+    /// Tilt a folder tab ear by a fixed angular range regardless of the ear's
+    /// width, so single tabs and grouped ears feel the same as groups grow.
+    pub(super) fn transform_tab_ear(
+        self,
+        face: Bounds<Pixels>,
+        depth: f32,
+    ) -> gpui::ProjectiveTransform {
+        let [x, y] = press_position(face, self.position);
+        let max_tilt_x = 14_f32;
+        let max_tilt_y = 2.4_f32;
+        gpui::ProjectiveTransform {
+            perspective: px(180.),
+            recession: px(depth * 0.35 * self.amount),
+            rotate_x: gpui::Radians(((0.5 - y) * max_tilt_x * self.amount).to_radians()),
+            rotate_y: gpui::Radians(((x - 0.5) * max_tilt_y * self.amount).to_radians()),
+        }
+    }
+
     /// Recede toward the pressed side while the layout keeps its hitbox.
     pub(super) fn recessed(self, bounds: Bounds<Pixels>, depth: f32) -> Bounds<Pixels> {
         let depth = depth * self.amount;
@@ -1584,6 +1597,7 @@ impl Pressure {
                 tilt: 1.,
                 padding,
                 face: None,
+                tab_ear: false,
             },
         )
     }
@@ -1842,6 +1856,7 @@ pub fn project_panel(
                 tilt,
                 padding: project_panel_padding(tokens),
                 face: Some(card),
+                tab_ear: false,
             },
         ),
     )
@@ -1866,6 +1881,7 @@ pub(super) struct ProjectedPressure {
     pub(super) tilt: f32,
     pub(super) padding: Pixels,
     pub(super) face: Option<Bounds<Pixels>>,
+    pub(super) tab_ear: bool,
 }
 
 pub(super) fn projected_content(
@@ -1957,7 +1973,11 @@ where
             let amount = visual.amount;
             if amount > 0. {
                 let face = projection.face.unwrap_or(bounds);
-                let transform = visual.transform(face, projection.depth, projection.tilt);
+                let transform = if projection.tab_ear {
+                    visual.transform_tab_ear(face, projection.depth)
+                } else {
+                    visual.transform(face, projection.depth, projection.tilt)
+                };
                 let padding = point(projection.padding, projection.padding);
                 let source =
                     Bounds::from_corners(bounds.origin - padding, bounds.bottom_right() + padding);
@@ -2078,7 +2098,6 @@ fn fade_hover(
     ));
     let on_hover = link.clone();
     let on_move = link.clone();
-    let settle = tokens.motion.durations.hero;
     let rest = droplet.map_or([0.32, 0.07], |style| [style.glint_x, style.glint_y]);
     let high_contrast = tokens.preferences().high_contrast;
     let pointer_light = !high_contrast && !tokens.preferences().reduced_motion;
@@ -2200,16 +2219,11 @@ fn fade_hover(
             })
             .on_hover(move |hovered, window, cx| {
                 if let Some((bounds, state, light)) = on_hover.borrow().as_ref() {
-                    if pointer_light {
-                        let target = if *hovered {
-                            press_position(*bounds, window.mouse_position())
-                        } else {
-                            rest
-                        };
+                    if pointer_light && *hovered {
                         light.aim_from(
                             rest,
-                            target,
-                            if *hovered { duration } else { settle },
+                            press_position(*bounds, window.mouse_position()),
+                            duration,
                             window,
                         );
                     }
@@ -2800,8 +2814,8 @@ impl Render for SliderDrag {
     }
 }
 
-/// Give `control` the rings of `shape`, shown only while it has keyboard
-/// focus.
+/// Give `control` the inset rings of `shape`, shown only while it has
+/// keyboard focus.
 fn keyboard_focus(
     control: Stateful<Div>,
     shape: FocusShape,
@@ -2823,24 +2837,26 @@ fn reach(rings: &[Ring]) -> f32 {
         .fold(0., f32::max)
 }
 
-/// Pure resolution of where `rings` are painted on `canvas`, the bounds of a
-/// control grown by the reach of its outermost ring.
+/// Pure resolution of where `rings` are painted on `bounds`, the control's
+/// own bounds. Rings sit inside the widget edge so the focus indication reads
+/// as selecting the widget itself rather than floating around it.
 ///
 /// A ring's corner follows the control's, `radius`, and never exceeds half
 /// the ring's shorter side. GPUI paints a quad's radius as given, and a pill
 /// names a radius far larger than itself, which would leave the ring without
 /// a drawn outline.
-fn ring_quads(canvas: Bounds<Pixels>, radius: f32, rings: &[Ring]) -> Vec<RingQuad> {
+fn ring_quads(bounds: Bounds<Pixels>, radius: f32, rings: &[Ring]) -> Vec<RingQuad> {
     let outermost = reach(rings);
     rings
         .iter()
         .map(|ring| {
             let reach = ring.gap + ring.width;
-            let bounds = canvas.inset(px(outermost - reach));
+            let inset = outermost - reach;
+            let bounds = bounds.inset(px(inset));
             let fits = bounds.size.width.min(bounds.size.height) / 2.;
             RingQuad {
                 bounds,
-                radius: px(radius + reach).min(fits),
+                radius: px((radius - inset).max(0.)).min(fits),
                 width: px(ring.width),
                 color: ring.color,
             }
@@ -2857,8 +2873,6 @@ fn rings(
     radius: f32,
     shown: impl Fn(&Window) -> bool + 'static,
 ) -> impl IntoElement {
-    // An absolute child is placed inside its parent's edge.
-    let outset = px(-(reach(&rings) + EDGE));
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
@@ -2879,10 +2893,7 @@ fn rings(
         },
     )
     .absolute()
-    .top(outset)
-    .bottom(outset)
-    .left(outset)
-    .right(outset)
+    .inset_0()
 }
 
 /// Scroll the container that is being painted so that `target`, the focused
@@ -3332,13 +3343,18 @@ mod tests {
         assert!(pill > 28.);
 
         // -- Exec
-        let quads = ring_quads(control.dilate(px(reach(&rings))), pill, &rings);
+        let quads = ring_quads(control, pill, &rings);
 
         // -- Check
         assert_eq!(quads.len(), 2);
+        let outermost = reach(&rings);
         for (quad, ring) in quads.iter().zip(&rings) {
-            // The ring stands its gap and width off the control.
-            assert_eq!(quad.bounds, control.dilate(px(ring.gap + ring.width)));
+            // Rings nest inside the control edge so focus reads as selecting
+            // the control itself.
+            let inset = outermost - (ring.gap + ring.width);
+            assert_eq!(quad.bounds, control.inset(px(inset)));
+            assert!(quad.bounds.left() >= control.left());
+            assert!(quad.bounds.right() <= control.right());
             // Its outline has a size: a width, and a radius that fits. A
             // radius beyond half the height would draw nothing.
             assert!(quad.width > px(0.));
@@ -3358,15 +3374,15 @@ mod tests {
         let control = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(28.)));
 
         // -- Exec
-        let quads = ring_quads(control.dilate(px(reach(&rings))), 9., &rings);
+        let quads = ring_quads(control, 9., &rings);
 
         // -- Check
-        // The ring's corner is the control's radius plus the ring's reach.
+        // The ring sits just inside the control edge and keeps its radius.
         let [quad] = quads.as_slice() else {
             return Err("a rounded rectangle should draw one ring".into());
         };
-        assert_eq!(quad.radius, px(14.));
-        assert_eq!(quad.bounds, control.dilate(px(5.)));
+        assert_eq!(quad.radius, px(9.));
+        assert_eq!(quad.bounds, control);
 
         Ok(())
     }
@@ -3666,6 +3682,33 @@ mod tests {
             f32::from(wide_t.recession),
             tokens.controls.lighting.panel_press_offset
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_transform_is_width_independent() -> Result<()> {
+        let narrow = Bounds::new(point(px(0.), px(0.)), size(px(44.), px(30.)));
+        let wide = Bounds::new(point(px(0.), px(0.)), size(px(320.), px(30.)));
+        let press_at = |bounds: Bounds<Pixels>| PressVisual {
+            amount: 1.,
+            position: bounds.origin + point(bounds.size.width * 0.35, bounds.size.height * 0.2),
+            pressed_at: None,
+        };
+        let narrow_t = press_at(narrow).transform_tab_ear(narrow, 4.);
+        let wide_t = press_at(wide).transform_tab_ear(wide, 4.);
+        assert!((narrow_t.rotate_x.0 - wide_t.rotate_x.0).abs() < 1e-6);
+        assert!((narrow_t.rotate_y.0 - wide_t.rotate_y.0).abs() < 1e-6);
+        assert_eq!(narrow_t.recession, wide_t.recession);
+        assert!((f32::from(narrow_t.recession) - 4. * 0.35).abs() < 1e-4);
+        let centred = PressVisual {
+            amount: 1.,
+            position: narrow.center(),
+            pressed_at: None,
+        }
+        .transform_tab_ear(narrow, 4.);
+        assert_eq!(centred.rotate_x.0, 0.);
+        assert_eq!(centred.rotate_y.0, 0.);
+        assert!((f32::from(centred.recession) - 4. * 0.35).abs() < 1e-4);
         Ok(())
     }
 }

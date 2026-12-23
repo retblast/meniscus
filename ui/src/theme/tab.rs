@@ -371,7 +371,7 @@ pub fn tab_item_styled(
     let tab_gap = px(style.gap);
     let min_height = px(style.height);
     let tab_progress = press.0.clone();
-    let (depth, tilt) = panel_press_params(tokens);
+    let (_, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
 
     let surface_tag = if selected && style.selected_face.alpha == 255 {
@@ -470,10 +470,11 @@ pub fn tab_item_styled(
         tab,
         (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
             pose: Box::new(move || tab_progress.get()),
-            depth,
+            depth: tokens.controls.lighting.press_offset,
             tilt,
             padding,
             face: None,
+            tab_ear: true,
         }),
     )
 }
@@ -496,6 +497,7 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
             tilt,
             padding: project_panel_padding(tokens),
             face: None,
+            tab_ear: false,
         }),
     )
 }
@@ -561,6 +563,10 @@ pub fn tab_folder_styled(
         a: selected_ink.a * 0.14,
         ..selected_ink
     };
+    let group_hover_bg = Rgba {
+        a: selected_ink.a * 0.06,
+        ..selected_ink
+    };
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(style.inactive_face);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -570,6 +576,7 @@ pub fn tab_folder_styled(
     let tab_height = px(style.height);
     let shared_pressure = Pressure::projective(tokens);
     let shared_press = Rc::new(Cell::new(PressVisual::default()));
+    let press_ear = Rc::new(Cell::new(false));
     let sheet_focus = Rc::new(Cell::new(false));
     let active_index = if entries.is_empty() {
         0
@@ -645,6 +652,7 @@ pub fn tab_folder_styled(
                 .when(selected, |tab| {
                     tab.text_color(selected_ink)
                         .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |style| style.bg(hover_bg))
                 })
                 .when(!selected, |tab| {
                     tab.text_color(inactive_ink)
@@ -663,9 +671,14 @@ pub fn tab_folder_styled(
                 .on_click(entry_on_select);
             if selected {
                 tab = attach_focus(tab, sheet_focus.clone());
+                let press_in_ear = press_ear.clone();
                 tab = shared_pressure
-                    .track_where(tab, false, |_, _, cx| {
-                        !cx.default_global::<ButtonLightFocus>().control_down
+                    .track_where(tab, false, move |_, _, cx| {
+                        let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
+                        if accepts {
+                            press_in_ear.set(true);
+                        }
+                        accepts
                     })
                     .child(entry_content);
                 if let Some(on_close) = entry_on_close {
@@ -685,16 +698,17 @@ pub fn tab_folder_styled(
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
                 }
-                let (depth, tilt) = panel_press_params(tokens);
+                let (_, tilt) = panel_press_params(tokens);
                 let padding = px(tokens.controls.lighting.press_offset + 2.);
                 let wrapped = projected_content(
                     tab_focus_ring(tab, ear_radius, tokens),
                     (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                         pose: Box::new(move || pose_progress.get()),
-                        depth,
+                        depth: tokens.controls.lighting.press_offset,
                         tilt,
                         padding,
                         face: None,
+                        tab_ear: true,
                     }),
                 );
                 strip_tabs.push(wrapped.into_any_element());
@@ -719,6 +733,7 @@ pub fn tab_folder_styled(
             .items_center()
             .min_h(tab_height)
             .rounded_t(px(ear_radius))
+            .flex_none()
             .overflow_hidden()
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -726,19 +741,22 @@ pub fn tab_folder_styled(
         if let Some(reveal) = reveal.clone() {
             let notify = on_reveal_change.clone();
             let hovered_id = entry_id.clone();
-            group = group.on_hover(move |hover, window, cx| {
-                let changed = if *hover {
-                    reveal.hover_group(Some(hovered_id.clone()))
-                } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
-                    reveal.hover_group(None)
-                } else {
-                    false
-                };
-                if changed && let Some(notify) = &notify {
-                    notify(window, cx);
-                }
-            });
+            group = group
+                .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                .on_hover(move |hover, window, cx| {
+                    let changed = if *hover {
+                        reveal.hover_group(Some(hovered_id.clone()))
+                    } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
+                        reveal.hover_group(None)
+                    } else {
+                        false
+                    };
+                    if changed && let Some(notify) = &notify {
+                        notify(window, cx);
+                    }
+                });
         }
+        group = group.hover(move |style| style.bg(group_hover_bg));
         if !selected && inactive_face.a > 0. {
             group = group
                 .bg(inactive_face)
@@ -822,18 +840,20 @@ pub fn tab_folder_styled(
             if let Some(reveal) = reveal.clone() {
                 let notify = on_reveal_change.clone();
                 let pane_hover_id = pane.id.clone();
-                pane_button = pane_button.on_hover(move |hover, window, cx| {
-                    let changed = if *hover {
-                        reveal.hover_pane(Some(pane_hover_id.clone()))
-                    } else if reveal.hovered_pane().as_ref() == Some(&pane_hover_id) {
-                        reveal.hover_pane(None)
-                    } else {
-                        false
-                    };
-                    if changed && let Some(notify) = &notify {
-                        notify(window, cx);
-                    }
-                });
+                pane_button = pane_button
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                    .on_hover(move |hover, window, cx| {
+                        let changed = if *hover {
+                            reveal.hover_pane(Some(pane_hover_id.clone()))
+                        } else if reveal.hovered_pane().as_ref() == Some(&pane_hover_id) {
+                            reveal.hover_pane(None)
+                        } else {
+                            false
+                        };
+                        if changed && let Some(notify) = &notify {
+                            notify(window, cx);
+                        }
+                    });
             }
             if selected {
                 pane_button = attach_focus(pane_button, sheet_focus.clone());
@@ -854,16 +874,30 @@ pub fn tab_folder_styled(
                 .h_full()
                 .pr(px(style.gap))
                 .overflow_hidden()
-                .child(build_close(
-                    on_close,
-                    SharedString::from(format!("{entry_id}-close-group")),
-                    entry_close_label,
-                ));
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(style.close_radius))
+                        .bg(close_hover_bg)
+                        .child(build_close(
+                            on_close,
+                            SharedString::from(format!("{entry_id}-close-group")),
+                            entry_close_label,
+                        )),
+                );
             pane_elements.push(close_group.into_any_element());
         }
         if selected {
-            group = shared_pressure.track_where(group, false, |_, _, cx| {
-                !cx.default_global::<ButtonLightFocus>().control_down
+            let press_in_ear = press_ear.clone();
+            group = shared_pressure.track_where(group, false, move |_, _, cx| {
+                let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
+                if accepts {
+                    press_in_ear.set(true);
+                }
+                accepts
             });
             for pane in pane_elements {
                 group = group.child(pane);
@@ -914,16 +948,17 @@ pub fn tab_folder_styled(
                 Some(local_press),
                 None,
             ));
-            let (depth, tilt) = panel_press_params(tokens);
+            let (_, tilt) = panel_press_params(tokens);
             let padding = px(tokens.controls.lighting.press_offset + 2.);
             let wrapped = projected_content(
                 group,
                 (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                     pose: Box::new(move || pose_progress.get()),
-                    depth,
+                    depth: tokens.controls.lighting.press_offset,
                     tilt,
                     padding,
                     face: None,
+                    tab_ear: true,
                 }),
             );
             strip_tabs.push(wrapped.into_any_element());
@@ -944,9 +979,14 @@ pub fn tab_folder_styled(
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         });
+    let press_in_panel = press_ear.clone();
     let panel = shared_pressure
-        .track_where(panel_div, false, |_, _, cx| {
-            !cx.default_global::<ButtonLightFocus>().control_down
+        .track_where(panel_div, false, move |_, _, cx| {
+            let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
+            if accepts {
+                press_in_panel.set(false);
+            }
+            accepts
         })
         .child(panel_content)
         .into_any_element();
@@ -972,6 +1012,7 @@ pub fn tab_folder_styled(
         panel,
         shade,
         press: shared_press,
+        press_ear,
         sheet_focus,
         tokens_depth: tokens.controls.lighting.press_offset,
         padding: project_panel_padding(tokens),
@@ -1057,6 +1098,7 @@ struct FolderTabsElement {
     panel: AnyElement,
     shade: AnyElement,
     press: Rc<Cell<PressVisual>>,
+    press_ear: Rc<Cell<bool>>,
     sheet_focus: Rc<Cell<bool>>,
     tokens_depth: f32,
     padding: Pixels,
@@ -1332,7 +1374,11 @@ impl Element for FolderTabsElement {
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let transform = visual.transform(sheet_bounds, tokens_depth, 1.0);
+            let transform = if self.press_ear.get() {
+                visual.transform_tab_ear(ear_bounds.unwrap_or(panel_bounds), tokens_depth)
+            } else {
+                visual.transform(panel_bounds, tokens_depth, 1.0)
+            };
             window.paint_projective_layer(source, sheet_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
@@ -1621,6 +1667,104 @@ mod tests {
         active.amount = 0.5;
         let result = coupled_visual(active).ok_or("expected active visual")?;
         assert_eq!(result.amount, 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_tab_folder_grouped_pane_keeps_hover_when_strip_overflows()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        struct OverflowView {
+            reveal: GroupedTabReveal,
+        }
+        impl gpui::Render for OverflowView {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let tokens = Tokens::default();
+                let single = |id: &str| TabFolderEntry {
+                    id: id.into(),
+                    label: id.into(),
+                    content: div()
+                        .w(px(60.))
+                        .h(px(20.))
+                        .bg(gpui::rgb(0x3366cc))
+                        .into_any_element(),
+                    on_select: Box::new(|_, _, _| {}),
+                    on_close: Some(Box::new(|_, _, _| {})),
+                    close_label: format!("Close {id}").into(),
+                    panes: Vec::new(),
+                    active_pane: 0,
+                    reveal: None,
+                    on_reveal_change: None,
+                };
+                let group = TabFolderEntry {
+                    id: "group".into(),
+                    label: "group".into(),
+                    content: tab_label("g").into_any_element(),
+                    on_select: Box::new(|_, _, _| {}),
+                    on_close: Some(Box::new(|_, _, _| {})),
+                    close_label: "Close group".into(),
+                    panes: vec![
+                        TabPane {
+                            id: "zsh".into(),
+                            label: "Terminal".into(),
+                            icon: None,
+                            on_select: Box::new(|_, _, _| {}),
+                            on_close: Some(Box::new(|_, _, _| {})),
+                            close_label: "Close Terminal".into(),
+                        },
+                        TabPane {
+                            id: "build".into(),
+                            label: "Build output".into(),
+                            icon: None,
+                            on_select: Box::new(|_, _, _| {}),
+                            on_close: Some(Box::new(|_, _, _| {})),
+                            close_label: "Close Build".into(),
+                        },
+                    ],
+                    active_pane: 0,
+                    reveal: Some(self.reveal.clone()),
+                    on_reveal_change: None,
+                };
+                let entries = vec![group, single("a"), single("b"), single("c"), single("d")];
+                let mut style = TabStyle::from_tokens(&tokens);
+                style.pane_width = 100.;
+                div()
+                    .size_full()
+                    .bg(gpui::rgb(0x808080))
+                    .p(px(20.))
+                    .child(tab_folder_styled(
+                        "overflow-test",
+                        entries,
+                        4,
+                        None,
+                        |_, _, _| {},
+                        div().p_4().child("Panel"),
+                        style,
+                        &tokens,
+                    ))
+            }
+        }
+        let reveal = GroupedTabReveal::default();
+        let view_reveal = reveal.clone();
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            std::sync::Arc::new(gpui::NoopTextSystem::new()),
+            std::sync::Arc::new(crate::icons::Assets),
+            || {
+                gpui_wgpu::WgpuHeadlessRenderer::new()
+                    .map(|r| Some(Box::new(r) as Box<dyn gpui::PlatformHeadlessRenderer>))
+            },
+        );
+        let window = cx.open_window(gpui::size(px(500.), px(200.)), |_, cx| {
+            cx.new(|_| OverflowView {
+                reveal: view_reveal,
+            })
+        })?;
+        let any: gpui::AnyWindowHandle = window.into();
+        cx.update_window(any, |_, window, cx| window.simulate_next_frame(cx))?;
+        cx.update_window(any, |_, window, cx| {
+            window.simulate_mouse_move(gpui::point(px(160.), px(35.)), cx);
+        })?;
+        assert_eq!(reveal.hovered_group().as_deref(), Some("group"));
+        assert_eq!(reveal.hovered_pane().as_deref(), Some("build"));
         Ok(())
     }
 
