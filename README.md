@@ -17,6 +17,7 @@ materials, interactive controls, typography resolution, and a working gallery.
 | `docs/typography.md` | System font-role rules (interface, serif, monospace, emoji). |
 | `docs/mocks/gallery.html` | HTML reference mock for the gallery. |
 | `docs/mocks/kit/` | Shared HTML/CSS/JS mock kit (`tokens.css` generated from `core/src/theme/css.rs`) for meniscus and consumer apps. See [docs/mocks/kit/README.md](docs/mocks/kit/README.md). |
+| `agents/README.md` | Shared agent topic notes and R-suite setup rules. |
 | `PLAN.md` | Architecture, milestones, and verification policy. |
 
 ## Quick start

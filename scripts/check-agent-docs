@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Verify the shared agent layer block and agents/ index in an R-suite repo.
+set -euo pipefail
+
+shared=.
+repo=.
+
+usage() {
+    cat <<'EOF'
+Usage: check-agent-docs [--shared <meniscus-repo>] [--repo <target-repo>]
+
+Checks that:
+- the target AGENTS.md contains the same layer block as meniscus AGENTS.md;
+- agents/README.md exists and lists every Markdown note under agents/.
+EOF
+}
+
+while (($# > 0)); do
+    case $1 in
+        --shared)
+            [[ $# -ge 2 ]] || { echo "Missing value for --shared" >&2; exit 2; }
+            shared=$2
+            shift 2
+            ;;
+        --repo)
+            [[ $# -ge 2 ]] || { echo "Missing value for --repo" >&2; exit 2; }
+            repo=$2
+            shift 2
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+extract_block() {
+    awk '
+        /<!-- rsuite-agent-layers:start -->/ { inside = 1; next }
+        /<!-- rsuite-agent-layers:end -->/ { inside = 0; next }
+        inside { print }
+    ' "$1"
+}
+
+check_markers() {
+    local file=$1 start end
+    start=$(grep -Fc '<!-- rsuite-agent-layers:start -->' "$file" || true)
+    end=$(grep -Fc '<!-- rsuite-agent-layers:end -->' "$file" || true)
+    if [[ $start -ne 1 || $end -ne 1 ]]; then
+        echo "ERROR: $file needs one rsuite-agent-layers marker pair (found $start start, $end end)." >&2
+        return 1
+    fi
+}
+
+check_index() {
+    local root=$1 entry name
+    local readme="$root/agents/README.md"
+    if [[ ! -f $readme ]]; then
+        echo "ERROR: missing $readme." >&2
+        return 1
+    fi
+    shopt -s nullglob
+    for entry in "$root"/agents/*.md; do
+        name=$(basename "$entry")
+        [[ $name == README.md ]] && continue
+        if ! grep -Fq -- "$name" "$readme"; then
+            echo "ERROR: $entry is not listed in $readme." >&2
+            shopt -u nullglob
+            return 1
+        fi
+    done
+    shopt -u nullglob
+}
+
+for file in "$shared/AGENTS.md" "$repo/AGENTS.md"; do
+    if [[ ! -f $file ]]; then
+        echo "ERROR: missing $file." >&2
+        exit 1
+    fi
+done
+
+check_markers "$shared/AGENTS.md"
+check_markers "$repo/AGENTS.md"
+
+if ! diff -u <(extract_block "$shared/AGENTS.md") <(extract_block "$repo/AGENTS.md"); then
+    echo "ERROR: $repo/AGENTS.md layer block differs from $shared/AGENTS.md." >&2
+    echo "Copy the block between the markers from retblast/meniscus main." >&2
+    exit 1
+fi
+
+check_index "$shared"
+check_index "$repo"
+
+echo "Agent docs OK for $repo (shared: $shared)."

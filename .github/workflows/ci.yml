@@ -38,6 +38,9 @@ jobs:
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.gate.outputs.skip != 'true'
+      - name: Check agent docs
+        if: steps.gate.outputs.skip != 'true'
+        run: bash scripts/check-agent-docs
       - uses: cachix/install-nix-action@v30
         if: steps.gate.outputs.skip != 'true'
         with:
