@@ -9,6 +9,6 @@ publish = false
 [dependencies]
 meniscus-ui = { path = "../ui" }
 image = { version = "=0.25.10", default-features = false }
-gpui = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58" }
-gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "839dab41bd0ed5cd43fcd5971e9dd10d1b143f58", features = ["wayland"] }
+gpui = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db" }
+gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db", features = ["wayland"] }
 serde_json = "1"
