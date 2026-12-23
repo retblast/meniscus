@@ -392,231 +392,157 @@ impl Gallery {
         &self,
         probe: &Probe,
         tokens: &Tokens,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let style = tab::TabStyle::from_tokens(tokens);
-        let (_, ink, secondary) = materials::frost_palette(tokens);
-        type GroupedDemoPane = (&'static str, &'static str, icons::IconName);
-        type GroupedDemoGroup = (usize, Vec<GroupedDemoPane>);
-        let group_defs: [GroupedDemoGroup; 4] = [
-            (
-                0,
-                vec![("overview", "Overview", icons::IconName::AppWindow)],
-            ),
-            (
-                1,
-                vec![
-                    ("zsh", "Terminal — zsh", icons::IconName::Monitor),
-                    ("logs", "Build output", icons::IconName::Activity),
-                ],
-            ),
-            (2, vec![("notes", "Notes", icons::IconName::Grid2x2)]),
-            (
-                3,
-                vec![(
-                    "long",
-                    "Long remote session title that scrolls on Alt hover",
-                    icons::IconName::Network,
-                )],
-            ),
-        ];
-        let active_position = if self.grouped_order.is_empty() {
-            0
-        } else {
-            self.grouped_active_group.min(self.grouped_order.len() - 1)
+        let len = self.tabs.len();
+        let can_close = len > 1;
+        let weak = cx.weak_entity();
+        let close_for = |index: usize| -> Option<tab::TabCloseHandler> {
+            if !can_close {
+                return None;
+            }
+            let weak = weak.clone();
+            Some(Box::new(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    let current_len = this.tabs.len();
+                    if current_len <= 1 || index >= current_len {
+                        return;
+                    }
+                    this.tabs.remove(index);
+                    if let Some(next) =
+                        meniscus_ui::core::patterns::neighbor_after_close(current_len, index)
+                    {
+                        this.active_tab = next;
+                    } else {
+                        this.active_tab = 0;
+                    }
+                    this.tab_active_pane = 0;
+                    cx.notify();
+                });
+            }))
         };
-        let closed = self.grouped_closed.clone();
-        let groups_built = self
-            .grouped_order
+        let mut style = tab::TabStyle::from_tokens(tokens);
+        style.pane_width = 156.;
+        let entries = self
+            .tabs
             .iter()
-            .copied()
-            .filter_map(|def_index| {
-                let (group_index, defs) = group_defs.get(def_index)?;
-                let group_index = *group_index;
-                let group_id = format!("grouped-group-{group_index}");
-                let group_keys: Vec<String> = defs
-                    .iter()
-                    .map(|(pane_id, _, _)| format!("{group_index}-{pane_id}"))
-                    .collect();
-                let group_key = group_id.clone();
-                let panes = defs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(pane_index, (pane_id, label, icon))| {
-                        let pane_key = format!("{group_index}-{pane_id}");
-                        if closed.contains(&pane_key) {
-                            return None;
-                        }
-                        let weak_select = cx.weak_entity();
-                        let select_key = group_key.clone();
-                        let weak_close = cx.weak_entity();
-                        let close_keys = group_keys.clone();
-                        let pane_key_text = pane_key.clone();
-                        Some(tab::GroupedTabPane {
-                            id: format!("grouped-pane-{group_index}-{pane_id}").into(),
-                            label: (*label).into(),
-                            icon: Some(*icon),
+            .enumerate()
+            .map(|(index, (_tab_id, title, _))| {
+                let label_weak = weak.clone();
+                let on_select: tab::TabSelectHandler = Box::new(move |_, _, cx| {
+                    let _ = label_weak.update(cx, |this, cx| {
+                        this.active_tab = index;
+                        this.tab_active_pane = 0;
+                        cx.notify();
+                    });
+                });
+                if index == 1 {
+                    let make_pane = |pane_id: &str,
+                                     label: String,
+                                     icon: icons::IconName,
+                                     pane_index: usize|
+                     -> tab::TabPane {
+                        let weak = weak.clone();
+                        let close_label = format!("Close {label}");
+                        tab::TabPane {
+                            id: pane_id.into(),
+                            label: label.into(),
+                            icon: Some(icon),
                             on_select: Box::new(move |_, _, cx| {
-                                let _ = weak_select.update(cx, |this, cx| {
-                                    if let Some(pos) = this.grouped_order.iter().position(|index| {
-                                        format!("grouped-group-{index}") == select_key
-                                    }) {
-                                        this.grouped_active_group = pos;
-                                        this.grouped_active_pane = pane_index;
-                                    }
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.active_tab = 1;
+                                    this.tab_active_pane = pane_index;
                                     cx.notify();
                                 });
                             }),
-                            on_close: Some(Box::new(move |_, _, cx| {
-                                let _ = weak_close.update(cx, |this, cx| {
-                                    if !this.grouped_closed.contains(&pane_key_text) {
-                                        this.grouped_closed.push(pane_key_text.clone());
-                                    }
-                                    let remaining = close_keys
-                                        .iter()
-                                        .filter(|key| !this.grouped_closed.contains(key))
-                                        .count();
-                                    if remaining == 0 {
-                                        this.grouped_order.retain(|index| *index != group_index);
-                                    }
-                                    this.grouped_active_group = 0;
-                                    this.grouped_active_pane = 0;
-                                    cx.notify();
-                                });
-                            })),
-                            close_label: format!("Close {label}").into(),
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if panes.is_empty() {
-                    return None;
+                            on_close: close_for(1),
+                            close_label: close_label.into(),
+                        }
+                    };
+                    tab::TabFolderEntry {
+                        id: "demo-tab-group".into(),
+                        label: title.clone().into(),
+                        content: tab::tab_label(title.clone()).into_any_element(),
+                        on_select,
+                        on_close: None,
+                        close_label: "Close terminal".into(),
+                        panes: vec![
+                            make_pane("zsh", "Terminal".into(), icons::IconName::Monitor, 0),
+                            make_pane("build", "Build output".into(), icons::IconName::Activity, 1),
+                        ],
+                        active_pane: self.tab_active_pane,
+                    }
+                } else {
+                    tab::TabFolderEntry {
+                        id: format!("demo-tab-{}", index).into(),
+                        label: title.clone().into(),
+                        content: tab::tab_label(title.clone()).into_any_element(),
+                        on_select,
+                        on_close: close_for(index),
+                        close_label: format!("Close {title}").into(),
+                        panes: Vec::new(),
+                        active_pane: 0,
+                    }
                 }
-                let weak_group_close = cx.weak_entity();
-                let on_close_group: Option<tab::TabCloseHandler> =
-                    Some(Box::new(move |_, _, cx| {
-                        let _ = weak_group_close.update(cx, |this, cx| {
-                            this.grouped_order.retain(|index| *index != group_index);
-                            this.grouped_active_group = 0;
-                            this.grouped_active_pane = 0;
-                            cx.notify();
-                        });
-                    }));
-                Some((
-                    group_index,
-                    tab::GroupedTabEntry {
-                        id: group_id.into(),
-                        panes,
-                        on_close_group,
-                        close_group_label: format!("Close group {group_index}").into(),
-                    },
-                ))
             })
-            .collect::<Vec<_>>();
-        let active_group_index = groups_built
-            .get(active_position)
-            .map(|(index, _)| *index)
-            .unwrap_or(0);
-        let active_pane_index = self.grouped_active_pane;
-        let panel_title = group_defs
-            .iter()
-            .find(|(index, _)| *index == active_group_index)
-            .and_then(|(_, panes)| panes.get(active_pane_index))
-            .map_or_else(
-                || "No tabs".to_string(),
-                |(_, label, _)| (*label).to_string(),
-            );
-        let groups = groups_built.into_iter().map(|(_, group)| group).collect();
-        let weak_reorder = cx.weak_entity();
-        let weak_cycle = cx.weak_entity();
-        let weak_reveal = cx.weak_entity();
-        let grouped = tab::grouped_tabs(
-            tab::GroupedTabStrip::new("gallery-grouped-tabs", "Tabs", groups, style.clone())
-                .active(active_position, active_pane_index)
-                .with_reveal(self.grouped_reveal.clone())
-                .with_trailing(pebble::button(
-                    "add-demo-tab",
-                    "Add tab",
-                    "+",
-                    None,
-                    true,
-                    tokens,
-                    cx.listener(|this, _, _, cx| {
-                        if this.grouped_closed.is_empty() {
-                            this.grouped_closed.push("3-long".into());
-                        } else {
-                            this.grouped_closed.clear();
-                        }
-                        this.grouped_active_group = 0;
-                        this.grouped_active_pane = 0;
-                        cx.notify();
-                    }),
-                ))
-                .with_reorder(move |dragged, target, _, cx| {
-                    let _ = weak_reorder.update(cx, |this, cx| {
-                        let parse = |id: &SharedString| -> Option<usize> {
-                            id.strip_prefix("grouped-group-")?.parse().ok()
-                        };
-                        let Some((from, to)) = parse(dragged).zip(parse(target)) else {
-                            return;
-                        };
-                        let Some(from_pos) = this.grouped_order.iter().position(|v| *v == from)
-                        else {
-                            return;
-                        };
-                        let Some(to_pos) = this.grouped_order.iter().position(|v| *v == to) else {
-                            return;
-                        };
-                        let moved = this.grouped_order.remove(from_pos);
-                        this.grouped_order.insert(to_pos, moved);
-                        cx.notify();
-                    });
-                })
-                .with_cycle(move |backward, _, cx| {
-                    let _ = weak_cycle.update(cx, |this, cx| {
-                        if this.grouped_order.is_empty() {
-                            return;
-                        }
-                        let count = this.grouped_order.len();
-                        this.grouped_active_group = if backward {
-                            (this.grouped_active_group + count - 1) % count
-                        } else {
-                            (this.grouped_active_group + 1) % count
-                        };
-                        this.grouped_active_pane = 0;
-                        cx.notify();
-                    });
-                })
-                .with_reveal_change(move |_, cx| {
-                    let _ = weak_reveal.update(cx, |_, cx| cx.notify());
-                }),
+            .collect();
+        let add_btn = pebble::button(
+            "add-demo-tab",
+            "Add tab",
+            "+",
+            None,
+            true,
             tokens,
-            window,
-            cx,
+            cx.listener(|this, _, _, cx| {
+                let id = this.next_tab_id;
+                this.next_tab_id += 1;
+                this.tabs
+                    .push((id, format!("Tab {}", id + 1), tab::TabPress::default()));
+                this.active_tab = this.tabs.len() - 1;
+                this.tab_active_pane = 0;
+                cx.notify();
+            }),
         );
-        let sheet = div()
-            .w_full()
-            .rounded_b(px(style.panel_radius))
-            .rounded_tr(px(style.panel_radius))
-            .bg(materials::to_rgba(style.selected_face))
-            .border_1()
-            .border_color(materials::to_rgba(style.panel_edge))
+        let (_, ink, secondary) = materials::frost_palette(tokens);
+        let panel_title = if self.active_tab == 1 && self.tabs.len() > 1 {
+            match self.tab_active_pane {
+                0 => "Terminal — zsh".to_string(),
+                _ => "Build output".to_string(),
+            }
+        } else {
+            self.tabs
+                .get(self.active_tab)
+                .or_else(|| self.tabs.first())
+                .map_or_else(|| "No tabs".to_string(), |(_, title, _)| title.clone())
+        };
+        let panel_body = div()
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
-            .text_color(ink)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
                     .child(panel_title),
             )
             .child(div().text_color(secondary).child(
-                "One tab system: grouped panes, close controls, Alt-hover reveal and title scrolling share the same TabStyle.",
+                "Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.",
             ));
+        let folder = tab::tab_folder_styled(
+            "gallery-tabs",
+            entries,
+            self.active_tab,
+            Some(add_btn),
+            |_, _, _| {},
+            panel_body,
+            style,
+            tokens,
+        );
         probe
             .group(div().flex().flex_col().flex_shrink_0(), &["tab-folder"])
-            .child(div().flex().flex_col().gap_3().child(grouped).child(sheet))
+            .child(folder)
     }
 
     pub(super) fn overlays_page(

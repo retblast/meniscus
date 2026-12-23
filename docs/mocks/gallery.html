@@ -32,12 +32,12 @@ body.reduced * { transition:none!important; transform:none!important }
   border-radius:999px;
   font-weight:600
 }
-:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):hover {
+:is(.tools,#ghost,#accent-row) button:not(:disabled):not(.tab-close):hover {
   background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%);
   border-color:rgba(255,255,255,.40);
   box-shadow:0 2px 6px rgba(24,42,56,.07)
 }
-:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):active {
+:is(.tools,#ghost,#accent-row) button:not(:disabled):not(.tab-close):active {
   background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%);
   border-color:rgba(255,255,255,.60);
   box-shadow:0 1px 3px rgba(24,42,56,.09)
@@ -63,10 +63,10 @@ body.reduced * { transition:none!important; transform:none!important }
 }
 .options button:hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
-nav { background:rgba(35,59,76,.08235); border-radius:999px; padding:4px; gap:2px }
+nav { background:transparent; border-radius:999px; padding:0; gap:4px }
 nav button { flex:1; border-radius:999px }
 nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%); border-color:rgba(255,255,255,.40); box-shadow:0 2px 6px rgba(24,42,56,.07) }
-nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
+nav [aria-pressed=true] { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%); border-color:rgba(255,255,255,.38); box-shadow:0 2px 6px rgba(24,42,56,.094); color:#335e73; font-weight:600 }
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
 .sample { padding:12px; border-radius:10px; background:rgba(234,241,247,.65098) }
@@ -111,6 +111,14 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .tab-panel-note { color:#656769 }
 .tab-panel { gap:8px; position:relative; z-index:1 }
 .tab-panel.first-tab { border-top-left-radius:0 }
+.tab-group { display:flex; align-items:center; gap:0; padding:0 !important; overflow:visible }
+.tab-pane { display:flex; align-items:center; gap:8px; flex:none; height:30px; min-width:0; padding:0 12px; border:0; border-radius:0; background:transparent; color:inherit; font:inherit; white-space:nowrap; overflow:hidden; font-weight:400 }
+.tab-pane[aria-selected="true"] { color:#1a5fb4; font-weight:600 }
+.tab-pane .gp-icon { width:15px; height:15px; flex:none; border:1.5px solid currentColor; border-radius:4px }
+.tab-pane .tab-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis }
+.tab-pane .tab-close { min-width:24px; min-height:24px; padding:0; border:0; border-radius:10px; background:transparent }
+.tab-sep { width:1px; height:16px; margin:0 1px; background:rgba(0,0,0,.08); flex:none }
+
 #tab-folder { display:flex; flex-direction:column; gap:12px }
 .grouped-tabs { display:flex; align-items:flex-end; gap:4px; height:32px; width:532px; max-width:100%; overflow:hidden }
 .grouped-tab { display:flex; align-items:center; height:32px; min-width:0; overflow:hidden; box-sizing:border-box; flex:none; border-radius:10px 10px 0 0; border:1px solid transparent; border-bottom:0; background:transparent; color:#2e3436 }
@@ -161,6 +169,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .dock-row { padding:8px; border-radius:16px; background:rgba(221,230,241,.721569); display:flex; gap:8px; align-items:center }
 .dock-tile { width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; flex:none }
 .dock-tile.active { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border:1px solid rgba(255,255,255,.55) }
+.dock-tile svg { width:22px; height:22px; flex:none }
 .dock-tile .dock-dot { position:absolute; bottom:3px; left:20px; width:4px; height:4px; border-radius:50%; background:#2e3436 }
 .anchored-stage { position:relative; border-radius:16px; background:#a8c0ce }
 .anchored-card { position:absolute; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
@@ -189,7 +198,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </div>
 <div class="page" data-page hidden>
 <div class="sample" id="ambient-glass">Ambient glass</div><div class="sample" id="frost-sample">Frost</div>
-<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:rgba(47,58,68,.721569);color:white">Dark frost</div>
+<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:rgba(47,60,71,.721569);color:white">Dark frost</div>
 <div class="line" id="accent-row">Accent<button id="accent-ocean" aria-pressed="true"><span class="swatch" style="background:#3584e4"></span>Ocean</button><button id="accent-forest" aria-pressed="false"><span class="swatch" style="background:#218455"></span>Forest</button><button id="accent-berry" aria-pressed="false"><span class="swatch" style="background:#ac376b"></span>Berry</button></div>
 </div>
 <div class="page" data-page hidden><section>
@@ -197,17 +206,24 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </section></div>
 <div class="page" data-page data-tabs hidden>
 <div id="tab-folder">
-<div class="grouped-tabs" role="tablist" aria-label="Tabs">
-<div class="grouped-tab active" style="width:104px"><button type="button" class="grouped-pane active" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Overview</span><span class="tab-close">×</span></button></div>
-<div class="grouped-tab" style="width:208px"><button type="button" class="grouped-pane" style="width:102.5px"><span class="gp-icon"></span><span class="gp-label">Terminal — zsh</span><span class="tab-close">×</span></button><span class="grouped-sep"></span><button type="button" class="grouped-pane" style="width:102.5px"><span class="gp-icon"></span><span class="gp-label">Build output</span><span class="tab-close">×</span></button></div>
-<div class="grouped-tab" style="width:104px"><button type="button" class="grouped-pane" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Notes</span><span class="tab-close">×</span></button></div>
-<div class="grouped-tab" style="width:104px"><button type="button" class="grouped-pane" style="width:104px"><span class="gp-icon"></span><span class="gp-label">Long remote session title that scrolls on Alt hover</span><span class="tab-close">×</span></button></div>
+<div class="tab-folder">
+<div class="tab-strip">
+<div class="tab-list" role="tablist" aria-label="Demo tabs">
+<button type="button" class="tab-item" role="tab" aria-selected="true" aria-label="Overview"><span>Overview</span><button type="button" class="tab-close" aria-label="Close Overview">×</button></button>
+<div class="tab-item tab-group" role="tablist" aria-label="Terminal — zsh" style="padding:0; border:0; background:transparent">
+<button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Terminal — zsh" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Terminal</span><span class="tab-close">×</span></button>
+<span class="tab-sep"></span>
+<button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Build output" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Build output</span><span class="tab-close">×</span></button>
 </div>
-<section class="tab-panel" style="border-radius:0 16px 16px 16px; padding:16px; gap:8px">
+<button type="button" class="tab-item" role="tab" aria-selected="false" aria-label="Notes"><span>Notes</span><button type="button" class="tab-close" aria-label="Close Notes">×</button></button>
+</div>
+<button type="button" class="tab-add pill" aria-label="Add tab">+</button>
+</div>
+<section class="tab-panel first-tab">
 <div class="tab-panel-title">Overview</div>
-<div class="tab-panel-note" style="color:#2e3436">One tab system: grouped panes, close controls, Alt-hover reveal and title scrolling share the same TabStyle.</div>
+<div class="tab-panel-note">Press either the active tab ear or card background to move the unified folder sheet. Click × to close a tab without selecting or depressing it.</div>
 </section>
-<div hidden><div class="tab-list"></div><div class="tab-panel-title"></div><div class="tab-panel"></div><button class="tab-add"></button></div>
+</div>
 </div>
 </div>
 <div class="page" data-page hidden>
@@ -216,7 +232,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <div id="overlay-osd" style="width:560px;height:92px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#2e3436">Press Show OSD to preview</div>
 <div class="tooltip-wrap" id="overlay-tooltip"><div class="tooltip-card" style="width:157px">Tooltip on dark frost</div></div>
 <div class="toast-wrap" id="overlay-toast" style="width:352px;height:170px"><div class="toast-card"><span class="toast-icon"></span><div class="toast-body"><span class="toast-app">Editor</span><span class="toast-summary">Saved</span><span class="toast-text">All changes were written to disk. The previous revision remains available.</span><div class="toast-actions"><button>Later</button></div></div><button class="toast-close">×</button></div></div>
-<div class="dock-row" id="overlay-dock"><div class="dock-tile active"><span class="dock-dot"></span></div><div class="dock-tile"></div></div>
+<div class="dock-row" id="overlay-dock"><div class="dock-tile active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span class="dock-dot"></span></div><div class="dock-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg></div></div>
 <div class="anchored-stage" id="overlay-panel" style="width:560px;height:160px"><div class="anchored-card" style="left:110px;top:48px;width:340px;height:96px"><div class="nub" style="left:159px"></div><strong>Anchored frost panel</strong><span style="color:#656769;font-size:11px">surface 404×124 · blur 340×105 · input 340×96</span></div></div>
 <div id="overlay-calendar" style="height:420px"></div>
 </div>
@@ -301,55 +317,7 @@ const sample = document.querySelector("input[type=text]");
 const roles = [...pages[3].querySelectorAll("section div")].map(el=>[el,el.textContent]);
 sample.oninput=()=>roles.forEach(([el,name])=>el.textContent=name+"   "+(name==="Emoji"?"🌊  🌙  🌿  🎨":sample.value||"The quick brown fox 0123"));
 sample.oninput();
-const demoTabs = ["Overview", "Terminal — zsh", "Notes"];
-let activeTab = 0;
-let nextTabId = demoTabs.length;
-const tabList = document.querySelector(".tab-list");
-const tabPanelTitle = document.querySelector(".tab-panel-title");
-function renderDemoTabs() {
-    tabList.innerHTML = "";
-    const canClose = demoTabs.length > 1;
-    demoTabs.forEach((title, index) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "tab-item";
-        btn.setAttribute("role", "tab");
-        btn.setAttribute("aria-selected", String(index === activeTab));
-        btn.setAttribute("aria-label", title);
-        const label = document.createElement("span");
-        label.textContent = title;
-        btn.appendChild(label);
-        btn.onclick = () => {
-            activeTab = index;
-            renderDemoTabs();
-        };
-        if (canClose) {
-            const close = document.createElement("button");
-            close.type = "button";
-            close.className = "tab-close";
-            close.setAttribute("aria-label", "Close " + title);
-            close.textContent = "×";
-            close.onclick = event => {
-                event.stopPropagation();
-                if (demoTabs.length <= 1) return;
-                demoTabs.splice(index, 1);
-                activeTab = Math.min(index < activeTab ? activeTab - 1 : activeTab, demoTabs.length - 1);
-                renderDemoTabs();
-            };
-            btn.appendChild(close);
-        }
-        tabList.appendChild(btn);
-    });
-    tabPanelTitle.textContent = demoTabs[activeTab] || "No tabs";
-    document.querySelector(".tab-panel").classList.toggle("first-tab", activeTab === 0);
-}
-document.querySelector(".tab-add").onclick = () => {
-    nextTabId += 1;
-    demoTabs.push("Tab " + nextTabId);
-    activeTab = demoTabs.length - 1;
-    renderDemoTabs();
-};
-renderDemoTabs();
+document.querySelector(".tab-add").onclick = () => {};
 let emerge = 100;
 let pings = 0;
 const emergeBtn = document.querySelector(".panel-emerge");

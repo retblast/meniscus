@@ -1048,13 +1048,9 @@ pub fn toggled(on: bool) -> Toggled {
 /// The group of a segmented control, which picks one of a few. The caller
 /// adds one `segment` for each choice.
 pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_> {
-    let Segmented { padding, track, .. } = tokens.controls.segmented;
-    let edge = if tokens.preferences().high_contrast {
-        tokens.fallbacks.edge
-    } else {
-        tokens.hairline
-    };
+    let Segmented { padding, .. } = tokens.controls.segmented;
     let selected = Rc::new(Cell::new(None));
+    let press = Rc::new(Cell::new(PressVisual::default()));
     let group = div()
         .id(id)
         .role(Role::RadioGroup)
@@ -1062,17 +1058,12 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
         .self_start()
         .grid()
         .flex_shrink_0()
-        .gap(px(padding * 0.5))
-        .p(px(padding))
-        .rounded(px((tokens.controls.target + padding * 2.) / 2.))
-        .bg(to_rgba(track))
-        .when(tokens.preferences().high_contrast, |group| {
-            group.border_1().border_color(to_rgba(edge))
-        })
-        .child(selection_slide(selected.clone(), tokens));
+        .gap(px(padding))
+        .child(selection_slide(selected.clone(), press.clone(), tokens));
     SegmentedGroup {
         group,
         selected,
+        press,
         choices: 0,
         tokens,
     }
@@ -1083,6 +1074,7 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
 pub struct SegmentedGroup<'a> {
     group: Stateful<Div>,
     selected: Rc<Cell<Option<Bounds<Pixels>>>>,
+    press: Rc<Cell<PressVisual>>,
     choices: u16,
     tokens: &'a Tokens,
 }
@@ -1096,7 +1088,8 @@ impl SegmentedGroup<'_> {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let selected = self.selected.clone();
-        let button = segment(id, label, chosen, self.tokens)
+        let highlight_press = chosen.then(|| self.press.clone());
+        let button = segment(id, label, chosen, highlight_press, self.tokens)
             .when(chosen, |button| {
                 button.child(
                     canvas(
@@ -1123,11 +1116,12 @@ fn segment(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     chosen: bool,
+    highlight_press: Option<Rc<Cell<PressVisual>>>,
     tokens: &Tokens,
 ) -> Stateful<Div> {
     let id = id.into();
     let label = label.into();
-    let (fill, edge, ink) = segment_style(chosen, tokens);
+    let (_, _, ink) = segment_style(chosen, tokens);
     let prefs = tokens.preferences();
     let accent = to_rgba(tokens.accent);
     let motion = tokens.motion;
@@ -1148,9 +1142,13 @@ fn segment(
         .role(Role::RadioButton)
         .aria_label(label.clone())
         .aria_toggled(toggled(chosen))
-        .h(px(tokens.controls.target))
+        .relative()
         .flex()
+        .items_stretch()
         .flex_shrink_0()
+        .h(px(tokens.controls.target))
+        .min_w(px(tokens.controls.target))
+        .rounded_full()
         .focusable()
         .tab_index(0)
         .when(!chosen, |control| control.hover(|s| s.text_bg(HOVER_MARK)));
@@ -1228,7 +1226,7 @@ fn segment(
         .relative()
         .w_full()
         .h_full()
-        .px_3()
+        .px(px(tokens.spacing.scale[5]))
         .flex()
         .items_center()
         .justify_center()
@@ -1236,16 +1234,16 @@ fn segment(
         .text_color(ink)
         .text_size(px(LABEL))
         .font_weight(FontWeight::SEMIBOLD)
-        .border_1()
-        .border_color(if chosen && !prefs.high_contrast {
-            transparent_black().into()
-        } else {
-            edge.unwrap_or(fill)
-        })
         .child(layer)
-        .child(pressure.layer(radius, tokens))
+        .child(match highlight_press {
+            Some(visual) => pressure
+                .shade(radius, tokens, Some(visual), None)
+                .into_any_element(),
+            None => pressure.layer(radius, tokens).into_any_element(),
+        })
         .child(label);
-    let effect = pressure.projection(tokens, px(1.));
+    let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let effect = pressure.projection(tokens, padding);
     focus_ring(
         pressure
             .track(control)
@@ -1519,6 +1517,7 @@ impl SelectionSlide {
 
 fn selection_slide(
     selected: Rc<Cell<Option<Bounds<Pixels>>>>,
+    press: Rc<Cell<PressVisual>>,
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
     let reduced = tokens.preferences().reduced_motion;
@@ -1528,14 +1527,17 @@ fn selection_slide(
     } else {
         motion.durations.medium
     };
-    let radius = tokens
-        .radii
-        .concentric(tokens.radii.group, tokens.controls.segmented.padding);
+    let radius = tokens.controls.target / 2.;
     let prefs = tokens.preferences();
     let plain_fallback = tokens.uses_solid_fallbacks();
     let (fill, _, _) = segment_style(true, tokens);
     let accent = to_rgba(tokens.accent);
     let pill_base = crate::theme::pebble::tint(fill, accent, 0.06);
+    let selected_face = crate::theme::pebble::face(ControlState::Selected, accent);
+    let press_face = crate::theme::pebble::face(ControlState::Pressed, accent);
+    let edge_color = to_rgba(tokens.fallbacks.edge);
+    let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let depth = tokens.controls.lighting.press_offset;
     let shadow = (!prefs.high_contrast).then(|| contact_shadow(tokens));
     canvas(
         move |_, window, _| {
@@ -1580,52 +1582,75 @@ fn selection_slide(
             }
             let mut paint = |bounds: Bounds<Pixels>, opacity| {
                 let bounds = Bounds::new(bounds.origin + group.origin, bounds.size);
-                let corners = Corners::all(px(radius).min(bounds.size.height / 2.));
-                if opacity == 1.
-                    && let Some(shadow) = &shadow
-                {
-                    window.paint_drop_shadows(bounds, corners, shadow);
-                }
-                if plain_fallback {
-                    window.paint_quad(quad(
-                        bounds,
-                        corners,
-                        Rgba {
-                            a: fill.a * opacity,
-                            ..fill
-                        },
-                        px(0.),
-                        transparent_black(),
-                        BorderStyle::Solid,
-                    ));
-                } else if let Some(selected_face) =
-                    crate::theme::pebble::face(ControlState::Selected, accent)
-                {
-                    selected_face.paint(bounds, [0.30, 0.10], opacity, radius, window);
-                    let rim = rgba(0xffffff73);
-                    window.paint_quad(
-                        outline(
+                let visual = press.get();
+                let active = visual.amount.clamp(0., 1.);
+                let projected = !prefs.reduced_motion && !prefs.high_contrast && visual.amount > 0.;
+                let draw = |window: &mut Window, bounds: Bounds<Pixels>| {
+                    let corners = Corners::all(px(radius).min(bounds.size.height / 2.));
+                    if opacity == 1.
+                        && let Some(shadow) = &shadow
+                    {
+                        window.paint_drop_shadows(bounds, corners, shadow);
+                    }
+                    if plain_fallback {
+                        window.paint_quad(quad(
                             bounds,
+                            corners,
                             Rgba {
-                                a: rim.a * opacity,
-                                ..rim
+                                a: fill.a * opacity,
+                                ..fill
                             },
+                            px(0.),
+                            transparent_black(),
                             BorderStyle::Solid,
-                        )
-                        .corner_radii(corners),
+                        ));
+                    } else if let Some(selected_face) = &selected_face {
+                        let face_opacity = opacity * (1. - active);
+                        if face_opacity > 0. {
+                            selected_face.paint(bounds, [0.30, 0.10], face_opacity, radius, window);
+                        }
+                        if active > 0.
+                            && let Some(press_face) = &press_face
+                        {
+                            press_face.paint(
+                                bounds,
+                                [0.30, 0.10],
+                                active * opacity,
+                                radius,
+                                window,
+                            );
+                        }
+                    } else {
+                        let top = Rgba {
+                            a: sea_glass_fill(pill_base, 0.0).a * opacity,
+                            ..sea_glass_fill(pill_base, 0.0)
+                        };
+                        let bottom = Rgba {
+                            a: sea_glass_fill(pill_base, 1.0).a * opacity,
+                            ..sea_glass_fill(pill_base, 1.0)
+                        };
+                        window.paint_quad(
+                            gpui::fill(bounds, vertical_gradient(bottom, top))
+                                .corner_radii(corners),
+                        );
+                    }
+                    if prefs.high_contrast {
+                        window.paint_quad(
+                            outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corners),
+                        );
+                    }
+                };
+                if projected {
+                    let source = Bounds::from_corners(
+                        bounds.origin - point(padding, padding),
+                        bounds.bottom_right() + point(padding, padding),
                     );
+                    let transform = visual.transform(bounds, depth, 1.);
+                    window.paint_projective_layer(source, bounds.center(), transform, |window| {
+                        draw(window, bounds);
+                    });
                 } else {
-                    let top = Rgba {
-                        a: sea_glass_fill(pill_base, 0.0).a * opacity,
-                        ..sea_glass_fill(pill_base, 0.0)
-                    };
-                    let bottom = Rgba {
-                        a: sea_glass_fill(pill_base, 1.0).a * opacity,
-                        ..sea_glass_fill(pill_base, 1.0)
-                    };
-                    window.paint_quad(
-                        gpui::fill(bounds, vertical_gradient(bottom, top)).corner_radii(corners),
-                    );
+                    draw(window, bounds);
                 }
             };
             if reduced && progress < 1. {

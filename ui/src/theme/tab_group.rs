@@ -679,10 +679,6 @@ pub fn grouped_tabs(
                     .border_color(crate::theme::materials::to_rgba(edge))
             })
             .text_color(ink_rgba)
-            .when(expanded, |row| {
-                row.border_b_1()
-                    .border_color(crate::theme::materials::to_rgba(style.selected_ink))
-            })
             .child(crate::theme::compositor::surface_hint(
                 style.ear_radius,
                 surface_tag,
@@ -771,15 +767,16 @@ pub fn grouped_tabs(
             );
             let label_inner = if show_scroll && overflow > 0. && pane_width >= 65. {
                 div()
+                    .flex()
                     .flex_1()
                     .min_w(px(0.))
-                    .relative()
                     .overflow_hidden()
+                    .items_center()
                     .child(
                         div()
-                            .absolute()
+                            .flex_none()
+                            .relative()
                             .left(px(offset))
-                            .top_0()
                             .whitespace_nowrap()
                             .child(title.clone()),
                     )
@@ -818,7 +815,7 @@ pub fn grouped_tabs(
             pane_style.selected_edge = crate::theme::Color::new(0, 0, 0, 0);
             pane_style.panel_edge = crate::theme::Color::new(0, 0, 0, 0);
             pane_style.inactive_edge = crate::theme::Color::new(0, 0, 0, 0);
-            pane_style.selected_ink = ink;
+            pane_style.selected_ink = style.selected_ink;
             pane_style.inactive_ink = ink;
             pane_style.height = metrics.height;
             pane_style.fill_width = true;

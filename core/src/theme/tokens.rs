@@ -477,7 +477,7 @@ impl Tokens {
             ambient.tint_with(accent, mix, &[colors.ink]);
             utility.tint_with(accent, mix, &[colors.ink]);
             frost_material.tint_with(accent, mix, &[colors.ink, colors.danger]);
-            dark_frost_material.tint_with(accent, mix, &[colors.ink_inverse]);
+            dark_frost_material.tint_with(accent, (mix * 1.20).min(0.35), &[colors.ink_inverse]);
         }
         let (ambient_fill, glass_opacity) = ambient.resolve(solid, backdrop, accent);
         let (utility_fill, utility_opacity) = utility.resolve(solid, backdrop, accent);
@@ -955,6 +955,8 @@ mod tests {
         // The designed floor reads over white, the worst backdrop for light
         // text, so the tint stays translucent instead of nearly solid.
         let dark_frost = tokens.dark_frost;
+        // The accent tint is 20% stronger than the glass/frost mix: #2f3c47 at 72%.
+        assert_eq!(dark_frost.background, Color::new(47, 60, 71, 184));
         assert_eq!(dark_frost.background.alpha, 184);
         assert_eq!(dark_frost.text, Color::white());
         assert_eq!(dark_frost.radius, 8.);

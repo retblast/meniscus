@@ -6,30 +6,20 @@
 //! close button inside the tab is hit-test isolated so clicking or pressing it
 //! never selects or depresses the tab or its panel.
 use super::controls::{
-    ButtonLightFocus, FOCUS_MARK, HoverFade, PressVisual, Pressure, ProjectedPressure,
-    block_panel_press, focus_ring, press_position, project_panel_padding, projected_content,
-    shadow_layer,
+    ButtonLightFocus, FOCUS_MARK, PressVisual, Pressure, ProjectedPressure, block_panel_press,
+    focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
 use super::materials::to_rgba;
-use super::pebble::face;
-use super::{Color, ControlState, Preferences, SurfaceTag, Tokens};
+use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
-    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Display,
-    Element, ElementId, FlexDirection, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    LayoutId, MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString, Style, Window, canvas,
-    div, outline, point, prelude::*, px, relative, rgba, size,
+    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Display, Div,
+    Element, ElementId, FlexDirection, FontWeight, GlobalElementId, InspectorElementId, LayoutId,
+    MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString, Stateful, Style, Window, canvas,
+    div, point, prelude::*, px, relative, rgba, size,
 };
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
-
-const HOVER_MARK: Hsla = Hsla {
-    h: 0.2,
-    s: 1.,
-    l: 0.5,
-    a: 0.,
-};
 
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
@@ -81,6 +71,9 @@ pub struct TabStyle {
     /// Least height of a tab ear.
     pub height: f32,
 
+    /// Fixed width of one pane button inside a grouped folder tab.
+    pub pane_width: f32,
+
     /// Square size of the close control.
     pub close_size: f32,
 
@@ -116,9 +109,10 @@ impl Default for TabStyle {
             padding: 12.,
             gap: 8.,
             height: meniscus.controls.target,
+            pane_width: 112.,
             close_size: meniscus.controls.target.min(24.),
             close_radius: meniscus.radii.chip,
-            close_hover: Color::new(255, 255, 255, 0x73),
+            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
             close_glyph: "×".into(),
             fill_width: false,
         }
@@ -150,9 +144,10 @@ impl TabStyle {
             padding: 12.,
             gap: 8.,
             height: tokens.controls.target,
+            pane_width: 112.,
             close_size: tokens.controls.target.min(24.),
             close_radius: tokens.radii.button,
-            close_hover: Color::new(255, 255, 255, 0x73),
+            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
             close_glyph: "×".into(),
             fill_width: false,
         }
@@ -257,7 +252,21 @@ pub type TabCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'sta
 /// Callback invoked when a tab ear is activated.
 pub type TabSelectHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// One pane button inside a grouped folder tab.
+pub struct TabPane {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Option<crate::icons::IconName>,
+    pub on_select: TabSelectHandler,
+    pub on_close: Option<TabCloseHandler>,
+    pub close_label: SharedString,
+}
+
 /// One tab entry passed to [`tab_folder`].
+///
+/// An entry with a non-empty `panes` list renders one grouped tab ear with a
+/// clickable button per pane. Single tabs leave `panes` empty and use
+/// `label`, `content`, `on_select` and `on_close`.
 pub struct TabFolderEntry {
     pub id: SharedString,
     pub label: SharedString,
@@ -265,6 +274,8 @@ pub struct TabFolderEntry {
     pub on_select: TabSelectHandler,
     pub on_close: Option<TabCloseHandler>,
     pub close_label: SharedString,
+    pub panes: Vec<TabPane>,
+    pub active_pane: usize,
 }
 
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
@@ -280,14 +291,16 @@ pub fn coupled_visual(visual: PressVisual) -> Option<PressVisual> {
     (visual.amount > 0.).then_some(visual)
 }
 
-/// Shared tab item matching Meniscus matte sea-glass styling and driving coupled
-/// press state through `press`.
+/// Standalone tab item with a caller-owned [`TabStyle`] and coupled press
+/// state through `press`.
 ///
-/// Unselected tabs stay optically clear at rest and reveal a faint sea-glass
-/// boundary on hover or focus. Selected tabs wear a matte sea-glass surface.
-/// When `on_close` is provided, the inner close button blocks the tab's press
-/// and stops click propagation so closing never selects or depresses the tab
-/// or its paired panel.
+/// Tabs use their own surface style, not pebble-button fill. Unselected tabs
+/// stay optically clear unless `TabStyle::inactive_face` is visible, and tint
+/// their label, icon and close glyph to `selected_ink` on hover. Selected tabs
+/// use `selected_face` and `selected_ink`. When `on_close` is provided, the
+/// inner close button blocks the tab press and stops click propagation so
+/// closing never selects or depresses the tab or its paired panel.
+///
 /// Legacy standalone tab item. Prefer [`tab_folder_styled`] or
 /// [`tab_item_styled`] with a [`TabStyle`].
 #[deprecated(note = "use tab_folder_styled or tab_item_styled with a TabStyle")]
@@ -348,7 +361,6 @@ pub fn tab_item_styled(
     let close_hover_bg = to_rgba(style.close_hover);
     let close_glyph = style.close_glyph.clone();
     let close_radius = style.close_radius;
-    let selected_edge_color = to_rgba(style.selected_edge);
     let selected_ink = to_rgba(style.selected_ink);
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(style.inactive_face);
@@ -357,96 +369,8 @@ pub fn tab_item_styled(
     let tab_gap = px(style.gap);
     let min_height = px(style.height);
     let tab_progress = press.0.clone();
-    let visual_progress = press.0.clone();
     let (depth, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
-    let accent = to_rgba(tokens.accent);
-    let solid_fill = to_rgba(tokens.fallbacks.utility);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let solid_fallback = tokens.uses_solid_fallbacks();
-    let duration = if prefs.reduced_motion {
-        Duration::ZERO
-    } else {
-        tokens.motion.durations.small
-    };
-    let selected_face = face(ControlState::Selected, accent);
-    let hover_face = face(ControlState::Hovered, accent);
-    let press_face = face(ControlState::Pressed, accent);
-
-    let bg_layer = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let mark = window.text_style().background_color;
-            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
-            let active = visual_progress.get().amount.clamp(0., 1.);
-            let amount = window.with_global_id("tab-sea-glass-hover".into(), |id, window| {
-                window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                    let now = Instant::now();
-                    let target = if hovered { 1. } else { 0. };
-                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                    if fade.target() != target {
-                        fade = HoverFade::new(fade.amount(now, duration), target, now);
-                    }
-                    let amount = fade.amount(now, duration);
-                    if amount != target {
-                        window.request_animation_frame();
-                    }
-                    (amount, fade)
-                })
-            });
-            let rest = [0.30, 0.10];
-            let pos = if prefs.reduced_motion || prefs.high_contrast {
-                rest
-            } else if active > 0. {
-                press_position(bounds, visual_progress.get().position)
-            } else if mark == Some(HOVER_MARK) {
-                press_position(bounds, window.mouse_position())
-            } else {
-                rest
-            };
-            if prefs.high_contrast {
-                if selected || hovered || active > 0. {
-                    window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
-                    );
-                }
-                return;
-            }
-            if solid_fallback {
-                if selected || hovered || active > 0. {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
-                }
-                return;
-            }
-            for (layer, opacity) in [
-                (
-                    &selected_face,
-                    if selected {
-                        (1. - active) * (1. - 0.12 * amount)
-                    } else {
-                        0.
-                    },
-                ),
-                (
-                    &hover_face,
-                    if selected {
-                        amount * (1. - active) * 0.35
-                    } else {
-                        amount * (1. - active)
-                    },
-                ),
-                (&press_face, active),
-            ] {
-                if opacity > 0.
-                    && let Some(layer) = layer
-                {
-                    layer.paint(bounds, pos, opacity, radius, window);
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0();
 
     let surface_tag = if selected && style.selected_face.alpha == 255 {
         SurfaceTag::Paper
@@ -454,11 +378,6 @@ pub fn tab_item_styled(
         SurfaceTag::Frost
     };
     let selected_bg = to_rgba(style.selected_face);
-    let selected_edge = if prefs.high_contrast && style.selected_face == tokens.paper.background {
-        edge_color
-    } else {
-        selected_edge_color
-    };
     let mut tab = div()
         .id(ElementId::from(tab_id))
         .role(Role::Tab)
@@ -479,10 +398,6 @@ pub fn tab_item_styled(
         .when(style.fill_width, |tab| tab.w_full())
         .when(selected, |tab| {
             tab.bg(selected_bg)
-                .border_t_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(selected_edge)
                 .text_color(selected_ink)
                 .font_weight(FontWeight::SEMIBOLD)
         })
@@ -498,7 +413,9 @@ pub fn tab_item_styled(
         })
         .focusable()
         .tab_index(0)
-        .hover(|s| s.text_bg(HOVER_MARK))
+        .when(!selected, |tab| {
+            tab.hover(move |style| style.text_color(selected_ink))
+        })
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         })
@@ -508,7 +425,6 @@ pub fn tab_item_styled(
         .track_where(tab, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
-        .child(bg_layer)
         .child(pressure.shade(radius, tokens, Some(press.0), None))
         .child(super::compositor::surface_hint(radius, surface_tag, prefs))
         .child(content);
@@ -582,8 +498,9 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
 ///
 /// Pressing the active tab ear (outside its close button) or empty space in the
 /// panel body tilts and recedes the entire folder sheet around one shared pivot
-/// with zero seam splitting. Inactive tabs remain independent optically clear
-/// sea-glass pebbles.
+/// with zero seam splitting. Keyboard focus on the active tab draws one ring
+/// around the same ear-plus-panel contour. Inactive tabs keep the paper tab
+/// style, stay optically clear by default, and tint their ink on hover.
 pub fn tab_folder(
     id: impl Into<SharedString>,
     entries: Vec<TabFolderEntry>,
@@ -640,196 +557,297 @@ pub fn tab_folder_styled(
     let padding_x = px(style.padding);
     let tab_gap = px(style.gap);
     let tab_height = px(style.height);
-    let accent = to_rgba(tokens.accent);
-    let solid_fill = to_rgba(tokens.fallbacks.utility);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let solid_fallback = tokens.uses_solid_fallbacks();
-    let duration = if prefs.reduced_motion {
-        Duration::ZERO
-    } else {
-        tokens.motion.durations.small
-    };
     let shared_pressure = Pressure::projective(tokens);
     let shared_press = Rc::new(Cell::new(PressVisual::default()));
+    let sheet_focus = Rc::new(Cell::new(false));
     let active_index = if entries.is_empty() {
         0
     } else {
         active.min(entries.len() - 1)
     };
 
+    let build_close = |on_close: TabCloseHandler, close_id: SharedString, label: SharedString| {
+        let close = block_panel_press(
+            div()
+                .id(ElementId::from(close_id))
+                .role(Role::Button)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(close_size))
+                .min_h(px(close_size))
+                .rounded(px(close_radius))
+                .hover(move |style| style.bg(close_hover_bg))
+                .focusable()
+                .tab_index(0)
+                .child(close_glyph.clone())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = true;
+                    cx.stop_propagation();
+                })
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_close(event, window, cx);
+                }),
+        );
+        focus_ring(close, ear_radius, tokens)
+    };
+
     let mut strip_tabs = Vec::with_capacity(entries.len());
     for (index, entry) in entries.into_iter().enumerate() {
         let selected = index == active_index;
-        let close_id = SharedString::from(format!("{}-close", entry.id));
-        let mut tab = div()
-            .id(ElementId::from(entry.id.clone()))
-            .role(Role::Tab)
-            .aria_label(entry.label)
-            .aria_toggled(if selected {
-                gpui::Toggled::True
+        let TabFolderEntry {
+            id: entry_id,
+            label: entry_label,
+            content: entry_content,
+            on_select: entry_on_select,
+            on_close: entry_on_close,
+            close_label: entry_close_label,
+            panes,
+            active_pane,
+        } = entry;
+        if panes.is_empty() {
+            let close_id = SharedString::from(format!("{entry_id}-close"));
+            let mut tab = div()
+                .id(ElementId::from(entry_id))
+                .role(Role::Tab)
+                .aria_label(entry_label)
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .relative()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(tab_gap)
+                .rounded_t(px(ear_radius))
+                .min_h(tab_height)
+                .px(padding_x)
+                .focusable()
+                .tab_index(0)
+                .when(selected, |tab| {
+                    tab.text_color(selected_ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!selected, |tab| {
+                    tab.text_color(inactive_ink)
+                        .when(style.inactive_face.alpha > 0, |tab| {
+                            tab.bg(inactive_face)
+                                .border_t_1()
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(inactive_edge)
+                        })
+                        .hover(move |style| style.text_color(selected_ink))
+                })
+                .capture_any_mouse_down(|_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = false;
+                })
+                .on_click(entry_on_select);
+            if selected {
+                tab = attach_focus(tab, sheet_focus.clone());
+                tab = shared_pressure
+                    .track_where(tab, false, |_, _, cx| {
+                        !cx.default_global::<ButtonLightFocus>().control_down
+                    })
+                    .child(entry_content);
+                if let Some(on_close) = entry_on_close {
+                    tab = tab.child(build_close(on_close, close_id, entry_close_label));
+                }
+                strip_tabs.push(tab.into_any_element());
             } else {
-                gpui::Toggled::False
-            })
+                let local_pressure = Pressure::projective(tokens);
+                let local_press = Rc::new(Cell::new(PressVisual::default()));
+                let pose_progress = local_press.clone();
+                tab = local_pressure
+                    .track_where(tab, false, |_, _, cx| {
+                        !cx.default_global::<ButtonLightFocus>().control_down
+                    })
+                    .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
+                    .child(entry_content);
+                if let Some(on_close) = entry_on_close {
+                    tab = tab.child(build_close(on_close, close_id, entry_close_label));
+                }
+                let (depth, tilt) = panel_press_params(tokens);
+                let padding = px(tokens.controls.lighting.press_offset + 2.);
+                let wrapped = projected_content(
+                    focus_ring(tab, ear_radius, tokens),
+                    (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
+                        pose: Box::new(move || pose_progress.get()),
+                        depth,
+                        tilt,
+                        padding,
+                        face: None,
+                    }),
+                );
+                strip_tabs.push(wrapped.into_any_element());
+            }
+            continue;
+        }
+
+        let active_pane = active_pane.min(panes.len().saturating_sub(1));
+        let pane_count = panes.len();
+        let group_focus = Rc::new(Cell::new(false));
+        let mut group = div()
+            .id(ElementId::from(entry_id.clone()))
+            .role(Role::TabList)
+            .aria_label(entry_label)
             .relative()
             .flex()
             .items_center()
-            .min_w_0()
-            .gap(tab_gap)
-            .rounded_t(px(ear_radius))
             .min_h(tab_height)
-            .px(padding_x)
-            .focusable()
-            .tab_index(0)
-            .when(selected, |tab| {
-                tab.text_color(selected_ink)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(style.selected_face.alpha > 0, |tab| {
-                        tab.bg(paper_bg)
-                            .border_t_1()
-                            .border_l_1()
-                            .border_r_1()
-                            .border_color(selected_edge)
-                    })
-            })
-            .when(!selected, |tab| {
-                tab.text_color(inactive_ink)
-                    .when(style.inactive_face.alpha > 0, |tab| {
-                        tab.bg(inactive_face)
-                            .border_t_1()
-                            .border_l_1()
-                            .border_r_1()
-                            .border_color(inactive_edge)
-                    })
-                    .hover(|s| s.text_bg(HOVER_MARK))
-            })
+            .rounded_t(px(ear_radius))
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
-            })
-            .on_click(entry.on_select);
-
-        let build_close =
-            |on_close: TabCloseHandler, close_id: SharedString, label: SharedString| {
-                let close = block_panel_press(
+            });
+        if !selected && inactive_face.a > 0. {
+            group = group
+                .bg(inactive_face)
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(inactive_edge);
+        }
+        let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
+        for (pane_index, pane) in panes.into_iter().enumerate() {
+            let pane_selected = selected && pane_index == active_pane;
+            let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane.id));
+            if pane_index > 0 {
+                let separator = if selected {
+                    selected_edge
+                } else {
+                    inactive_edge
+                };
+                pane_elements.push(
                     div()
-                        .id(ElementId::from(close_id))
-                        .role(Role::Button)
-                        .aria_label(label)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .min_w(px(close_size))
-                        .min_h(px(close_size))
-                        .rounded(px(close_radius))
-                        .hover(move |style| style.bg(close_hover_bg))
-                        .focusable()
-                        .tab_index(0)
-                        .child(close_glyph.clone())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.default_global::<ButtonLightFocus>().control_down = true;
-                            cx.stop_propagation();
-                        })
-                        .on_click(move |event, window, cx| {
-                            cx.stop_propagation();
-                            on_close(event, window, cx);
-                        }),
+                        .flex_none()
+                        .mx(px(1.))
+                        .w(px(1.))
+                        .h(px(16.))
+                        .bg(separator)
+                        .into_any_element(),
                 );
-                focus_ring(close, ear_radius, tokens)
-            };
-
-        if selected {
-            tab = shared_pressure
-                .track_where(tab, false, |_, _, cx| {
-                    !cx.default_global::<ButtonLightFocus>().control_down
-                })
-                .child(entry.content);
-            if let Some(on_close) = entry.on_close {
-                tab = tab.child(build_close(on_close, close_id, entry.close_label));
             }
-            strip_tabs.push(focus_ring(tab, ear_radius, tokens).into_any_element());
+            let mut pane_content = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .gap(px(5.));
+            if let Some(icon) = pane.icon {
+                let ink = if selected { selected_ink } else { inactive_ink };
+                pane_content =
+                    pane_content.child(div().flex_none().child(crate::icons::icon(icon, ink)));
+            }
+            pane_content = pane_content.child(tab_label(pane.label.clone()));
+            let mut pane_button = div()
+                .id(ElementId::from(SharedString::from(format!(
+                    "{}-{}",
+                    entry_id, pane.id
+                ))))
+                .role(Role::Tab)
+                .aria_label(pane.label.clone())
+                .aria_toggled(if pane_selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .relative()
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(tab_gap)
+                .w(px(style.pane_width))
+                .min_w_0()
+                .min_h(tab_height)
+                .px(padding_x)
+                .text_color(if selected { selected_ink } else { inactive_ink })
+                .when(pane_selected, |button| {
+                    button.font_weight(FontWeight::SEMIBOLD)
+                })
+                .hover(move |style| style.text_color(selected_ink))
+                .focusable()
+                .tab_index(0)
+                .capture_any_mouse_down(|_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = false;
+                })
+                .on_click(pane.on_select)
+                .child(pane_content);
+            if let Some(on_close) = pane.on_close {
+                pane_button = pane_button.child(build_close(on_close, close_id, pane.close_label));
+            }
+            if selected {
+                pane_button = attach_focus(pane_button, sheet_focus.clone());
+            } else {
+                pane_button = attach_focus(pane_button, group_focus.clone());
+            }
+            pane_elements.push(pane_button.into_any_element());
+        }
+        if selected {
+            group = shared_pressure.track_where(group, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            });
+            for pane in pane_elements {
+                group = group.child(pane);
+            }
+            strip_tabs.push(group.into_any_element());
         } else {
-            let local_pressure = Pressure::projective(tokens);
-            let local_press = Rc::new(Cell::new(PressVisual::default()));
-            let pose_progress = local_press.clone();
-            let visual_progress = local_press.clone();
-            let hover_face = face(ControlState::Hovered, accent);
-            let press_face = face(ControlState::Pressed, accent);
-            let bg_layer = canvas(
+            let inset = tokens.focus.gap + tokens.focus.width;
+            let focus_color = to_rgba(tokens.focus.ring);
+            let focus_width = tokens.focus.width;
+            let ring_radius = ear_radius + inset;
+            let group_ring = canvas(
                 |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let mark = window.text_style().background_color;
-                    let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
-                    let active = visual_progress.get().amount.clamp(0., 1.);
-                    let amount =
-                        window.with_global_id("tab-folder-idle-hover".into(), |id, window| {
-                            window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                                let now = Instant::now();
-                                let target = if hovered { 1. } else { 0. };
-                                let mut fade =
-                                    previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                                if fade.target() != target {
-                                    fade = HoverFade::new(fade.amount(now, duration), target, now);
-                                }
-                                let amount = fade.amount(now, duration);
-                                if amount != target {
-                                    window.request_animation_frame();
-                                }
-                                (amount, fade)
-                            })
-                        });
-                    let rest = [0.30, 0.10];
-                    let pos = if prefs.reduced_motion || prefs.high_contrast {
-                        rest
-                    } else if active > 0. {
-                        press_position(bounds, visual_progress.get().position)
-                    } else if mark == Some(HOVER_MARK) {
-                        press_position(bounds, window.mouse_position())
-                    } else {
-                        rest
+                move |bounds, (), window, _| {
+                    let focused = group_focus.get();
+                    group_focus.set(false);
+                    if !focused {
+                        return;
+                    }
+                    let corners = Corners {
+                        top_left: px(ring_radius).min(bounds.size.width / 2.),
+                        top_right: px(ring_radius).min(bounds.size.width / 2.),
+                        bottom_right: px(0.),
+                        bottom_left: px(0.),
                     };
-                    if prefs.high_contrast {
-                        if hovered || active > 0. {
-                            window.paint_quad(
-                                outline(bounds, edge_color, BorderStyle::Solid)
-                                    .corner_radii(px(ear_radius)),
-                            );
-                        }
-                        return;
-                    }
-                    if solid_fallback {
-                        if hovered || active > 0. {
-                            window.paint_quad(
-                                gpui::fill(bounds, solid_fill).corner_radii(px(ear_radius)),
-                            );
-                        }
-                        return;
-                    }
-                    for (layer, opacity) in
-                        [(&hover_face, amount * (1. - active)), (&press_face, active)]
-                    {
-                        if opacity > 0.
-                            && let Some(layer) = layer
-                        {
-                            layer.paint(bounds, pos, opacity, ear_radius, window);
-                        }
-                    }
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        corners,
+                        gpui::transparent_black(),
+                        px(focus_width),
+                        focus_color,
+                        BorderStyle::default(),
+                    ));
                 },
             )
             .absolute()
-            .inset_0();
-            tab = local_pressure
-                .track_where(tab, false, |_, _, cx| {
-                    !cx.default_global::<ButtonLightFocus>().control_down
-                })
-                .child(bg_layer)
-                .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
-                .child(entry.content);
-            if let Some(on_close) = entry.on_close {
-                tab = tab.child(build_close(on_close, close_id, entry.close_label));
+            .top(px(-inset))
+            .bottom(px(-inset))
+            .left(px(-inset))
+            .right(px(-inset));
+            let local_pressure = Pressure::projective(tokens);
+            let local_press = Rc::new(Cell::new(PressVisual::default()));
+            let pose_progress = local_press.clone();
+            group = local_pressure.track_where(group, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            });
+            for pane in pane_elements {
+                group = group.child(pane);
             }
+            let group = group.child(group_ring).child(local_pressure.shade(
+                ear_radius,
+                tokens,
+                Some(local_press),
+                None,
+            ));
             let (depth, tilt) = panel_press_params(tokens);
             let padding = px(tokens.controls.lighting.press_offset + 2.);
             let wrapped = projected_content(
-                focus_ring(tab, ear_radius, tokens),
+                group,
                 (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                     pose: Box::new(move || pose_progress.get()),
                     depth,
@@ -884,6 +902,7 @@ pub fn tab_folder_styled(
         panel,
         shade,
         press: shared_press,
+        sheet_focus,
         tokens_depth: tokens.controls.lighting.press_offset,
         padding: project_panel_padding(tokens),
         ear_radius,
@@ -902,7 +921,29 @@ pub fn tab_folder_styled(
         } else {
             SurfaceTag::Frost
         },
+        focus_gap: tokens.focus.gap,
+        focus_width: tokens.focus.width,
+        focus_color: to_rgba(tokens.focus.ring),
     }
+}
+
+fn attach_focus(control: Stateful<Div>, flag: Rc<Cell<bool>>) -> Stateful<Div> {
+    control
+        .focus_visible(|style| style.text_bg(FOCUS_MARK))
+        .child(focus_probe(flag))
+}
+
+fn focus_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            if window.text_style().background_color == Some(FOCUS_MARK) {
+                flag.set(true);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 struct FolderTabsElement {
@@ -914,6 +955,7 @@ struct FolderTabsElement {
     panel: AnyElement,
     shade: AnyElement,
     press: Rc<Cell<PressVisual>>,
+    sheet_focus: Rc<Cell<bool>>,
     tokens_depth: f32,
     padding: Pixels,
     ear_radius: f32,
@@ -928,6 +970,9 @@ struct FolderTabsElement {
     reduced_motion: bool,
     preferences: Preferences,
     surface_tag: SurfaceTag,
+    focus_gap: f32,
+    focus_width: f32,
+    focus_color: Rgba,
 }
 
 struct FolderTabsLayout {
@@ -1068,6 +1113,10 @@ impl Element for FolderTabsElement {
         let tokens_depth = self.tokens_depth;
         let preferences = self.preferences;
         let surface_tag = self.surface_tag;
+        let focus_gap = self.focus_gap;
+        let focus_width = self.focus_width;
+        let focus_color = self.focus_color;
+        self.sheet_focus.set(false);
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
             super::compositor::record_bounds(
@@ -1162,6 +1211,19 @@ impl Element for FolderTabsElement {
             }
             self.panel.paint(window, cx);
             self.shade.paint(window, cx);
+
+            if self.sheet_focus.get() {
+                let offset = focus_gap + focus_width * 0.5;
+                let ring_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, -offset)
+                    .into_iter()
+                    .map(|[x, y]| point(px(x), px(y)))
+                    .collect();
+                let mut ring_path = PathBuilder::stroke(px(focus_width));
+                ring_path.add_polygon(&ring_pts, true);
+                if let Ok(path) = ring_path.build() {
+                    window.paint_path(path, focus_color);
+                }
+            }
         };
 
         if !reduced_motion && !high_contrast && visual.amount > 0. {
@@ -1410,6 +1472,7 @@ mod tests {
         assert_eq!(default_style.selected_ink, tokens.accent_ink);
         assert_eq!(default_style.ear_radius, tokens.radii.button);
         assert_eq!(default_style.panel_radius, tokens.radii.container);
+        assert_eq!(default_style.pane_width, 112.);
         assert_eq!(default_style.close_glyph.as_ref(), "×");
 
         let dark = default_style

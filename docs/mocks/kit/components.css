@@ -165,15 +165,16 @@
 .mn-tabs {
 	display: flex;
 	align-items: center;
-	gap: 2px;
-	padding: var(--mn-space-1, 4px);
-	border-radius: var(--mn-radius-group, 14px);
-	background: #c8dae5;
+	gap: var(--mn-space-1, 4px);
+	padding: 0;
+	border-radius: 999px;
+	background: transparent;
 }
 
 .mn-tabs > button {
 	flex: 1;
-	border-radius: 9px;
+	min-height: var(--mn-control-target, 30px);
+	border-radius: 999px;
 }
 
 /* Recessed sea-glass input well (denser center for crisp text, translucent rim). */
@@ -351,7 +352,7 @@
 .mn-tabs > button.mn-pebble,
 .mn-tabs > button.mn-pebble > .face,
 .mn-tabs > button:not([aria-pressed="true"]):not([aria-selected="true"]) {
-	border-radius: 9px;
+	border-radius: 999px;
 	background: transparent;
 	border-color: transparent;
 	box-shadow: none;
@@ -359,27 +360,29 @@
 
 .mn-tabs > button:not([aria-pressed="true"]):not([aria-selected="true"]):is(:hover, :focus-visible):not(:disabled),
 .mn-tabs > button.mn-pebble:not([aria-pressed="true"]):not([aria-selected="true"]):is(:hover, :focus-visible):not(:disabled) > .face {
-	background: rgba(255, 255, 255, 0.32);
-	border-color: transparent;
-	box-shadow: none;
+	background: radial-gradient(
+		ellipse at center,
+		rgba(247, 250, 252, 0.47) 0%,
+		rgba(247, 250, 252, 0.20) 100%
+	);
+	border-color: rgba(255, 255, 255, 0.40);
+	box-shadow: 0 2px 6px rgba(24, 42, 56, 0.07);
 }
 
 .mn-tabs > button[aria-pressed="true"],
 .mn-tabs > button[aria-selected="true"],
 .mn-tabs > button.mn-pebble[aria-pressed="true"] > .face,
 .mn-tabs > button.mn-pebble[aria-selected="true"] > .face {
-	border-radius: 9px;
-	background: radial-gradient(
-		ellipse at center,
-		rgba(247, 245, 240, 0.96) 0%,
-		rgba(244, 248, 250, 0.82) 100%
+	border-radius: 999px;
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--mn-accent) 20%, rgba(240, 246, 250, 0.871)) 0%,
+		color-mix(in srgb, var(--mn-accent) 20%, rgba(240, 246, 250, 0.366)) 100%
 	);
-	border-color: rgba(255, 255, 255, 0.55);
-	color: var(--mn-accent-ink);
+	border: 1px solid rgba(255, 255, 255, 0.38);
+	color: #335e73;
 	font-weight: 600;
-	box-shadow:
-		0 1px 4px rgba(24, 42, 56, 0.10),
-		inset 0 1px 0 rgba(255, 255, 255, 0.65);
+	box-shadow: 0 2px 6px rgba(24, 42, 56, 0.094);
 }
 
 /* Optical clear pebble (transparent at rest, revealed softly by pointer light). */
@@ -636,9 +639,14 @@
 	height: 32px;
 	min-width: 0;
 	overflow: hidden;
-	border-radius: 8px 8px 0 0;
-	background: var(--mn-paper-tab);
+	border: 0;
+	border-radius: 10px 10px 0 0;
+	background: transparent;
 	color: var(--mn-ink);
+}
+
+.mn-tab-group > .mn-tab:not([aria-selected="true"]):hover {
+	color: var(--mn-accent-ink);
 }
 
 .mn-tab-group > .mn-tab[aria-selected="true"] {

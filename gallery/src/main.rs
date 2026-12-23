@@ -219,6 +219,7 @@ struct Gallery {
     count: usize,
     tabs: Vec<(usize, String, tab::TabPress)>,
     active_tab: usize,
+    tab_active_pane: usize,
     next_tab_id: usize,
     panel_renderer: Rc<RefCell<panel::PanelRenderer>>,
     osd_renderers: RefCell<Vec<osd::PillRenderer>>,
@@ -227,11 +228,6 @@ struct Gallery {
     osd_demo: RefCell<OsdDemo>,
     galaxy: std::sync::Arc<RenderImage>,
     animation_start: Instant,
-    grouped_order: Vec<usize>,
-    grouped_closed: Vec<String>,
-    grouped_active_group: usize,
-    grouped_active_pane: usize,
-    grouped_reveal: tab::GroupedTabReveal,
     calendar: calendar::CalendarState,
     wallpaper: std::sync::Arc<RenderImage>,
 }
@@ -340,10 +336,7 @@ impl Render for Gallery {
                 this.tokens.set_preferences(this.preferences);
                 this.toast_demo = RefCell::new(ToastDemo::default());
                 this.osd_demo = RefCell::new(OsdDemo::default());
-                this.grouped_order = vec![0, 1, 2];
-                this.grouped_closed.clear();
-                this.grouped_active_group = 0;
-                this.grouped_active_pane = 0;
+                this.tab_active_pane = 0;
                 cx.notify();
             }),
         );
@@ -503,11 +496,7 @@ fn main() {
                         osd_demo: RefCell::new(OsdDemo::default()),
                         galaxy: galaxy_background(),
                         animation_start: Instant::now(),
-                        grouped_order: vec![0, 1, 2],
-                        grouped_closed: Vec::new(),
-                        grouped_active_group: 0,
-                        grouped_active_pane: 0,
-                        grouped_reveal: tab::GroupedTabReveal::default(),
+                        tab_active_pane: 0,
                         calendar: calendar::CalendarState::default(),
                         wallpaper: synthetic_wallpaper(),
                     }

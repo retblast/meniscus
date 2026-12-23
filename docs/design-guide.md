@@ -39,7 +39,7 @@ let tokens = Tokens::new(Meniscus::default(), Preferences::default());
 | Ambient glass | Persistent bars and status chrome | `bar_background`, `bar_edge`, `bar_inks`, `glass_window_background` | Materials, Buttons |
 | Frost | Temporary panels, menus, popovers | `frost_palette`, `set_frost_backdrop`, `FrostDepth` | Materials |
 | Paper | Sustained reading, editing, settings cards (coastal limestone / sea-worn sand `#F7F5F0` in light mode) | `paper_card` | Materials, Inputs, Type |
-| Dark frost | High-contrast dark overlays and OSDs; accent-tinted, translucent (~72% floor) | `dark_frost_palette` | Materials |
+| Dark frost | High-contrast dark overlays and OSDs; accent-tinted with ~20% stronger accent share than glass/frost, translucent (~72% floor) | `dark_frost_palette` | Materials |
 | Utility | Neutral/accented helper buttons on light surfaces | `projective_control`, `resolve_style` | Materials |
 
 Rules:
@@ -49,14 +49,16 @@ Rules:
 - When `reduced_transparency` is enabled, `resolve_style` switches to opaque
   fallback fills automatically.
 - `high_contrast` replaces subtle edges with explicit borders.
-- Dark frost follows the active accent like glass and frost, with a translucent
-  72% floor raised only when light text needs it.
+- Dark frost follows the active accent with a stronger accent share than
+  glass and frost (20% more than the base accent mix), with a translucent 72%
+  floor raised only when light text needs it.
 - Text fields use an accent-tinted radial sea-glass fill: denser at the centre
   for text readability and thinner toward the rounded rim, with the same
   solid fallback when blur is unavailable.
 - Toggle switches reuse the slider's liquid accent fill and spring pulse when
-  toggled; segmented choices share the pebble sea-glass selected stone and
-  pill radius.
+  toggled; segmented choices share the pebble button's exact pill radius,
+  padding, matte sea-glass hover/press faces and selected stone with the same
+  white rim.
 - **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
   tabs, OSD, tooltips and toast cards only draw translucent fills when the host
   reported `BlurCapability::Supported` and no preference disables blur. Unknown
@@ -120,15 +122,19 @@ Rules:
   listens on its own strip for focused descendants). Reveal expansion measures
   the actual hovered title width instead of using a static extra width, and
   any remaining overflow scrolls far enough to include the final glyph. The
-  gallery Tabs page presents a single TabStyle row with grouped panes, close
-  controls and the sheet below, rather than separate tab demos. The old rterm
-  local `Layout::grouped`, `Reveal`, `scroll_offset` and title-width
-  calculations are no longer needed.
+  gallery Tabs page uses the unified folder sheet and includes a grouped pane
+  ear, so folder and group behavior share one `TabStyle` and one press plane.
+  The old rterm local `Layout::grouped`, `Reveal`, `scroll_offset` and
+  title-width calculations are no longer needed.
 - **Unified folder sheet:** The active tab ear and content panel share one
   continuous `folder_outline` polygon, outer border, drop shadow, and projective
   press layer, so pressing either the ear or empty panel space moves the entire
-  sheet around one pivot with no seam split. Inactive ears keep their style's
-  face/ink and reveal matte sea-glass on hover.
+  sheet around one pivot with no seam split. Tabs use paper-tab styling, never
+  pebble-button fills: the active ear is part of the sheet polygon, inactive
+  ears stay optically clear unless `TabStyle::inactive_face` is set, and hover
+  tints their label, icon and close glyph toward `selected_ink`. Keyboard focus
+  on the active ear draws one ring around the whole ear-plus-panel contour; a
+  grouped ear paints the same contour and a group-level ring when inactive.
 - **Close isolation:** When `on_close` is provided, the inner close control gets
   its own `Role::Button`, accessible label and stable id (`"{tab_id}-close"`).
   It blocks the sheet press with `block_panel_press` and stops propagation on

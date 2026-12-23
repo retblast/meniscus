@@ -104,11 +104,12 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
 - **Button ARIA:** `button::button`, `button::icon_button` and
   `button::styled` take `selected: Option<bool>`. Use `None` for momentary
   actions and `Some(bool)` only for toggles.
-- **Tabs:** `tab::TabStyle` customizes faces, ink, edges, shadow, radii, padding
-  and close content (including dark terminal surfaces). `tab::grouped_tabs`
-  owns fixed-width grouped pane tabs, overflow, drag reorder, Alt-hover reveal
-  and title scrolling. `tab_folder` keeps the default style; `tab_item` and
-  `tab_panel` are deprecated.
+- **Tabs:** `tab::TabStyle` owns the paper-tab face, ink, edges, shadow, radii,
+  padding and close content (including dark terminal surfaces). `tab_folder`
+  and `tab_folder_styled` build one connected sheet whose entries may carry
+  grouped panes; `tab::grouped_tabs` remains available for fixed-width grouped
+  strips with overflow, drag reorder, Alt-hover reveal and title scrolling.
+  `tab_item` and `tab_panel` are deprecated.
 - **Blur capability:** Call `tokens.set_compositor_blur(BlurCapability::Supported)`
   only when the compositor blurs this window. Unknown, unsupported,
   `reduced_transparency`, `high_contrast`, `power_saver` and
