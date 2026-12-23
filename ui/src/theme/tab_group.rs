@@ -452,7 +452,12 @@ fn notify(handler: &Option<GroupedNotifyHandler>, window: &mut Window, cx: &mut 
 const PANE_ICON_SIZE: f32 = 16.;
 const PANE_ICON_GAP: f32 = 5.;
 
-fn pane_label_width(width: f32, style: &TabStyle, has_icon: bool, has_close: bool) -> f32 {
+pub(super) fn pane_label_width(
+    width: f32,
+    style: &TabStyle,
+    has_icon: bool,
+    has_close: bool,
+) -> f32 {
     let padding = style.padding * 2. + 2.;
     let close_size = if width < 65. { 20. } else { style.close_size };
     let close = if has_close {
@@ -468,7 +473,7 @@ fn pane_label_width(width: f32, style: &TabStyle, has_icon: bool, has_close: boo
     (width - padding - close - icon).max(0.)
 }
 
-fn pane_text_width(title: &str, active: bool, cx: &App, window: &Window) -> f32 {
+pub(super) fn pane_text_width(title: &str, active: bool, cx: &App, window: &Window) -> f32 {
     let mut font = crate::theme::materials::ui_font(cx);
     if active {
         font.weight = FontWeight::SEMIBOLD;

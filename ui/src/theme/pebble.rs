@@ -121,6 +121,50 @@ pub(super) fn soft_edge_shadows(base: Rgba) -> Vec<BoxShadow> {
     ]
 }
 
+/// Paint the shared pebble fill texture: a sea-glass gradient fill, soft inset
+/// edge shadows and the soft top-left highlight. Callers draw their own drop
+/// shadow first when the surface needs one.
+pub(crate) fn paint_fill_texture(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    light: [f32; 2],
+    highlight: f32,
+    solid_fallback: bool,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    let top = sea_glass_fill(fill, 0.);
+    let bottom = sea_glass_fill(fill, 1.);
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(bottom, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    if solid_fallback {
+        return;
+    }
+    window.paint_inset_shadows(bounds, Corners::all(corner), &soft_edge_shadows(top));
+    if highlight > 0. {
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        if w > 0. && h > 0. {
+            paint_soft_light(
+                window,
+                bounds,
+                f32::from(corner),
+                light,
+                [w * 0.90, h * 1.10],
+                Rgba {
+                    a: highlight,
+                    ..rgb(0xffffff)
+                },
+            );
+        }
+    }
+}
+
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
@@ -450,31 +494,15 @@ pub(crate) fn face_layer(
                         &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
                     );
                 }
-                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
-                if !solid_fallback {
-                    window.paint_inset_shadows(
-                        bounds,
-                        Corners::all(corner),
-                        &soft_edge_shadows(fill),
-                    );
-                }
-                if !solid_fallback {
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    if w > 0. && h > 0. {
-                        paint_soft_light(
-                            window,
-                            bounds,
-                            f32::from(corner),
-                            [0.30, 0.10],
-                            [w * 0.90, h * 1.10],
-                            Rgba {
-                                a: 0.10,
-                                ..rgb(0xffffff)
-                            },
-                        );
-                    }
-                }
+                paint_fill_texture(
+                    window,
+                    bounds,
+                    radius,
+                    fill,
+                    [0.30, 0.10],
+                    0.10,
+                    solid_fallback,
+                );
             }
             if prefs.high_contrast {
                 if fill.is_some() || selected == Some(true) || hovered || active > 0. {

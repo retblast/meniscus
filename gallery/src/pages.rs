@@ -498,8 +498,8 @@ impl Gallery {
                         close_label: format!("Close {title}").into(),
                         panes: Vec::new(),
                         active_pane: 0,
-                        reveal: None,
-                        on_reveal_change: None,
+                        reveal: Some(self.grouped_reveal.clone()),
+                        on_reveal_change: Some(reveal_notify.clone()),
                     }
                 }
             })
@@ -556,6 +556,8 @@ impl Gallery {
             panel_body,
             style,
             tokens,
+            window,
+            cx,
         );
         probe
             .group(div().flex().flex_col().flex_shrink_0(), &["tab-folder"])
@@ -1080,36 +1082,78 @@ impl Gallery {
             .child(
                 row()
                     .gap_3()
-                    .child(
-                        row_component::Row::new("row-shortcut-terminal", "Terminal")
-                            .full_width(false)
-                            .stacked(true)
-                            .secondary("Ctrl+Alt+T")
-                            .leading_icon(icons::IconName::Monitor)
-                            .focusable(false)
-                            .role(Role::Button)
-                            .aria_label("Terminal shortcut, Ctrl+Alt+T")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.demo.panel_pings += 1;
-                                cx.notify();
-                            }))
-                            .build(tokens),
-                    )
-                    .child(
-                        row_component::Row::new("row-shortcut-browser", "Browser")
-                            .full_width(false)
-                            .stacked(true)
-                            .secondary("Ctrl+Alt+B")
-                            .leading_icon(icons::IconName::Network)
-                            .focusable(false)
-                            .role(Role::Button)
-                            .aria_label("Browser shortcut, Ctrl+Alt+B")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.demo.panel_pings += 1;
-                                cx.notify();
-                            }))
-                            .build(tokens),
-                    ),
+                    .child(pebble::button(
+                        "row-shortcut-terminal",
+                        "Terminal shortcut, Ctrl+Alt+T",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .font_weight(FontWeight::NORMAL)
+                            .child(icons::sized_icon(icons::IconName::Monitor, 15., ink))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(px(15.))
+                                            .child("Terminal"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .line_height(px(12.))
+                                            .text_color(secondary)
+                                            .child("Ctrl+Alt+T"),
+                                    ),
+                            ),
+                        None,
+                        true,
+                        tokens,
+                        cx.listener(|this, _, _, cx| {
+                            this.demo.panel_pings += 1;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pebble::button(
+                        "row-shortcut-browser",
+                        "Browser shortcut, Ctrl+Alt+B",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .font_weight(FontWeight::NORMAL)
+                            .child(icons::sized_icon(icons::IconName::Network, 15., ink))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(px(15.))
+                                            .child("Browser"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .line_height(px(12.))
+                                            .text_color(secondary)
+                                            .child("Ctrl+Alt+B"),
+                                    ),
+                            ),
+                        None,
+                        true,
+                        tokens,
+                        cx.listener(|this, _, _, cx| {
+                            this.demo.panel_pings += 1;
+                            cx.notify();
+                        }),
+                    )),
             )
             .child(
                 row()

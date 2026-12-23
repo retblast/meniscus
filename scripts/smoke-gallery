@@ -30,8 +30,8 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
         sleep 1
         grim "$HOME/$page.png"
     done
-    # Advance past the 2 focusable controls on Panels (emerge, ping) to motion.
-    wtype -s 400 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k space -s 500
+    # Advance past the 4 focusable controls on Panels (emerge, two shortcuts, ping) to motion.
+    wtype -s 400 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k Tab -s 150 -k space -s 500
     sleep 1
     grim "$HOME/Reduced.png"
     key_sequence() {

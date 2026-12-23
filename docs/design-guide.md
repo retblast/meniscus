@@ -61,6 +61,10 @@ Rules:
   track, sharing the exact pill radius, padding, hover/press faces and selected
   stone, with a smooth top-to-bottom gradient edge in a slightly darker
   shade of the fill instead of a white rim.
+- Text fields and slider nubs paint the same sea-glass pebble fill texture as
+  pebble buttons: sea-glass gradient, soft inset edge shadows and the soft
+  top-left highlight. Calendar day numbers and panel shortcut buttons use the
+  shared pebble control, so they hover, press and tilt like every other button.
 - **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
   tabs, OSD, tooltips and toast cards only draw translucent fills when the host
   reported `BlurCapability::Supported` and no preference disables blur. Unknown
@@ -105,6 +109,7 @@ Rules:
       .with_panel_edge(tokens.colors.terminal);
   let folder = tab::tab_folder_styled(
       "notebook", entries, active, trailing, on_drag, panel, style, tokens,
+      window, cx,
   );
   ```
   `tab::tab_folder` remains the default-style convenience. `tab::tab_item` and
@@ -128,11 +133,18 @@ Rules:
   width, and any remaining overflow scrolls far enough to include the final
   glyph. The gallery Tabs page uses the unified folder sheet and includes a
   grouped pane ear, so folder and group behavior share one `TabStyle` and one
-  press plane. Folder entries can also carry a `GroupedTabReveal`; hovering a
-  grouped ear while Alt is held animates its close-all control, a rounded close
-  chip, into the ear while single tabs flex around it. The old rterm local
-  `Layout::grouped`, `Reveal`, `scroll_offset` and title-width calculations
-  are no longer needed.
+  press plane. Folder entries can also carry a `GroupedTabReveal`; holding Alt
+  over a singular tab expands its title, while holding Alt over a grouped ear
+  expands only the hovered pane and animates the group's close-all chip into
+  the ear. Expanded titles scroll when their text still overflows. The folder
+  strip clips its tabs, fades both edges when they overflow, and scrolls
+  horizontally with a trackpad swipe or the vertical wheel. Inactive single
+  tabs use a faint accent wash, inactive grouped ears a slightly stronger wash,
+  and inactive panes inside an active group a stronger wash again; the active
+  group's sheet ear spans only its active pane so the selected tab reads
+  clearly. Tab fills always derive from the active accent colour. The old rterm
+  local `Layout::grouped`, `Reveal`, `scroll_offset` and title-width
+  calculations are no longer needed.
 - **Unified folder sheet:** The active tab ear and content panel share one
   continuous `folder_outline` polygon, outer border, drop shadow, and projective
   press layer, so pressing either the ear or empty panel space moves the entire

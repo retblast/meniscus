@@ -12,14 +12,19 @@ use super::controls::{
 use super::materials::to_rgba;
 use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
-    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Display, Div,
-    Element, ElementId, FlexDirection, FontWeight, GlobalElementId, InspectorElementId, LayoutId,
-    MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString, Stateful, Style, Window, canvas,
-    div, point, prelude::*, px, relative, rgba, size,
+    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
+    Display, Div, Element, ElementId, FlexDirection, FontWeight, GlobalElementId,
+    InspectorElementId, LayoutId, MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString,
+    Stateful, Style, Window, canvas, div, point, prelude::*, px, relative, rgba, size,
 };
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
+use std::time::Instant;
+
+const TAB_REVEAL_EXTENSION: f32 = 30.;
+const TAB_SCROLL_SPEED: f32 = 40.;
+const TAB_SCROLL_PAUSE: f32 = 0.6;
 
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
@@ -380,9 +385,10 @@ pub fn tab_item_styled(
         SurfaceTag::Frost
     };
     let selected_bg = to_rgba(style.selected_face);
+    let accent = to_rgba(tokens.accent);
     let hover_bg = Rgba {
-        a: selected_ink.a * 0.14,
-        ..selected_ink
+        a: accent.a * 0.14,
+        ..accent
     };
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -510,6 +516,10 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
 /// with zero seam splitting. Keyboard focus on the active tab draws one ring
 /// around the same ear-plus-panel contour. Inactive tabs keep the paper tab
 /// style, stay optically clear by default, and tint their ink on hover.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tab folder layout, callbacks, style, tokens and text context are explicit UI inputs"
+)]
 pub fn tab_folder(
     id: impl Into<SharedString>,
     entries: Vec<TabFolderEntry>,
@@ -518,6 +528,8 @@ pub fn tab_folder(
     on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     panel_content: impl IntoElement,
     tokens: &Tokens,
+    window: &Window,
+    cx: &App,
 ) -> impl IntoElement {
     let style = TabStyle::from_tokens(tokens);
     tab_folder_styled(
@@ -529,6 +541,8 @@ pub fn tab_folder(
         panel_content,
         style,
         tokens,
+        window,
+        cx,
     )
 }
 
@@ -546,6 +560,8 @@ pub fn tab_folder_styled(
     panel_content: impl IntoElement,
     style: TabStyle,
     tokens: &Tokens,
+    window: &Window,
+    cx: &App,
 ) -> impl IntoElement {
     let folder_id: SharedString = id.into();
     let prefs = tokens.preferences();
@@ -559,13 +575,34 @@ pub fn tab_folder_styled(
     let close_glyph = style.close_glyph.clone();
     let close_radius = style.close_radius;
     let selected_ink = to_rgba(style.selected_ink);
+    let accent = to_rgba(tokens.accent);
     let hover_bg = Rgba {
-        a: selected_ink.a * 0.14,
-        ..selected_ink
+        a: accent.a * 0.14,
+        ..accent
     };
     let group_hover_bg = Rgba {
-        a: selected_ink.a * 0.06,
-        ..selected_ink
+        a: accent.a * 0.055,
+        ..accent
+    };
+    let group_hover_inactive_bg = Rgba {
+        a: accent.a * 0.11,
+        ..accent
+    };
+    let inactive_tab_bg = Rgba {
+        a: accent.a * 0.045,
+        ..accent
+    };
+    let group_inactive_bg = Rgba {
+        a: accent.a * 0.075,
+        ..accent
+    };
+    let grouped_pane_inactive_bg = Rgba {
+        a: accent.a * 0.10,
+        ..accent
+    };
+    let active_pane_hover_bg = Rgba {
+        a: accent.a * 0.10,
+        ..accent
     };
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(style.inactive_face);
@@ -614,6 +651,11 @@ pub fn tab_folder_styled(
     };
 
     let mut strip_tabs = Vec::with_capacity(entries.len());
+    let active_ear_hover = Rc::new(Cell::new(false));
+    let left_edge_hover = Rc::new(Cell::new(false));
+    let right_edge_hover = Rc::new(Cell::new(false));
+    let entry_count = entries.len();
+    let mut active_group_ear: Option<(Pixels, Pixels)> = None;
     for (index, entry) in entries.into_iter().enumerate() {
         let selected = index == active_index;
         let TabFolderEntry {
@@ -630,8 +672,61 @@ pub fn tab_folder_styled(
         } = entry;
         if panes.is_empty() {
             let close_id = SharedString::from(format!("{entry_id}-close"));
+            let reveal_ratio = reveal
+                .as_ref()
+                .map_or(0., |reveal| reveal.width(&entry_id, 1.0));
+            let hover_started = reveal.as_ref().and_then(GroupedTabReveal::hover_started);
+            let text_width = crate::theme::tab_group::pane_text_width(
+                entry_label.as_ref(),
+                selected,
+                cx,
+                window,
+            );
+            let max_label_width = style.pane_width.max(40.);
+            let extra = TAB_REVEAL_EXTENSION * reveal_ratio;
+            let base_label_width = text_width.min(max_label_width).max(0.);
+            let label_width = base_label_width + extra;
+            let capped = text_width > max_label_width;
+            let raw_overflow = text_width - label_width;
+            let overflow = if raw_overflow > 0. {
+                raw_overflow + 8.
+            } else {
+                0.
+            };
+            let scrolling = reveal_ratio > 0.
+                && !prefs.reduced_motion
+                && hover_started.is_some()
+                && overflow > 0.;
+            let mut label = div().flex().items_center().flex_none().min_w(px(0.));
+            if capped || scrolling {
+                label = label.w(px(label_width)).overflow_hidden();
+            } else if extra > 0. {
+                label = label.pr(px(extra));
+            }
+            if scrolling {
+                window.request_animation_frame();
+                let elapsed = hover_started
+                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
+                    .unwrap_or(0.);
+                let offset = crate::theme::tab_group::title_scroll_offset(
+                    elapsed,
+                    overflow,
+                    TAB_SCROLL_SPEED,
+                    TAB_SCROLL_PAUSE,
+                );
+                label = label.child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .left(px(offset))
+                        .whitespace_nowrap()
+                        .child(entry_content),
+                );
+            } else {
+                label = label.child(entry_content);
+            }
             let mut tab = div()
-                .id(ElementId::from(entry_id))
+                .id(ElementId::from(entry_id.clone()))
                 .role(Role::Tab)
                 .aria_label(entry_label)
                 .aria_toggled(if selected {
@@ -642,6 +737,7 @@ pub fn tab_folder_styled(
                 .relative()
                 .flex()
                 .items_center()
+                .flex_none()
                 .min_w_0()
                 .gap(tab_gap)
                 .rounded_t(px(ear_radius))
@@ -652,7 +748,9 @@ pub fn tab_folder_styled(
                 .when(selected, |tab| {
                     tab.text_color(selected_ink)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .hover(move |style| style.bg(hover_bg))
+                        .hover(move |style| {
+                            style.bg(hover_bg).text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
                 })
                 .when(!selected, |tab| {
                     tab.text_color(inactive_ink)
@@ -663,14 +761,47 @@ pub fn tab_folder_styled(
                                 .border_r_1()
                                 .border_color(inactive_edge)
                         })
-                        .hover(move |style| style.bg(hover_bg).text_color(selected_ink))
+                        .when(style.inactive_face.alpha == 0, |tab| {
+                            tab.bg(inactive_tab_bg)
+                        })
+                        .hover(move |style| {
+                            style
+                                .bg(hover_bg)
+                                .text_color(selected_ink)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
                 })
                 .capture_any_mouse_down(|_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = false;
                 })
                 .on_click(entry_on_select);
+            if let Some(reveal) = reveal.clone() {
+                let notify = on_reveal_change.clone();
+                let hovered_id = entry_id.clone();
+                tab = tab
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                    .on_hover(move |hover, window, cx| {
+                        let changed = if *hover {
+                            reveal.hover_group(Some(hovered_id.clone()))
+                        } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
+                            reveal.hover_group(None)
+                        } else {
+                            false
+                        };
+                        if changed && let Some(notify) = &notify {
+                            notify(window, cx);
+                        }
+                    });
+            }
             if selected {
                 tab = attach_focus(tab, sheet_focus.clone());
+                tab = tab.child(hover_probe(active_ear_hover.clone()));
+                if index == 0 {
+                    tab = tab.child(hover_probe(left_edge_hover.clone()));
+                }
+                if index + 1 == entry_count {
+                    tab = tab.child(hover_probe(right_edge_hover.clone()));
+                }
                 let press_in_ear = press_ear.clone();
                 tab = shared_pressure
                     .track_where(tab, false, move |_, _, cx| {
@@ -680,7 +811,7 @@ pub fn tab_folder_styled(
                         }
                         accepts
                     })
-                    .child(entry_content);
+                    .child(label);
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
                 }
@@ -689,12 +820,18 @@ pub fn tab_folder_styled(
                 let local_pressure = Pressure::projective(tokens);
                 let local_press = Rc::new(Cell::new(PressVisual::default()));
                 let pose_progress = local_press.clone();
+                if index == 0 {
+                    tab = tab.child(hover_probe(left_edge_hover.clone()));
+                }
+                if index + 1 == entry_count {
+                    tab = tab.child(hover_probe(right_edge_hover.clone()));
+                }
                 tab = local_pressure
                     .track_where(tab, false, |_, _, cx| {
                         !cx.default_global::<ButtonLightFocus>().control_down
                     })
                     .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
-                    .child(entry_content);
+                    .child(label);
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
                 }
@@ -724,6 +861,11 @@ pub fn tab_folder_styled(
                 .is_some()
                 .then(|| reveal.width(&entry_id, style.close_size + style.gap))
         });
+        let reveal_ratio = reveal
+            .as_ref()
+            .map_or(0., |reveal| reveal.width(&entry_id, 1.0));
+        let hovered_pane = reveal.as_ref().and_then(GroupedTabReveal::hovered_pane);
+        let hover_started = reveal.as_ref().and_then(GroupedTabReveal::hover_started);
         let mut group = div()
             .id(ElementId::from(entry_id.clone()))
             .role(Role::TabList)
@@ -756,20 +898,74 @@ pub fn tab_folder_styled(
                     }
                 });
         }
-        group = group.hover(move |style| style.bg(group_hover_bg));
-        if !selected && inactive_face.a > 0. {
-            group = group
-                .bg(inactive_face)
-                .border_t_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(inactive_edge);
+        let group_hover = if selected {
+            group_hover_bg
+        } else {
+            group_hover_inactive_bg
+        };
+        group = group.hover(move |style| {
+            style
+                .bg(group_hover)
+                .text_bg(crate::theme::pebble::HOVER_MARK)
+        });
+        if index == 0 {
+            group = group.child(hover_probe(left_edge_hover.clone()));
+        }
+        if index + 1 == entry_count {
+            group = group.child(hover_probe(right_edge_hover.clone()));
+        }
+        if !selected {
+            if inactive_face.a > 0. {
+                group = group
+                    .bg(inactive_face)
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(inactive_edge);
+            } else {
+                group = group.bg(group_inactive_bg);
+            }
         }
         let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
+        let mut pane_cursor = px(0.);
         for (pane_index, pane) in panes.into_iter().enumerate() {
             let pane_selected = selected && pane_index == active_pane;
-            let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane.id));
+            let pane_id = pane.id.clone();
+            let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane_id));
+            let pane_expanded =
+                reveal_ratio > 0. && hovered_pane.as_ref().is_some_and(|id| id == &pane_id);
+            let pane_extra = if pane_expanded {
+                TAB_REVEAL_EXTENSION * reveal_ratio
+            } else {
+                0.
+            };
+            let pane_width = style.pane_width + pane_extra;
+            if pane_selected {
+                active_group_ear = Some((pane_cursor, px(pane_width)));
+            }
+            let has_close = pane.on_close.is_some();
+            let label_width = crate::theme::tab_group::pane_label_width(
+                pane_width,
+                &style,
+                pane.icon.is_some(),
+                has_close,
+            );
+            let text_width = crate::theme::tab_group::pane_text_width(
+                pane.label.as_ref(),
+                pane_selected,
+                cx,
+                window,
+            );
+            let raw_overflow = text_width - label_width;
+            let overflow = if raw_overflow > 0. {
+                raw_overflow + 8.
+            } else {
+                0.
+            };
+            let scrolling =
+                pane_expanded && !prefs.reduced_motion && hover_started.is_some() && overflow > 0.;
             if pane_index > 0 {
+                pane_cursor += px(3.);
                 let separator = if selected {
                     selected_edge
                 } else {
@@ -797,11 +993,40 @@ pub fn tab_folder_styled(
                 pane_content =
                     pane_content.child(div().flex_none().child(crate::icons::icon(icon, ink)));
             }
-            pane_content = pane_content.child(tab_label(pane.label.clone()));
+            let label_content: AnyElement = if scrolling {
+                window.request_animation_frame();
+                let elapsed = hover_started
+                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
+                    .unwrap_or(0.);
+                let offset = crate::theme::tab_group::title_scroll_offset(
+                    elapsed,
+                    overflow,
+                    TAB_SCROLL_SPEED,
+                    TAB_SCROLL_PAUSE,
+                );
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .left(px(offset))
+                            .whitespace_nowrap()
+                            .child(pane.label.clone()),
+                    )
+                    .into_any_element()
+            } else {
+                tab_label(pane.label.clone()).into_any_element()
+            };
+            pane_content = pane_content.child(label_content);
             let mut pane_button = div()
                 .id(ElementId::from(SharedString::from(format!(
                     "{}-{}",
-                    entry_id, pane.id
+                    entry_id, pane_id
                 ))))
                 .role(Role::Tab)
                 .aria_label(pane.label.clone())
@@ -815,17 +1040,29 @@ pub fn tab_folder_styled(
                 .items_center()
                 .flex_none()
                 .gap(tab_gap)
-                .w(px(style.pane_width))
+                .w(px(pane_width))
                 .min_w_0()
                 .min_h(tab_height)
                 .px(padding_x)
-                .rounded_t(px(ear_radius))
                 .text_color(if selected { selected_ink } else { inactive_ink })
                 .when(pane_selected, |button| {
-                    button.font_weight(FontWeight::SEMIBOLD)
+                    button
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |style| {
+                            style
+                                .bg(active_pane_hover_bg)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
                 })
                 .when(!pane_selected, |button| {
-                    button.hover(move |style| style.bg(hover_bg).text_color(selected_ink))
+                    button
+                        .when(selected, |button| button.bg(grouped_pane_inactive_bg))
+                        .hover(move |style| {
+                            style
+                                .bg(hover_bg)
+                                .text_color(selected_ink)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
                 })
                 .focusable()
                 .tab_index(0)
@@ -834,12 +1071,15 @@ pub fn tab_folder_styled(
                 })
                 .on_click(pane.on_select)
                 .child(pane_content);
+            if pane_selected {
+                pane_button = pane_button.child(hover_probe(active_ear_hover.clone()));
+            }
             if let Some(on_close) = pane.on_close {
                 pane_button = pane_button.child(build_close(on_close, close_id, pane.close_label));
             }
             if let Some(reveal) = reveal.clone() {
                 let notify = on_reveal_change.clone();
-                let pane_hover_id = pane.id.clone();
+                let pane_hover_id = pane_id.clone();
                 pane_button = pane_button
                     .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                     .on_hover(move |hover, window, cx| {
@@ -861,6 +1101,7 @@ pub fn tab_folder_styled(
                 pane_button = attach_focus(pane_button, group_focus.clone());
             }
             pane_elements.push(pane_button.into_any_element());
+            pane_cursor += px(pane_width);
         }
         if let (Some(on_close), Some(width)) = (entry_on_close, close_reveal)
             && width > 0.5
@@ -1003,9 +1244,24 @@ pub fn tab_folder_styled(
         inset: false,
     };
 
+    let fade_color = Rgba {
+        a: accent.a * 0.38,
+        ..accent
+    };
+    let active_hover_fill = if active_group_ear.is_some() {
+        active_pane_hover_bg
+    } else {
+        hover_bg
+    };
     FolderTabsElement {
         id: ElementId::from(folder_id),
         active: active_index,
+        active_ear_inset: active_group_ear,
+        active_ear_hover,
+        left_edge_hover,
+        right_edge_hover,
+        active_hover_fill,
+        tab_hover_fill: hover_bg,
         strip_tabs,
         drag_spacer,
         trailing,
@@ -1034,6 +1290,7 @@ pub fn tab_folder_styled(
         },
         focus_width: tokens.focus.width,
         focus_color: to_rgba(tokens.focus.ring),
+        fade_color,
     }
 }
 
@@ -1089,9 +1346,161 @@ fn focus_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
     .inset_0()
 }
 
+fn hover_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            if window.text_style().background_color == Some(crate::theme::pebble::HOVER_MARK) {
+                flag.set(true);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn ear_fillet_polygons(
+    panel: Bounds<Pixels>,
+    ear: Bounds<Pixels>,
+    panel_radius: f32,
+    foot_radius: f32,
+) -> [Option<Vec<[f32; 2]>>; 2] {
+    const STEPS: usize = 6;
+    let pl = f32::from(panel.left());
+    let pt = f32::from(panel.top());
+    let pr = f32::from(panel.right());
+    let pb = f32::from(panel.bottom());
+    let pw = (pr - pl).max(0.);
+    let ph = (pb - pt).max(0.);
+    let pr_clamped = panel_radius.max(0.).min(pw / 2.).min(ph / 2.);
+    let el = f32::from(ear.left()).clamp(pl, pr);
+    let er = f32::from(ear.right()).clamp(el, pr);
+    let et = f32::from(ear.top()).min(pt);
+    let eh = (pt - et).max(0.);
+    let left_gap = (el - pl).max(0.);
+    let right_gap = (pr - er).max(0.);
+    let r_fl = if left_gap <= 1. {
+        0.
+    } else {
+        foot_radius
+            .max(0.)
+            .min(left_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
+    };
+    let r_fr = if right_gap <= 1. {
+        0.
+    } else {
+        foot_radius
+            .max(0.)
+            .min(right_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
+    };
+    let left = (r_fl > 0.).then(|| {
+        let mut pts = vec![[el, pt], [el, pt - r_fl]];
+        push_arc(&mut pts, el - r_fl, pt - r_fl, r_fl, 0., FRAC_PI_2, STEPS);
+        pts
+    });
+    let right = (r_fr > 0.).then(|| {
+        let mut pts = vec![[er, pt], [er, pt - r_fr]];
+        push_arc(&mut pts, er + r_fr, pt - r_fr, r_fr, PI, FRAC_PI_2, STEPS);
+        pts
+    });
+    [left, right]
+}
+
+fn panel_corner_wedges(
+    panel: Bounds<Pixels>,
+    ear: Option<Bounds<Pixels>>,
+    panel_radius: f32,
+    foot_radius: f32,
+) -> [Option<Vec<[f32; 2]>>; 2] {
+    const STEPS: usize = 6;
+    let pl = f32::from(panel.left());
+    let pt = f32::from(panel.top());
+    let pr = f32::from(panel.right());
+    let pb = f32::from(panel.bottom());
+    let pw = (pr - pl).max(0.);
+    let ph = (pb - pt).max(0.);
+    let pr_clamped = panel_radius.max(0.).min(pw / 2.).min(ph / 2.);
+    let (r_left, r_right) = if let Some(ear) = ear {
+        let el = f32::from(ear.left()).clamp(pl, pr);
+        let er = f32::from(ear.right()).clamp(el, pr);
+        let et = f32::from(ear.top()).min(pt);
+        let eh = (pt - et).max(0.);
+        let left_gap = (el - pl).max(0.);
+        let right_gap = (pr - er).max(0.);
+        let r_fl = if left_gap <= 1. {
+            0.
+        } else {
+            foot_radius
+                .max(0.)
+                .min(left_gap / 2.)
+                .min(eh / 2.)
+                .min(pr_clamped)
+        };
+        let r_fr = if right_gap <= 1. {
+            0.
+        } else {
+            foot_radius
+                .max(0.)
+                .min(right_gap / 2.)
+                .min(eh / 2.)
+                .min(pr_clamped)
+        };
+        let left = if left_gap <= 1. {
+            0.
+        } else {
+            pr_clamped.min((left_gap - r_fl).max(0.))
+        };
+        let right = if right_gap <= 1. {
+            0.
+        } else {
+            pr_clamped.min((right_gap - r_fr).max(0.))
+        };
+        (left, right)
+    } else {
+        (pr_clamped, pr_clamped)
+    };
+    let left = (r_left > 0.).then(|| {
+        let mut pts = vec![[pl, pt], [pl + r_left, pt]];
+        push_arc(
+            &mut pts,
+            pl + r_left,
+            pt + r_left,
+            r_left,
+            1.5 * PI,
+            PI,
+            STEPS,
+        );
+        pts
+    });
+    let right = (r_right > 0.).then(|| {
+        let mut pts = vec![[pr, pt], [pr - r_right, pt]];
+        push_arc(
+            &mut pts,
+            pr - r_right,
+            pt + r_right,
+            r_right,
+            1.5 * PI,
+            2. * PI,
+            STEPS,
+        );
+        pts
+    });
+    [left, right]
+}
+
 struct FolderTabsElement {
     id: ElementId,
     active: usize,
+    active_ear_inset: Option<(Pixels, Pixels)>,
+    active_ear_hover: Rc<Cell<bool>>,
+    left_edge_hover: Rc<Cell<bool>>,
+    right_edge_hover: Rc<Cell<bool>>,
+    active_hover_fill: Rgba,
+    tab_hover_fill: Rgba,
     strip_tabs: Vec<AnyElement>,
     drag_spacer: AnyElement,
     trailing: Option<AnyElement>,
@@ -1116,16 +1525,29 @@ struct FolderTabsElement {
     surface_tag: SurfaceTag,
     focus_width: f32,
     focus_color: Rgba,
+    fade_color: Rgba,
 }
 
 struct FolderTabsLayout {
     tab_ids: Vec<LayoutId>,
+    tabs_row_id: LayoutId,
+    viewport_id: LayoutId,
     panel_id: LayoutId,
+}
+
+#[derive(Default)]
+struct FolderScrollState {
+    offset: Pixels,
+    last_active: Option<usize>,
 }
 
 struct FolderTabsPrepaint {
     active_ear_bounds: Option<Bounds<Pixels>>,
     panel_bounds: Bounds<Pixels>,
+    tabs_viewport: Bounds<Pixels>,
+    scroll: Rc<std::cell::RefCell<FolderScrollState>>,
+    scroll_offset: Pixels,
+    max_scroll: Pixels,
 }
 
 impl Element for FolderTabsElement {
@@ -1157,15 +1579,26 @@ impl Element for FolderTabsElement {
             align_items: Some(AlignItems::FlexEnd),
             gap: size(px(4.).into(), px(0.).into()),
             min_size: size(px(0.).into(), gpui::auto()),
-            flex_shrink: 1.,
+            flex_shrink: 0.,
             ..Default::default()
         };
         let tabs_row_id = window.request_layout(tabs_row_style, tab_ids.iter().copied(), cx);
 
         let spacer_id = self.drag_spacer.request_layout(window, cx);
-        let trailing_id = self.trailing.as_mut().map(|t| t.request_layout(window, cx));
+        let viewport_style = Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            align_items: Some(AlignItems::FlexEnd),
+            flex_grow: 1.,
+            flex_shrink: 1.,
+            flex_basis: relative(0.).into(),
+            min_size: size(px(0.).into(), gpui::auto()),
+            ..Default::default()
+        };
+        let viewport_id = window.request_layout(viewport_style, [tabs_row_id, spacer_id], cx);
 
-        let mut strip_children = vec![tabs_row_id, spacer_id];
+        let trailing_id = self.trailing.as_mut().map(|t| t.request_layout(window, cx));
+        let mut strip_children = vec![viewport_id];
         if let Some(id) = trailing_id {
             strip_children.push(id);
         }
@@ -1192,12 +1625,20 @@ impl Element for FolderTabsElement {
         };
         let outer_id = window.request_layout(outer_style, [strip_id, panel_id, shade_id], cx);
 
-        (outer_id, FolderTabsLayout { tab_ids, panel_id })
+        (
+            outer_id,
+            FolderTabsLayout {
+                tab_ids,
+                tabs_row_id,
+                viewport_id,
+                panel_id,
+            },
+        )
     }
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         layout: &mut Self::RequestLayoutState,
@@ -1205,14 +1646,74 @@ impl Element for FolderTabsElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let panel_bounds = window.layout_bounds(layout.panel_id);
-        let mut active_ear_bounds = None;
-        for (index, (tab, &tab_id)) in self.strip_tabs.iter_mut().zip(&layout.tab_ids).enumerate() {
-            let tab_bounds = window.layout_bounds(tab_id);
-            if index == self.active {
-                active_ear_bounds = Some(tab_bounds);
+        let tabs_viewport = window.layout_bounds(layout.viewport_id);
+        let tabs_row_bounds = window.layout_bounds(layout.tabs_row_id);
+        let tab_bounds: Vec<Bounds<Pixels>> = layout
+            .tab_ids
+            .iter()
+            .map(|&tab_id| window.layout_bounds(tab_id))
+            .collect();
+        let scroll = window
+            .with_optional_element_state::<Rc<std::cell::RefCell<FolderScrollState>>, _>(
+                global_id,
+                |state, _| {
+                    let scroll = state.flatten().unwrap_or_else(|| {
+                        Rc::new(std::cell::RefCell::new(FolderScrollState::default()))
+                    });
+                    (scroll.clone(), Some(scroll))
+                },
+            );
+        let max_scroll = (tabs_row_bounds.size.width - tabs_viewport.size.width).max(px(0.));
+        let scroll_offset = {
+            let mut state = scroll.borrow_mut();
+            state.offset = state.offset.clamp(px(0.), max_scroll);
+            if state.last_active != Some(self.active) {
+                if let Some(active) = tab_bounds.get(self.active) {
+                    let left = active.left() - tabs_viewport.left();
+                    let right = active.right() - tabs_viewport.left();
+                    if left < state.offset {
+                        state.offset = left;
+                    } else if right > state.offset + tabs_viewport.size.width {
+                        state.offset = right - tabs_viewport.size.width;
+                    }
+                }
+                state.last_active = Some(self.active);
+                state.offset = state.offset.clamp(px(0.), max_scroll);
             }
-            tab.prepaint(window, cx);
-        }
+            state.offset
+        };
+        let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
+            let bounds = if let Some((offset, width)) = self.active_ear_inset {
+                Bounds::new(
+                    bounds.origin + point(offset, px(0.)),
+                    size(width, bounds.size.height),
+                )
+            } else {
+                *bounds
+            };
+            let shifted = Bounds::new(bounds.origin - point(scroll_offset, px(0.)), bounds.size);
+            let left = shifted.left().max(tabs_viewport.left());
+            let right = shifted.right().min(tabs_viewport.right());
+            (right > left).then(|| {
+                Bounds::new(
+                    point(left, shifted.top()),
+                    size(right - left, shifted.size.height),
+                )
+            })
+        });
+        self.active_ear_hover.set(false);
+        self.left_edge_hover.set(false);
+        self.right_edge_hover.set(false);
+        let clip = ContentMask {
+            bounds: tabs_viewport,
+        };
+        window.with_content_mask(Some(clip), |window| {
+            window.with_element_offset(point(px(0.) - scroll_offset, px(0.)), |window| {
+                for tab in &mut self.strip_tabs {
+                    tab.prepaint(window, cx);
+                }
+            });
+        });
         self.drag_spacer.prepaint(window, cx);
         if let Some(trailing) = &mut self.trailing {
             trailing.prepaint(window, cx);
@@ -1223,6 +1724,10 @@ impl Element for FolderTabsElement {
         FolderTabsPrepaint {
             active_ear_bounds,
             panel_bounds,
+            tabs_viewport,
+            scroll,
+            scroll_offset,
+            max_scroll,
         }
     }
 
@@ -1236,11 +1741,47 @@ impl Element for FolderTabsElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        for (index, tab) in self.strip_tabs.iter_mut().enumerate() {
-            if index != self.active {
-                tab.paint(window, cx);
-            }
+        let tabs_viewport = prepaint.tabs_viewport;
+        let scroll = prepaint.scroll.clone();
+        let max_scroll = prepaint.max_scroll;
+        if max_scroll > px(0.) {
+            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble || !tabs_viewport.contains(&event.position)
+                {
+                    return;
+                }
+                let pixel = event.delta.pixel_delta(window.line_height());
+                let delta = if pixel.x.abs() >= pixel.y.abs() {
+                    pixel.x
+                } else {
+                    pixel.y
+                };
+                if delta == px(0.) {
+                    return;
+                }
+                let changed = {
+                    let mut state = scroll.borrow_mut();
+                    let next = (state.offset - delta).clamp(px(0.), max_scroll);
+                    let changed = next != state.offset;
+                    state.offset = next;
+                    changed
+                };
+                if changed {
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
         }
+        let tab_clip = ContentMask {
+            bounds: tabs_viewport,
+        };
+        window.with_content_mask(Some(tab_clip), |window| {
+            for (index, tab) in self.strip_tabs.iter_mut().enumerate() {
+                if index != self.active {
+                    tab.paint(window, cx);
+                }
+            }
+        });
         self.drag_spacer.paint(window, cx);
         if let Some(trailing) = &mut self.trailing {
             trailing.paint(window, cx);
@@ -1348,8 +1889,45 @@ impl Element for FolderTabsElement {
                 window.paint_path(path, self.paper_edge);
             }
 
+            let wedges = panel_corner_wedges(
+                panel_bounds,
+                ear_bounds,
+                self.panel_radius,
+                self.foot_radius,
+            );
+            for (hovered, wedge) in [
+                (self.left_edge_hover.get(), wedges[0].clone()),
+                (self.right_edge_hover.get(), wedges[1].clone()),
+            ] {
+                if hovered && let Some(points) = wedge {
+                    let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
+                    let mut path = PathBuilder::fill();
+                    path.add_polygon(&pts, true);
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, self.tab_hover_fill);
+                    }
+                }
+            }
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
-                active_tab.paint(window, cx);
+                window.with_content_mask(Some(tab_clip), |window| {
+                    active_tab.paint(window, cx);
+                });
+            }
+            if self.active_ear_hover.get()
+                && let Some(ear) = ear_bounds
+            {
+                for points in
+                    ear_fillet_polygons(panel_bounds, ear, self.panel_radius, self.foot_radius)
+                        .into_iter()
+                        .flatten()
+                {
+                    let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
+                    let mut path = PathBuilder::fill();
+                    path.add_polygon(&pts, true);
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, self.active_hover_fill);
+                    }
+                }
             }
             self.panel.paint(window, cx);
             self.shade.paint(window, cx);
@@ -1374,17 +1952,65 @@ impl Element for FolderTabsElement {
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let transform = if self.press_ear.get() {
-                visual.transform_tab_ear(ear_bounds.unwrap_or(panel_bounds), tokens_depth)
+            let face = if self.press_ear.get() {
+                ear_bounds.unwrap_or(panel_bounds)
             } else {
-                visual.transform(panel_bounds, tokens_depth, 1.0)
+                panel_bounds
             };
-            window.paint_projective_layer(source, sheet_bounds.center(), transform, |window| {
+            let transform = if self.press_ear.get() {
+                visual.transform_tab_ear(face, tokens_depth)
+            } else {
+                visual.transform(face, tokens_depth, 1.0)
+            };
+            window.paint_projective_layer(source, face.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
         } else {
             paint_sheet(window, cx);
         }
+        paint_scroll_fades(
+            window,
+            tabs_viewport,
+            prepaint.scroll_offset,
+            prepaint.max_scroll,
+            self.fade_color,
+        );
+    }
+}
+
+fn paint_scroll_fades(
+    window: &mut Window,
+    viewport: Bounds<Pixels>,
+    offset: Pixels,
+    max_scroll: Pixels,
+    color: Rgba,
+) {
+    const FADE_WIDTH: f32 = 30.;
+    let width = px(FADE_WIDTH).min(viewport.size.width / 2.);
+    if width <= px(0.) {
+        return;
+    }
+    let transparent = Rgba { a: 0., ..color };
+    if offset > px(0.5) {
+        let rect = Bounds::new(viewport.origin, size(width, viewport.size.height));
+        let fill = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(color, 0.),
+            gpui::linear_color_stop(transparent, 1.),
+        );
+        window.paint_quad(gpui::fill(rect, fill));
+    }
+    if offset < max_scroll - px(0.5) {
+        let rect = Bounds::new(
+            point(viewport.right() - width, viewport.top()),
+            size(width, viewport.size.height),
+        );
+        let fill = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(transparent, 0.),
+            gpui::linear_color_stop(color, 1.),
+        );
+        window.paint_quad(gpui::fill(rect, fill));
     }
 }
 
@@ -1677,7 +2303,11 @@ mod tests {
             reveal: GroupedTabReveal,
         }
         impl gpui::Render for OverflowView {
-            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
                 let tokens = Tokens::default();
                 let single = |id: &str| TabFolderEntry {
                     id: id.into(),
@@ -1734,12 +2364,14 @@ mod tests {
                     .child(tab_folder_styled(
                         "overflow-test",
                         entries,
-                        4,
+                        0,
                         None,
                         |_, _, _| {},
                         div().p_4().child("Panel"),
                         style,
                         &tokens,
+                        window,
+                        cx,
                     ))
             }
         }

@@ -392,12 +392,8 @@ fn month_grid_interactive(
     on_select: Option<DaySelectHandler>,
 ) -> gpui::Stateful<gpui::Div> {
     let (_, _, secondary) = materials::frost_palette(tokens);
-    let (today_fill, today_edge, today_ink) =
+    let (_, _, today_ink) =
         materials::resolve_style(ControlState::Selected, MaterialType::Utility, tokens);
-    let hover_bg = gpui::Rgba {
-        a: today_ink.a * 0.14,
-        ..today_ink
-    };
     let month_name = locale.month_name(shown.month0());
     let mut days = div()
         .id("calendar-month")
@@ -445,41 +441,40 @@ fn month_grid_interactive(
                             day.day(),
                             day.year()
                         );
-                        let mut button = div()
-                            .id(("calendar-day", day.day() as usize))
-                            .role(Role::GridCell)
-                            .aria_label(label)
-                            .min_w(px(tokens.controls.target))
-                            .min_h(px(tokens.controls.target))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(tokens.inset_radius()))
-                            .when(is_selected, |day| {
-                                day.bg(today_fill)
-                                    .font_weight(FontWeight::SEMIBOLD)
+                        let radius = tokens.inset_radius();
+                        let column = div()
+                            .when(is_selected || is_today, |number| {
+                                number
                                     .text_color(today_ink)
-                                    .when_some(today_edge, |day, edge| {
-                                        day.border_1().border_color(edge)
-                                    })
-                            })
-                            .when(is_today && !is_selected, |day| {
-                                day.text_color(today_ink)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .border_1()
-                                    .border_color(materials::to_rgba(tokens.focus.color))
-                            })
-                            .when(!is_selected, |day| {
-                                day.hover(move |style| style.bg(hover_bg))
                             })
                             .child(day.day().to_string());
+                        let mut button = pebble::control_with_face(
+                            format!("calendar-day-{}", day.day()),
+                            label,
+                            column,
+                            None,
+                            Some(is_selected),
+                            true,
+                            pebble::Style::default(),
+                            Role::GridCell,
+                            radius,
+                            px(0.),
+                            tokens,
+                        )
+                        .w(px(tokens.controls.target))
+                        .aria_selected(is_selected);
                         if let Some(on_select) = on_select.clone() {
                             let date = *day;
+                            button =
+                                button.on_click(move |_, window, cx| on_select(date, window, cx));
+                        } else {
+                            button = button.tab_index(-1);
+                        }
+                        if is_today && !is_selected {
                             button = button
-                                .focusable()
-                                .tab_index(0)
-                                .on_click(move |_, window, cx| on_select(date, window, cx));
-                            button = controls::focus_ring(button, tokens.inset_radius(), tokens);
+                                .border_1()
+                                .border_color(materials::to_rgba(tokens.focus.color));
                         }
                         cell.child(button)
                     } else {

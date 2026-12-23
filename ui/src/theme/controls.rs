@@ -600,45 +600,35 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
     let solid_fallback = tokens.uses_solid_fallbacks();
-    let inset = BoxShadow {
-        color: rgba(0x182a3824).into(),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(3.),
-        spread_radius: px(0.),
-        inset: true,
-    };
     let accent = tokens.accent;
     let field_color = tokens.paper.background.mix(accent, 0.10);
     let center = field_color.with_opacity(crate::theme::Opacity::from_percent(82));
     let center_rgba = to_rgba(center);
-    let rim_top = Rgba {
-        a: center_rgba.a * 0.72,
-        ..center_rgba
-    };
-    let rim_bottom = Rgba {
-        a: center_rgba.a * 0.52,
-        ..center_rgba
-    };
     let field_surface = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-            let rim_fill = linear_gradient(
-                180.,
-                linear_color_stop(rim_top, 0.),
-                linear_color_stop(rim_bottom, 1.),
-            );
-            window.paint_quad(gpui::fill(bounds, rim_fill).corner_radii(corner));
-            let inner = bounds.inset(px(3.));
-            if inner.size.width > px(0.) && inner.size.height > px(0.) {
-                let inner_corner =
-                    px((radius - 3.).max(0.)).min(inner.size.width.min(inner.size.height) / 2.);
-                window.paint_quad(gpui::fill(inner, center_rgba).corner_radii(inner_corner));
+            if !solid_fallback {
+                let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+                window.paint_drop_shadows(
+                    bounds,
+                    Corners::all(corner),
+                    &[BoxShadow {
+                        color: rgba(0x182a3818).into(),
+                        offset: point(px(0.), px(1.)),
+                        blur_radius: px(3.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }],
+                );
             }
-            window.paint_inset_shadows(
+            crate::theme::pebble::paint_fill_texture(
+                window,
                 bounds,
-                Corners::all(corner),
-                &crate::theme::pebble::soft_edge_shadows(center_rgba),
+                radius,
+                center_rgba,
+                [0.30, 0.10],
+                0.12,
+                solid_fallback,
             );
         },
     )
@@ -670,11 +660,7 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
         } else {
             transparent_black().into()
         });
-    block_panel_press(
-        field
-            .when(!solid_fallback, |field| field.shadow(vec![inset]))
-            .child(field_focus(focused, radius, tokens)),
-    )
+    block_panel_press(field.child(field_focus(focused, radius, tokens)))
 }
 
 fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement + use<> {
@@ -1465,7 +1451,7 @@ impl PressVisual {
 }
 
 pub(super) struct ThumbPaint {
-    body: Background,
+    fill: Rgba,
     edge: Rgba,
     resting: BoxShadow,
     down: BoxShadow,
@@ -1650,16 +1636,13 @@ impl Pressure {
         } else {
             transparent_black().into()
         };
-        let body = if tokens.uses_solid_fallbacks() {
-            to_rgba(tokens.paper.background).into()
+        let fill = if tokens.uses_solid_fallbacks() {
+            to_rgba(tokens.paper.background)
         } else {
-            let base = blend_toward(style.body_bottom, style.body_top, 0.5);
-            let center = sea_glass_fill(base, 0.0);
-            let rim = sea_glass_fill(base, 1.0);
-            vertical_gradient(rim, center)
+            blend_toward(style.body_bottom, style.body_top, 0.5)
         };
         let thumb = ThumbPaint {
-            body,
+            fill,
             edge,
             resting: level_shadow_layer(tokens.meniscus().droplet.shadow.contact),
             down: level_shadow_layer(tokens.controls.slider.pressed_thumb_shadow),
@@ -1693,6 +1676,7 @@ impl Pressure {
             lighting.press_offset
         };
         let visual = panel;
+        let solid_fallback = tokens.uses_solid_fallbacks();
         canvas(
             move |bounds, window, _| {
                 window.with_global_id("press-depth".into(), |id, window| {
@@ -1779,14 +1763,25 @@ impl Pressure {
                         ..thumb.resting
                     };
                     window.paint_drop_shadows(bounds, corner, &[shadow]);
-                    window.paint_quad(quad(
+                    crate::theme::pebble::paint_fill_texture(
+                        window,
                         bounds,
-                        corner,
-                        thumb.body,
-                        px(EDGE),
-                        thumb.edge,
-                        BorderStyle::Solid,
-                    ));
+                        radius,
+                        thumb.fill,
+                        [0.30, 0.10],
+                        0.20,
+                        solid_fallback,
+                    );
+                    if thumb.edge.a > 0. {
+                        window.paint_quad(quad(
+                            bounds,
+                            corner,
+                            transparent_black(),
+                            px(EDGE),
+                            thumb.edge,
+                            BorderStyle::Solid,
+                        ));
+                    }
                 }
                 let _ = (amount, reduced, shade);
             },

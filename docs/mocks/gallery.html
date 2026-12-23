@@ -106,14 +106,14 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .tab-folder { display:flex; flex-direction:column; gap:0 }
 .tab-strip { display:flex; align-items:flex-end; gap:4px; min-height:30px }
 .tab-list { display:flex; align-items:flex-end; gap:4px; flex:1; min-width:0; overflow:hidden }
-.tab-item { gap:8px; padding:0 12px; min-width:0; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0 }
+.tab-item { gap:8px; padding:0 12px; min-width:0; flex:none; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0; background:rgba(53,132,228,.045) }
 .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:8px; border:0; background:transparent }
 .tab-close:hover { background:rgba(255,255,255,.45) }
 .tab-panel-title { font-weight:600 }
 .tab-panel-note { color:#656769 }
 .tab-panel { gap:8px; position:relative; z-index:1 }
 .tab-panel.first-tab { border-top-left-radius:0 }
-.tab-group { display:flex; align-items:center; gap:0; padding:0 !important; overflow:visible }
+.tab-group { display:flex; align-items:center; gap:0; padding:0 !important; overflow:visible; background:rgba(53,132,228,.075) !important }
 .tab-pane { display:flex; align-items:center; gap:8px; flex:none; height:30px; min-width:0; padding:0 12px; border:0; border-radius:0; background:transparent; color:inherit; font:inherit; white-space:nowrap; overflow:hidden; font-weight:400 }
 .tab-pane[aria-selected="true"] { color:#1a5fb4; font-weight:600 }
 .tab-pane .gp-icon { width:15px; height:15px; flex:none; border:1.5px solid currentColor; border-radius:4px }
@@ -132,7 +132,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .grouped-pane .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:10px; flex:none; font-size:13px }
 .grouped-sep { width:1px; height:16px; margin:0 1px; background:rgba(46,52,54,.18); flex:none }
 .shortcut-row { display:flex; gap:12px }
-.shortcut-tile { min-height:37px; padding:4px 6px; border-radius:10px; gap:6px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px }
+.shortcut-tile { min-height:30px; padding:0 14px; border:0; border-radius:999px; gap:6px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px; font-weight:400 }
 .shortcut-tile .row-icon { width:15px; height:15px; flex:none }
 .shortcut-copy { display:flex; flex-direction:column; gap:2px; text-align:left }
 .shortcut-copy small { font-size:11px; line-height:12px; color:#656769 }
@@ -212,7 +212,7 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <div class="tab-strip">
 <div class="tab-list" role="tablist" aria-label="Demo tabs">
 <button type="button" class="tab-item" role="tab" aria-selected="true" aria-label="Overview"><span>Overview</span><button type="button" class="tab-close" aria-label="Close Overview">×</button></button>
-<div class="tab-item tab-group" role="tablist" aria-label="Terminal — zsh" style="padding:0; border:0; background:transparent">
+<div class="tab-item tab-group" role="tablist" aria-label="Terminal — zsh" style="padding:0; border:0">
 <button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Terminal — zsh" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Terminal</span><span class="tab-close">×</span></button>
 <span class="tab-sep"></span>
 <button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Build output" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Build output</span><span class="tab-close">×</span></button>
