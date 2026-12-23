@@ -2,8 +2,71 @@
 //!
 //! Header, toolbar, and statusbar buttons share the same matte sea-glass and
 //! optical clear pebble surface, focus ring, lighting, and inner-face press physics.
+use super::controls;
 use super::{ControlState, Tokens, pebble};
-use gpui::{App, ClickEvent, SharedString, Window, prelude::*, px};
+use crate::theme::Color;
+use crate::theme::color::Opacity;
+use gpui::{App, ClickEvent, SharedString, Stateful, Window, prelude::*, px};
+
+/// The tone of a droplet: the colour that tints its glass. §4.2
+///
+/// A neutral droplet has no tone, so its shine is white. A tinted droplet's
+/// shine is the tone lightened toward white, never plain white: a white
+/// blob on coloured glass reads as grime, while a coloured shine reads as
+/// light coming through the glass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tone {
+    /// No tint: the glass is white.
+    Neutral,
+
+    /// The accent in use.
+    Accent,
+
+    /// The danger ink.
+    Danger,
+}
+
+impl Tone {
+    /// The tone's ink: the colour its label is drawn in. §4.2
+    pub fn ink(self, tokens: &Tokens) -> Color {
+        match self {
+            Self::Neutral => tokens.colors.ink,
+            Self::Accent => tokens.accent_ink,
+            Self::Danger => tokens.colors.danger,
+        }
+    }
+
+    /// The tone's colour: the accent in use or the danger ink. The neutral
+    /// tone has none.
+    pub(crate) fn tint(self, tokens: &Tokens) -> Option<Color> {
+        match self {
+            Self::Neutral => None,
+            Self::Accent => Some(tokens.accent),
+            Self::Danger => Some(tokens.colors.danger),
+        }
+    }
+
+    /// The tone's wash over the droplet's body, at rest or on hover.
+    ///
+    /// The accent takes the droplet's own wash, and the danger ink the
+    /// lighter one, because a wash strong enough for the accent would dull
+    /// the red (section 4.1).
+    pub(crate) fn wash(self, tokens: &Tokens, hovered: bool) -> Option<(Color, Opacity)> {
+        let droplet = tokens.meniscus().droplet;
+        let tint = self.tint(tokens)?;
+        let wash = match self {
+            Self::Accent => droplet.wash,
+            Self::Danger => droplet.tone_wash,
+            Self::Neutral => return None,
+        };
+        let percent = if hovered {
+            (f32::from(wash.percent()) * droplet.hover_wash_scale).min(100.) as u8
+        } else {
+            wash.percent()
+        };
+        Some((tint, Opacity::from_percent(percent)))
+    }
+}
 
 /// Resolve the [`ControlState`] for a button from its enabled and selected flags.
 pub fn button_state(enabled: bool, selected: bool) -> ControlState {
@@ -65,6 +128,31 @@ pub fn icon_button(
         tokens,
         on_click,
     )
+}
+
+/// The primary, neutral or destructive action button: the droplet shape. §4
+///
+/// The caller adds the click handler and accessible state. For toolbar and
+/// quiet controls use [`button`] or [`pebble::button`]; droplets are for a
+/// clear primary action or a destructive consequence.
+pub fn droplet(
+    id: impl Into<SharedString>,
+    content: impl IntoElement,
+    tone: Tone,
+    tokens: &Tokens,
+) -> Stateful<gpui::Div> {
+    controls::droplet_button(id, content, tone, tokens)
+}
+
+/// A droplet with a leading theme icon and a label on the same projected face.
+pub fn droplet_with_icon(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    icon: crate::icons::IconName,
+    tone: Tone,
+    tokens: &Tokens,
+) -> Stateful<gpui::Div> {
+    controls::droplet_button_with_icon(id, label, icon, tone, tokens)
 }
 
 #[cfg(test)]

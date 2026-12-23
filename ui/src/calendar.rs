@@ -57,6 +57,21 @@ impl Default for CalendarLocale {
 }
 
 impl CalendarLocale {
+    /// Read the current locale's weekday and month names through the POSIX
+    /// `locale` command. Returns `None` when the command is unavailable or
+    /// its output is malformed; callers fall back to [`CalendarLocale::default`].
+    pub fn read() -> Option<Self> {
+        let output = std::process::Command::new("locale")
+            .args(["first_weekday", "week-1stday", "abday", "mon"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        Self::parse(&text)
+    }
+
     /// Parse `first_weekday`, `week-1stday`, `abday` and `mon` from one
     /// `locale` invocation. Returns `None` for malformed output.
     pub fn parse(text: &str) -> Option<Self> {

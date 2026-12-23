@@ -127,12 +127,12 @@ impl Gallery {
             .child(format!("Tabs {}", self.count));
         let mut actions = row();
         for (label, tone) in [
-            ("Preview", controls::Tone::Neutral),
-            ("Apply", controls::Tone::Accent),
-            ("Remove", controls::Tone::Danger),
+            ("Preview", button::Tone::Neutral),
+            ("Apply", button::Tone::Accent),
+            ("Remove", button::Tone::Danger),
         ] {
             actions = actions.child(
-                controls::droplet_button(label, label, tone, tokens)
+                button::droplet(label, label, tone, tokens)
                     .aria_label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.demo.action = label;
@@ -206,7 +206,7 @@ impl Gallery {
                     .w_full(),
             );
         let entity = cx.weak_entity();
-        let volume = controls::slider(
+        let volume = slider::slider(
             "volume",
             "Volume",
             Some(self.demo.volume),
@@ -219,7 +219,7 @@ impl Gallery {
             tokens,
         );
         let entity = cx.weak_entity();
-        let steps = controls::ranged_slider(
+        let steps = slider::ranged_slider(
             "steps",
             "Steps",
             Some(self.demo.steps),
@@ -245,7 +245,7 @@ impl Gallery {
             )
             .child(field)
             .child(
-                controls::level_well("volume-well", tokens)
+                level::well("volume-well", tokens)
                     .child(
                         row()
                             .justify_between()
@@ -254,10 +254,10 @@ impl Gallery {
                     )
                     .child(volume),
             )
-            .child(controls::level_indicator(self.demo.volume, tokens))
-            .child(controls::loading_bar("tide-loading", tokens))
+            .child(level::indicator(self.demo.volume, tokens))
+            .child(level::loading_bar("tide-loading", tokens))
             .child(
-                controls::level_well("steps-well", tokens)
+                level::well("steps-well", tokens)
                     .child(
                         row()
                             .justify_between()

@@ -51,15 +51,14 @@ Rules:
 | Control | Use | API | Gallery page |
 | --- | --- | --- | --- |
 | River pebble | Toolbar, new-tab, and footer tool buttons | `pebble::button` | Buttons |
-| Droplet | Primary, neutral, and destructive actions | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` | Buttons, footer |
-| Ghost primitive | Low-level ghost face; use `row::Row` for rows and `pebble::button` / `button::button` for actions | `controls::projective_ghost` | Buttons |
+| Droplet | Primary, neutral, and destructive actions | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | Buttons, footer |
+| Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (matte sea-glass hover & sliding pill) | Header nav |
-| Toggle / switch | Persistent boolean preference | `controls::switch`, `controls::projective_toggle`, `controls::toggled` | Appearance |
+| Toggle / switch | Persistent boolean preference | `toggle::row`, `controls::switch`, `controls::toggled` | Appearance |
 | Text input | Single-line editable input with real focus, Backspace, paste, clear and mask | `text_input::InputState`, `text_input::Input`, `controls::field` | Inputs |
-| Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
-| Slider / ranged slider | Numeric value with drag and keyboard input | `controls::slider`, `controls::ranged_slider` | Inputs |
-| Level well / indicator | Framed numeric readout and live bar | `controls::level_well`, `controls::level_indicator` | Inputs |
+| Slider / ranged slider | Numeric value with drag and keyboard input | `slider::slider`, `slider::ranged_slider` | Inputs |
+| Level well / indicator | Framed numeric readout and live bar | `level::well`, `level::indicator`, `level::loading_bar` | Inputs |
 | Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder`, `tab::TabFolderEntry` (legacy: `tab::tab_item`, `tab::tab_panel`) | Tabs |
 | Pressable frost panel | Translucent emerging card with panel press physics and selectable rows | `panel::pressable_frost_panel`, `panel::frost_panel` | Panels |
 
@@ -87,8 +86,7 @@ Rules:
 - `controls::segmented` uses matte sea-glass hover/press faces on unselected
   choices and a sea-glass vertical gradient with a white rim on the sliding
   selected pill.
-- `controls::projective_ghost` and `controls::projective_toggle` use a calm
-  sea-glass row painter (clear at rest, light mineral film with a hairline edge
+- `row::Row` and `toggle::row` use a calm sea-glass row painter (clear at rest, light mineral film with a hairline edge
   and top sheen on hover, subtle deepened face on press, and settled matte
   sea-glass stone when selected). Avoid interpolating from transparent black or
   painting a hard spotlight on flat rows.
@@ -96,9 +94,9 @@ Rules:
 ### Control invariants
 - **River pebble vs. Droplet:** River pebble (`pebble::button`) is clear at rest
   with inset selection and accent-tinted hover/press light. Use it for toolbar
-  and footer tools. Droplet (`controls::droplet_button`) is a filled pill with
-  `Tone::Neutral`, `Tone::Accent`, or `Tone::Danger`. Use it for primary or
-  destructive actions.
+  and footer tools. Droplet (`button::droplet`) is a filled pill with
+  `button::Tone::Neutral`, `button::Tone::Accent`, or `button::Tone::Danger`.
+  Use it for primary or destructive actions.
 - **Stable hit target:** Pressure transforms the projected face inside its
   outer bounds. A press must not shrink or shift the hit target, and must not
   move the parent surface.
@@ -129,7 +127,7 @@ the result with `cx.set_global(families)`.
 
 Lucide is the bundled icon theme for now. Components accept `icons::IconName`, never a raw path string. Render through `icons::icon(name, ink)` (15 px chrome size) or `icons::sized_icon(name, size, ink)`. The gallery installs `icons::Assets` with GPUI's `with_assets`.
 
-A future theme slots in by replacing the asset namespace, `IconName::path` and `Assets` together; semantic names stay stable. `droplet_button_with_icon` now takes `IconName`.
+A future theme slots in by replacing the asset namespace, `IconName::path` and `Assets` together; semantic names stay stable. `button::droplet_with_icon` takes `IconName`.
 
 ### Text input and emoji pipeline
 
@@ -143,7 +141,7 @@ Emoji font reconstruction moved to `meniscus_ui::fonts`:
 
 ### Rows
 
-Use `row::Row` for every selectable row/list item. It composes `ghost_face_projective`/`projective_ghost`, `press_content`, `focus_ring` and `projective_press` with role, `aria_selected`/`aria_toggled`, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old test-only `controls::ghost`/`controls::ghost_face` pair is retired. The gallery Panels page shows resting, hover, selected, focused, disabled and pressed rows.
+Use `row::Row` for every selectable row/list item. It composes the shared projective ghost face, press content, focus ring and projective press with role, `aria_selected`/`aria_toggled`, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old `controls::ghost`/`controls::ghost_face`/`projective_ghost`/`control_face_projective` helpers are no longer public. The gallery Panels page shows resting, hover, selected, focused, disabled and pressed rows.
 
 ### Buttons
 
@@ -151,12 +149,14 @@ Use `row::Row` for every selectable row/list item. It composes `ghost_face_proje
 
 | Need | Public path | Older primitive |
 | --- | --- | --- |
-| Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button` | `controls::projective_ghost` + `projective_press` |
-| Primary/neutral/destructive action | `controls::droplet_button`, `controls::droplet_button_with_icon` | `controls::droplet_button` (now takes `IconName`) |
-| Selectable row | `row::Row` | hand-built ghost face + press content |
-| Slider / level well | `controls::slider`, `controls::ranged_slider`, `controls::level_well` | unchanged (still the right primitive) |
+| Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button` | removed `controls::projective_ghost` composition |
+| Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
+| Selectable row | `row::Row` | `controls::ghost_face_projective`, `controls::projective_ghost`, hand-built press content |
+| Toggle row | `toggle::row` | `controls::projective_toggle` |
+| Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
+| Floating row light/press | `button`, `pebble`, `row`, `toggle` | `controls::control_face_projective`, `controls::projective_ghost` |
 
-`controls::projective_ghost`, `projective_toggle` and `control_face_projective` remain for composition where a projected row is needed, but new buttons use `button`/`pebble`. `PageScroll::is_animating` is public for scenario tests, and `Color::from_rgba` plus `materials::to_color` replace the old test-only conversion.
+The old compatibility entry points are removed from the public API so consumers upgrade instead of staying on the older `controls` path. Low-level building blocks such as `controls::projective_press`, `press_content`, `focus_ring`, `field`, `segmented`, `switch`, `block_panel_press` and `PageScroll` remain public for composition. `PageScroll::is_animating` is public for scenario tests, and `Color::from_rgba` plus `materials::to_color` replace the old test-only conversion.
 
 ### Panel and overlay geometry
 
@@ -164,7 +164,7 @@ Use `row::Row` for every selectable row/list item. It composes `ghost_face_proje
 
 The host still owns layer-surface creation, Hyprland output routing, worker threads for popup blur/refraction surfaces and surface lifecycle. `frost_panel` and `pressable_frost_panel` remain the simple in-window cards on the same emerge fill and press physics.
 
-The panel edge glint/refraction is drawn only when the host supplies a `RefractionBackdrop` (the wallpaper image handle, fitted output/sample region and occlusions). The gallery passes `None`, so it shows tint, shadow, rim light and emerge geometry without refraction. Global cursor light and compositor-level edge refraction for real windows belong to `rcomp`; the host/compositor supplies or draws that layer.
+The panel edge glint/refraction is drawn only when the host supplies a `RefractionBackdrop` (the wallpaper image handle, fitted output/sample region and occlusions). The gallery supplies a synthetic wallpaper backdrop to exercise the shared edge-image path; on a real desktop the host supplies the wallpaper layout and `rcomp` owns compositor-level edge refraction and global cursor light.
 
 ### Backdrop policy
 
@@ -181,7 +181,7 @@ All four expose presenters/state plus visuals and never create layer surfaces.
 
 ### Month-grid calendar
 
-`meniscus_ui::calendar` owns the reusable month grid: `CalendarState`, `CalendarLocale` (including `parse` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list` and `calendar_page`. The application supplies the current date, localized locale read, `AgendaState`/`CalendarEvent` data from its agenda reader (for example `khal`) and the callbacks that call `CalendarState::move_month`. The gallery Overlays page shows a sample month and agenda.
+`meniscus_ui::calendar` owns the reusable month grid: `CalendarState`, `CalendarLocale` (including `parse` and `read` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list` and `calendar_page`. The application supplies the current clock/date, `AgendaState`/`CalendarEvent` data from its agenda integration (for example `khal`) and the callbacks that call `CalendarState::move_month`. Calendar backend services stay with consumer apps, just as font providers keep Fontconfig lookup in `fonts` while app content stays in the app. The gallery Overlays page shows a sample month and agenda.
 
 ### Appearance client
 
@@ -211,7 +211,7 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
 
 - **Buttons (`meniscus_ui::button`):** `button` and `icon_button` are the
   public button path (backed by `pebble::button`); see the mapping table above.
-  `droplet_button_with_icon` takes `icons::IconName`.
+  `button::droplet_with_icon` takes `icons::IconName`.
 - **Tabs (`meniscus_ui::tab`):** `tab_item` clips its own content with
   `.min_w_0().overflow_hidden()`. `tab_label` ellipsizes overflowing text.
   `tab_strip` clips the strip and attaches `on_drag_start` only to the empty

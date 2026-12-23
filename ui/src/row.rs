@@ -18,9 +18,9 @@
 //!     .build(tokens);
 //! ```
 //!
-//! The older `controls::ghost` and `controls::ghost_face` helpers are
-//! retired. Use [`Row`] for rows and list items, and
-//! [`controls::projective_ghost`] directly only for a non-row ghost control.
+//! The older ghost helpers are retired. Use [`Row`] for rows and list items,
+//! [`crate::button::button`] or [`crate::pebble::button`] for actions, and
+//! [`crate::toggle::row`] for switch rows.
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,

@@ -56,7 +56,7 @@ Minimal token and control usage:
 
 ```rust
 use meniscus_core::theme::{Meniscus, Preferences, Tokens};
-use meniscus_ui::{controls, materials, pebble};
+use meniscus_ui::{button, materials, pebble};
 
 let tokens = Tokens::new(
     Meniscus::default(),
@@ -66,7 +66,7 @@ let tokens = Tokens::new(
     },
 );
 let card = materials::paper_card(&tokens);
-let action = controls::droplet_button("apply", "Apply", controls::Tone::Accent, &tokens);
+let action = button::droplet("apply", "Apply", button::Tone::Accent, &tokens);
 ```
 
 Resolve suite fonts once at startup and store them as a GPUI global:

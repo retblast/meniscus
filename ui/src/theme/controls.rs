@@ -33,7 +33,7 @@ use gpui::{
     point, prelude::*, px, quad, relative, rgb, rgba, size, transparent_black,
 };
 
-use crate::theme::color::Opacity;
+use crate::theme::button::Tone;
 use crate::theme::materials::{
     SurfaceLight, THUMB_REST, ThumbLight, bar_edge, blend_toward, lit_edge, paint_soft_light,
     radius, resolve_style, to_rgba,
@@ -476,69 +476,9 @@ pub fn switch_style(on: bool, tokens: &Tokens) -> SwitchStyle {
     }
 }
 
-/// The tone of a droplet: the colour that tints its glass. §4.2
-///
-/// A neutral droplet has no tone, so its shine is white. A tinted droplet's
-/// shine is the tone lightened toward white, never plain white: a white
-/// blob on coloured glass reads as grime, while a coloured shine reads as
-/// light coming through the glass.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Tone {
-    /// No tint: the glass is white.
-    Neutral,
-
-    /// The accent in use.
-    Accent,
-
-    /// The danger ink.
-    Danger,
-}
-
-impl Tone {
-    /// The tone's ink: the colour its label is drawn in. §4.2
-    pub fn ink(self, tokens: &Tokens) -> Color {
-        match self {
-            Self::Neutral => tokens.colors.ink,
-            Self::Accent => tokens.accent_ink,
-            Self::Danger => tokens.colors.danger,
-        }
-    }
-
-    /// The tone's colour: the accent in use or the danger ink. The neutral
-    /// tone has none.
-    fn tint(self, tokens: &Tokens) -> Option<Color> {
-        match self {
-            Self::Neutral => None,
-            Self::Accent => Some(tokens.accent),
-            Self::Danger => Some(tokens.colors.danger),
-        }
-    }
-
-    /// The tone's wash over the droplet's body, at rest or on hover.
-    ///
-    /// The accent takes the droplet's own wash, and the danger ink the
-    /// lighter one, because a wash strong enough for the accent would dull
-    /// the red (section 4.1).
-    fn wash(self, tokens: &Tokens, hovered: bool) -> Option<(Color, Opacity)> {
-        let droplet = tokens.meniscus().droplet;
-        let tint = self.tint(tokens)?;
-        let wash = match self {
-            Self::Accent => droplet.wash,
-            Self::Danger => droplet.tone_wash,
-            Self::Neutral => return None,
-        };
-        let percent = if hovered {
-            (f32::from(wash.percent()) * droplet.hover_wash_scale).min(100.) as u8
-        } else {
-            wash.percent()
-        };
-        Some((tint, Opacity::from_percent(percent)))
-    }
-}
-
 /// A droplet's resolved look.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DropletStyle {
+pub(crate) struct DropletStyle {
     /// The body's gradient: its top and its bottom.
     pub body_top: Rgba,
 
@@ -567,7 +507,7 @@ pub struct DropletStyle {
 /// tokens. The tone is a wash over the body, in the accent's own strength for
 /// the accent and the lighter one for the danger ink, and the hover raises
 /// both the body and the wash.
-pub fn droplet_style(tone: Tone, state: ControlState, tokens: &Tokens) -> DropletStyle {
+pub(crate) fn droplet_style(tone: Tone, state: ControlState, tokens: &Tokens) -> DropletStyle {
     let droplet = tokens.meniscus().droplet;
     let hovered = state == ControlState::Hovered;
     let gradient = match tone {
@@ -783,7 +723,7 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
 
 /// Build a ghost control whose complete composed subtree will be projected by
 /// [`projective_press`]. The caller adds content before applying the wrapper.
-pub fn projective_ghost(
+pub(crate) fn projective_ghost(
     id: impl Into<SharedString>,
     tokens: &Tokens,
     state: ControlState,
@@ -814,7 +754,7 @@ pub fn projective_ghost(
 
 /// Give a composed projective control its ghost material without a second
 /// pressure tracker.
-pub fn ghost_face_projective(
+pub(crate) fn ghost_face_projective(
     control: Stateful<Div>,
     radius: f32,
     tokens: &Tokens,
@@ -1024,28 +964,6 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         .flex()
         .items_center()
         .child(droplet_glint(knob, tokens, None))
-}
-
-/// A toggle built for [`projective_press`], with its label and switch as one
-/// composed Meniscus surface.
-pub fn projective_toggle(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    on: bool,
-    tokens: &Tokens,
-) -> Stateful<Div> {
-    let label = label.into();
-    projective_ghost(id, tokens, ControlState::Resting)
-        .w_full()
-        .gap_2()
-        .role(Role::Switch)
-        .aria_label(label.clone())
-        .aria_toggled(toggled(on))
-        .child(press_content(
-            div().flex_1().min_w(px(0.)).truncate().child(label),
-            tokens,
-        ))
-        .child(press_content(switch(on, tokens), tokens))
 }
 
 /// The assistive-technology state of something that is on or off, or chosen
@@ -1261,7 +1179,7 @@ fn segment(
 ///
 /// The caller adds the click handler, the role, and the label. The droplet's
 /// body is an absolute child, so the label and press shading can sit above it.
-pub fn droplet_button(
+pub(crate) fn droplet_button(
     id: impl Into<SharedString>,
     content: impl IntoElement,
     tone: Tone,
@@ -1315,7 +1233,7 @@ pub fn droplet_button(
 /// Keep the icon and label together on the projected face.
 ///
 /// `icon` is a semantic [`crate::icons::IconName`], not a raw asset path.
-pub fn droplet_button_with_icon(
+pub(crate) fn droplet_button_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
     icon: crate::icons::IconName,
@@ -1341,7 +1259,7 @@ pub fn droplet_button_with_icon(
 /// The thumb is the control the keyboard reaches, so the focus rings are the
 /// droplet's two rings around it. The track takes the pointer: a click sets
 /// the value, and a drag keeps setting it.
-pub fn slider(
+pub(crate) fn slider(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     value: Option<u8>,
@@ -1352,7 +1270,7 @@ pub fn slider(
 }
 
 /// The shared level control with an integer range other than percentages.
-pub fn ranged_slider(
+pub(crate) fn ranged_slider(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     value: Option<u8>,
@@ -3039,7 +2957,7 @@ fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
 ///
 /// Stops animating at a static 55% fill under `reduced_motion`, and renders a
 /// solid accent fill under `high_contrast`.
-pub fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div> {
+pub(crate) fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> Stateful<Div> {
     let track_h = tokens.controls.slider.track.max(12.);
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
@@ -3170,7 +3088,7 @@ fn level_fill(fraction: f32, tokens: &Tokens) -> Div {
 }
 
 /// A read-only level track.
-pub fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
+pub(crate) fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
     level_body(
         "osd-level-track".into(),
         Some(f32::from(percent.min(100)) / 100.),
@@ -3256,7 +3174,7 @@ fn droplet_glint(
 
 /// Give an interactive face its shared hover and pointer light without adding
 /// a second press tracker. Wrap the completed control with [`projective_press`].
-pub fn control_face_projective(
+pub(crate) fn control_face_projective(
     control: Stateful<Div>,
     radius: f32,
     tokens: &Tokens,
@@ -3274,7 +3192,7 @@ pub fn control_face_projective(
 }
 
 /// The raised container used for settings and system level controls.
-pub fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
+pub(crate) fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
     let radius = tokens
         .radii
         .button

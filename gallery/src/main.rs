@@ -3,10 +3,10 @@ use gpui::{prelude::*, *};
 use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    calendar, controls, dock, fonts, icons, materials, osd, panel, pebble, row as row_component,
-    tab, text_input,
+    button, calendar, controls, dock, fonts, icons, level, materials, osd, panel, pebble,
+    row as row_component, slider, tab, text_input,
     theme::{Preferences, Tokens},
-    toast, tooltip,
+    toast, toggle, tooltip,
 };
 use pages::{Demo, Page};
 
@@ -159,33 +159,32 @@ impl Render for Gallery {
                 |p: &mut Preferences| &mut p.reduced_transparency,
             ),
         ] {
-            let toggle =
-                controls::projective_toggle(id, label, *field(&mut self.preferences), tokens)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let value = field(&mut this.preferences);
-                        *value = !*value;
-                        this.tokens.set_preferences(this.preferences);
-                        cx.notify();
-                    }));
-            options = options.child(controls::projective_press(toggle, tokens));
-        }
-        let action =
-            controls::droplet_button("reset", "Reset gallery", controls::Tone::Accent, tokens)
-                .aria_label("Reset gallery")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.demo = Demo::default();
-                    this.sample_input
-                        .update(cx, |state, cx| state.set_value("", window, cx));
-                    this.count = 0;
-                    this.pinned = false;
-                    this.tabs = default_tabs();
-                    this.active_tab = 0;
-                    this.next_tab_id = 3;
-                    this.calendar = calendar::CalendarState::default();
-                    this.preferences = Preferences::default();
+            let toggle = toggle::row(id, label, *field(&mut self.preferences), tokens).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let value = field(&mut this.preferences);
+                    *value = !*value;
                     this.tokens.set_preferences(this.preferences);
                     cx.notify();
-                }));
+                }),
+            );
+            options = options.child(controls::projective_press(toggle, tokens));
+        }
+        let action = button::droplet("reset", "Reset gallery", button::Tone::Accent, tokens)
+            .aria_label("Reset gallery")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.demo = Demo::default();
+                this.sample_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                this.count = 0;
+                this.pinned = false;
+                this.tabs = default_tabs();
+                this.active_tab = 0;
+                this.next_tab_id = 3;
+                this.calendar = calendar::CalendarState::default();
+                this.preferences = Preferences::default();
+                this.tokens.set_preferences(this.preferences);
+                cx.notify();
+            }));
         let dump = self.dump.clone();
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
