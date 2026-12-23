@@ -7,7 +7,7 @@ use super::controls::{
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::sea_glass_fill;
-use super::{ControlState, Tokens};
+use super::{Color, ControlState, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, FontWeight,
     Hsla, Pixels, Rgba, Role, SharedString, Window, canvas, div, linear_color_stop,
@@ -21,6 +21,42 @@ const HOVER_MARK: Hsla = Hsla {
     l: 0.5,
     a: 0.,
 };
+
+/// Custom fill and text colour for a pebble button.
+///
+/// All buttons use the same pebble interaction, shape, focus ring and
+/// projective press physics. A style only changes the resting fill and ink;
+/// hover, press and selection still use the shared pebble light and depth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    /// Opaque or translucent pill fill. `None` leaves the button optically clear.
+    pub fill: Option<Color>,
+
+    /// Text and icon ink. `None` inherits the surrounding ink.
+    pub ink: Option<Color>,
+}
+
+impl Style {
+    /// A filled pebble with an explicit ink.
+    pub fn filled(fill: Color, ink: Color) -> Self {
+        Self {
+            fill: Some(fill),
+            ink: Some(ink),
+        }
+    }
+
+    /// Set the resting fill.
+    pub fn with_fill(mut self, fill: Color) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
+    /// Set the text and icon ink.
+    pub fn with_ink(mut self, ink: Color) -> Self {
+        self.ink = Some(ink);
+        self
+    }
+}
 
 /// CSS color-mix in sRGB interpolates premultiplied channels.
 pub(super) fn tint(base: Rgba, accent: Rgba, share: f32) -> Rgba {
@@ -47,32 +83,28 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
-    pub(super) edge: Rgba,
     pub(super) shadows: Vec<BoxShadow>,
     pub(super) highlight: f32,
 }
 
 pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
     use ControlState::*;
-    let (base, edge, shadows, highlight) = match state {
+    let (base, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Hovered | Focused => (
             Rgba::default(),
-            rgba(0xffffff59),
             vec![shadow(rgba(0x182a3814), 0., 2., 6., 0., false)],
             0.22,
         ),
         Selected => (
             tint(rgba(0xf0f6fad6), a, 0.20),
-            rgba(0xffffff8c),
             vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
         ),
         // A press must read as physical depth, not as a theme-coloured fill.
-        // The face's rim, tighter shadow and projective recess carry the press.
+        // The tighter shadow, sheen and projective recess carry the press.
         Pressed => (
             Rgba::default(),
-            rgba(0xffffff8c),
             vec![shadow(rgba(0x182a3824), 0., 1., 3., 0., false)],
             0.14,
         ),
@@ -80,7 +112,6 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
     Some(Face {
         top: sea_glass_fill(base, 0.0),
         bottom: sea_glass_fill(base, 1.0),
-        edge,
         shadows,
         highlight,
     })
@@ -113,9 +144,6 @@ impl Face {
             );
             window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
         }
-        window.paint_quad(
-            outline(bounds, fade(self.edge), BorderStyle::Solid).corner_radii(px(radius)),
-        );
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
             let w = f32::from(bounds.size.width);
@@ -146,6 +174,36 @@ pub fn button(
     tokens: &Tokens,
     activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    button_with_style(
+        id,
+        label,
+        content,
+        selected,
+        enabled,
+        Style::default(),
+        tokens,
+        activate,
+    )
+}
+
+/// A pebble button with a custom fill and ink. This is the only button
+/// interaction and shape; use [`Style::default`] for an optically clear tool.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "button id, label, content, state, style, tokens and callback are explicit UI inputs"
+)]
+pub fn button_with_style(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    tokens: &Tokens,
+    activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let fill = style.fill.map(to_rgba);
+    let ink = style.ink.map(to_rgba);
     let accent = to_rgba(tokens.accent);
     let motion = tokens.motion;
     let prefs = tokens.preferences();
@@ -195,8 +253,36 @@ pub fn button(
                 rest
             };
             let active = press.amount.clamp(0., 1.);
+            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            if let Some(fill) = fill {
+                if !prefs.high_contrast && !prefs.reduced_transparency {
+                    window.paint_drop_shadows(
+                        bounds,
+                        Corners::all(corner),
+                        &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
+                    );
+                }
+                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+                if !prefs.high_contrast && !prefs.reduced_transparency {
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    if w > 0. && h > 0. {
+                        paint_soft_light(
+                            window,
+                            bounds,
+                            f32::from(corner),
+                            [0.30, 0.10],
+                            [w * 0.90, h * 1.10],
+                            Rgba {
+                                a: 0.10,
+                                ..rgb(0xffffff)
+                            },
+                        );
+                    }
+                }
+            }
             if prefs.high_contrast {
-                if selected == Some(true) || hovered || active > 0. {
+                if fill.is_some() || selected == Some(true) || hovered || active > 0. {
                     window.paint_quad(
                         outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
                     );
@@ -204,7 +290,7 @@ pub fn button(
                 return;
             }
             if prefs.reduced_transparency {
-                if selected == Some(true) || hovered || active > 0. {
+                if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
                     window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
                 return;
@@ -249,6 +335,7 @@ pub fn button(
         .justify_center()
         .rounded_full()
         .font_weight(FontWeight::SEMIBOLD)
+        .when_some(ink, |face, ink| face.text_color(ink))
         .child(layer)
         .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
         .child(content);

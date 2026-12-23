@@ -1,12 +1,19 @@
 //! Unified Meniscus button and icon-button primitives.
 //!
-//! Header, toolbar, and statusbar buttons share the same matte sea-glass and
-//! optical clear pebble surface, focus ring, lighting, and inner-face press physics.
-use super::controls;
+//! Every button uses the pebble interaction: the same shape, focus ring,
+//! pointer light and projective press physics. Use [`button`] or
+//! [`icon_button`] for clear tools, and [`styled`] with a [`Style`] fill/ink
+//! (or the [`Tone`] convenience wrappers) for primary and destructive
+//! actions. The former droplet implementation is gone; droplets are filled
+//! pebble buttons.
 use super::{ControlState, Tokens, pebble};
+use crate::icons;
 use crate::theme::Color;
 use crate::theme::color::Opacity;
-use gpui::{App, ClickEvent, SharedString, Stateful, Window, prelude::*, px};
+use crate::theme::materials;
+use gpui::{App, ClickEvent, SharedString, Window, div, prelude::*, px};
+
+pub use super::pebble::Style;
 
 /// The tone of a droplet: the colour that tints its glass. §4.2
 ///
@@ -65,6 +72,17 @@ impl Tone {
             wash.percent()
         };
         Some((tint, Opacity::from_percent(percent)))
+    }
+
+    /// The pebble style for this tone: fill and text colour. All tones use the
+    /// same pebble shape, press physics and focus ring.
+    pub fn style(self, tokens: &Tokens) -> Style {
+        let fill = match self {
+            Self::Neutral => tokens.fallbacks.frost,
+            Self::Accent => tokens.droplet.background,
+            Self::Danger => tokens.colors.danger_wash,
+        };
+        Style::filled(fill, self.ink(tokens))
     }
 }
 
@@ -130,29 +148,75 @@ pub fn icon_button(
     )
 }
 
-/// The primary, neutral or destructive action button: the droplet shape. §4
+/// A pebble button with a custom fill and ink.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "button id, label, content, state, style, tokens and callback are explicit UI inputs"
+)]
+pub fn styled(
+    id: impl Into<SharedString>,
+    aria_label: impl Into<SharedString>,
+    content: impl IntoElement,
+    style: Style,
+    selected: bool,
+    enabled: bool,
+    tokens: &Tokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    pebble::button_with_style(
+        id,
+        aria_label,
+        content,
+        Some(selected),
+        enabled,
+        style,
+        tokens,
+        on_click,
+    )
+}
+
+/// A primary, neutral or destructive action: a filled pebble button.
 ///
-/// The caller adds the click handler and accessible state. For toolbar and
-/// quiet controls use [`button`] or [`pebble::button`]; droplets are for a
-/// clear primary action or a destructive consequence.
+/// This is a convenience wrapper over [`styled`] with [`Tone::style`].
+/// The button uses the unified pebble interaction and press physics.
 pub fn droplet(
     id: impl Into<SharedString>,
+    aria_label: impl Into<SharedString>,
     content: impl IntoElement,
     tone: Tone,
     tokens: &Tokens,
-) -> Stateful<gpui::Div> {
-    controls::droplet_button(id, content, tone, tokens)
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    styled(
+        id,
+        aria_label,
+        content,
+        tone.style(tokens),
+        false,
+        true,
+        tokens,
+        on_click,
+    )
 }
 
-/// A droplet with a leading theme icon and a label on the same projected face.
+/// A filled pebble action with a leading theme icon and a label.
 pub fn droplet_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
-    icon: crate::icons::IconName,
+    icon: icons::IconName,
     tone: Tone,
     tokens: &Tokens,
-) -> Stateful<gpui::Div> {
-    controls::droplet_button_with_icon(id, label, icon, tone, tokens)
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let ink = materials::to_rgba(tone.ink(tokens));
+    let icon_size = tokens.meniscus().droplet.label.icon;
+    let content = div()
+        .flex()
+        .items_center()
+        .gap(px(tokens.meniscus().droplet.label.gap))
+        .child(icons::sized_icon(icon, icon_size, ink))
+        .child(label);
+    droplet(id, label, content, tone, tokens, on_click)
 }
 
 #[cfg(test)]

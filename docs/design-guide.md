@@ -50,8 +50,8 @@ Rules:
 
 | Control | Use | API | Gallery page |
 | --- | --- | --- | --- |
-| River pebble | Toolbar, new-tab, and footer tool buttons | `pebble::button` | Buttons |
-| Droplet | Primary, neutral, and destructive actions | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | Buttons, footer |
+| Pebble | The only button style: clear toolbar tools, or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `pebble::button` | Buttons |
+| Filled action | Primary, neutral, and destructive pebble actions | `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone` | Buttons, footer |
 | Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (matte sea-glass hover & sliding pill) | Header nav |
@@ -92,11 +92,11 @@ Rules:
   painting a hard spotlight on flat rows.
 
 ### Control invariants
-- **River pebble vs. Droplet:** River pebble (`pebble::button`) is clear at rest
-  with inset selection and accent-tinted hover/press light. Use it for toolbar
-  and footer tools. Droplet (`button::droplet`) is a filled pill with
-  `button::Tone::Neutral`, `button::Tone::Accent`, or `button::Tone::Danger`.
-  Use it for primary or destructive actions.
+- **One pebble button:** Every button uses `pebble::button` and the same press
+  physics. `button::button`/`icon_button` are clear; `button::styled` customizes
+  fill and text colour; `button::droplet` is the filled-action convenience for
+  `Tone::Neutral`, `Tone::Accent` or `Tone::Danger`. Do not add another button
+  shape.
 - **Stable hit target:** Pressure transforms the projected face inside its
   outer bounds. A press must not shrink or shift the hit target, and must not
   move the parent surface.
@@ -145,16 +145,19 @@ Use `row::Row` for every selectable row/list item. It composes the shared projec
 
 ### Buttons
 
-`button::button` and `button::icon_button` (backed by `pebble::button`) are the public button path. The mapping from older primitives:
+There is one button style: the pebble. `pebble::button` owns the shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style; `button::styled` accepts a `Style` with a `fill` and `ink` (text colour) for primary, neutral or destructive emphasis. The former droplet buttons are now filled pebble buttons: `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are convenience wrappers over `button::styled`. There is no separate droplet button surface.
 
 | Need | Public path | Older primitive |
 | --- | --- | --- |
 | Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button` | removed `controls::projective_ghost` composition |
+| Custom fill/ink action | `button::styled` with `button::Style { fill, ink }` | former droplet button surface |
 | Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
 | Selectable row | `row::Row` | `controls::ghost_face_projective`, `controls::projective_ghost`, hand-built press content |
 | Toggle row | `toggle::row` | `controls::projective_toggle` |
 | Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
 | Floating row light/press | `button`, `pebble`, `row`, `toggle` | `controls::control_face_projective`, `controls::projective_ghost` |
+
+Buttons are in-window GPUI elements, so per-button backdrop blur and refraction need renderer or compositor support. `optics` exposes `SurfaceOptics` and rcomp owns compositor-level edge refraction and global cursor light; a filled or clear pebble can consume the same rounded silhouette once the renderer supplies a backdrop.
 
 The old compatibility entry points are removed from the public API so consumers upgrade instead of staying on the older `controls` path. Low-level building blocks such as `controls::projective_press`, `press_content`, `focus_ring`, `field`, `segmented`, `switch`, `block_panel_press` and `PageScroll` remain public for composition. `PageScroll::is_animating` is public for scenario tests, and `Color::from_rgba` plus `materials::to_color` replace the old test-only conversion.
 
@@ -181,7 +184,7 @@ All four expose presenters/state plus visuals and never create layer surfaces.
 
 ### Month-grid calendar
 
-`meniscus_ui::calendar` owns the reusable month grid: `CalendarState`, `CalendarLocale` (including `parse` and `read` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list` and `calendar_page`. The application supplies the current clock/date, `AgendaState`/`CalendarEvent` data from its agenda integration (for example `khal`) and the callbacks that call `CalendarState::move_month`. Calendar backend services stay with consumer apps, just as font providers keep Fontconfig lookup in `fonts` while app content stays in the app. The gallery Overlays page shows a sample month and agenda.
+`meniscus_ui::calendar` owns the reusable month grid, locale lookup and default agenda adapter: `CalendarState`, `CalendarLocale` (`parse` and bounded `read` for POSIX `locale` output), `month_cells`, `shift_month`, `month_grid`, `agenda_list`, `calendar_page`, `parse_khal_agenda`, `read_khal_agenda` and `AgendaState::read_khal`. Applications supply the current clock/date and can use the built-in `khal` reader or provide their own `AgendaState`/`CalendarEvent` data. The gallery Overlays page shows a sample month and agenda.
 
 ### Appearance client
 
@@ -246,8 +249,11 @@ and stable hit targets.
   slightly translucent at the rounded rim. Use muted mineral tones (`Slate`,
   `Ocean`, `Sage`, `Amber`, `Rose`, `Plum`, `Graphite`). Pebble buttons stay
   optically clear through hover and press: their press feedback is the
-  projective recess, tighter shadow, rim and pointer light, never a
+  projective recess, tighter shadow and pointer light, never a
   theme-tinted fill. Only an explicit selected state draws the inset stone.
+  Pebble buttons do not draw an outline or rim in normal contrast: the
+  rounded silhouette, soft sheen, shadow and press light carry the sea-rock
+  edge. High contrast keeps an explicit edge for accessibility.
 - **Recessed paper motif:** Reading and editing surfaces use opaque coastal
   limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
   mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass

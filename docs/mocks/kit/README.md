@@ -10,7 +10,7 @@ The kit implements the adopted **matte sea-glass** and **optical clear pebble** 
 - `states.css` — State modifiers (`body.contrast`, `body.solid`, `body.reduced`, `body.reduced-motion`, focus-visible ring, disabled opacity).
 - `components.css` — Reusable layout and control classes:
   - Layout: `.mn-frame`, `.mn-tools`, `.mn-actions`, `.mn-card`, `.mn-dark-frost`.
-  - Sea-glass buttons: `.mn-pebble` (matte sea-glass stone by default), `.mn-pebble.primary` / `.mn-pebble.accent`, `.mn-pebble.danger`, `.mn-pebble.optical` (clear at rest, revealed by pointer light), and `.mn-pill` (`.primary`, `.danger`).
+  - Sea-glass buttons: `.mn-pebble` is the one button style; `.mn-pebble.primary` / `.mn-pebble.accent` / `.mn-pebble.danger` are filled style variants, `.mn-pebble.optical` is clear at rest, and `.mn-pill` is the filled-pill customization recipe.
   - Mineral tones: `.mn-tone-slate`, `.mn-tone-ocean`, `.mn-tone-sage`, `.mn-tone-amber`, `.mn-tone-rose`, `.mn-tone-plum`, `.mn-tone-graphite`.
   - Inputs and switches: `.mn-field` / `.mn-sea-field` (recessed sea-glass input well), `.mn-toggle`, `.mn-tabs`, `.mn-well`.
   - Rows: `.mn-row` (hover, `.selected` via `aria-selected`/`aria-pressed`, disabled via `aria-disabled`, focus-visible ring).

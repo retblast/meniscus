@@ -131,14 +131,17 @@ impl Gallery {
             ("Apply", button::Tone::Accent),
             ("Remove", button::Tone::Danger),
         ] {
-            actions = actions.child(
-                button::droplet(label, label, tone, tokens)
-                    .aria_label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.demo.action = label;
-                        cx.notify();
-                    })),
-            );
+            actions = actions.child(button::droplet(
+                label,
+                label,
+                label,
+                tone,
+                tokens,
+                cx.listener(move |this, _, _, cx| {
+                    this.demo.action = label;
+                    cx.notify();
+                }),
+            ));
         }
         let details = pebble::button(
             "details",

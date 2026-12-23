@@ -169,9 +169,13 @@ impl Render for Gallery {
             );
             options = options.child(controls::projective_press(toggle, tokens));
         }
-        let action = button::droplet("reset", "Reset gallery", button::Tone::Accent, tokens)
-            .aria_label("Reset gallery")
-            .on_click(cx.listener(|this, _, window, cx| {
+        let action = button::droplet(
+            "reset",
+            "Reset gallery",
+            "Reset gallery",
+            button::Tone::Accent,
+            tokens,
+            cx.listener(|this, _, window, cx| {
                 this.demo = Demo::default();
                 this.sample_input
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -184,7 +188,8 @@ impl Render for Gallery {
                 this.preferences = Preferences::default();
                 this.tokens.set_preferences(this.preferences);
                 cx.notify();
-            }));
+            }),
+        );
         let dump = self.dump.clone();
         let demo = self.demo;
         let state = (self.count, self.pinned, self.preferences);
