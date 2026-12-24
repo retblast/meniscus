@@ -681,7 +681,6 @@ pub fn tab_folder_styled(
 
     let mut strip_tabs = Vec::with_capacity(entries.len());
     let active_ear_hover = Rc::new(Cell::new(false));
-    let mut active_group_ear: Option<(Pixels, Pixels)> = None;
     for (index, entry) in entries.into_iter().enumerate() {
         let selected = index == active_index;
         let TabFolderEntry {
@@ -870,7 +869,7 @@ pub fn tab_folder_styled(
         let close_reveal = reveal.as_ref().and_then(|reveal| {
             entry_on_close
                 .is_some()
-                .then(|| reveal.width(&entry_id, style.close_size + style.gap))
+                .then(|| reveal.width(&entry_id, style.close_size + style.gap * 2.))
         });
         let reveal_ratio = reveal
             .as_ref()
@@ -935,8 +934,8 @@ pub fn tab_folder_styled(
                     group.shadow(vec![tuck_shadow.clone()])
                 });
         }
+        let selected_sibling_bg = to_rgba(style.selected_face.mix(inactive_face_color, 0.45));
         let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
-        let mut pane_cursor = px(0.);
         for (pane_index, pane) in panes.into_iter().enumerate() {
             let pane_selected = selected && pane_index == active_pane;
             let pane_id = pane.id.clone();
@@ -963,9 +962,6 @@ pub fn tab_folder_styled(
                 0.
             };
             let pane_width = style.pane_width + pane_extra;
-            if pane_selected {
-                active_group_ear = Some((pane_cursor, px(pane_width)));
-            }
             let label_width = crate::theme::tab_group::pane_label_width(
                 pane_width,
                 &style,
@@ -981,7 +977,6 @@ pub fn tab_folder_styled(
             let scrolling =
                 pane_expanded && !prefs.reduced_motion && hover_started.is_some() && overflow > 0.;
             if pane_index > 0 {
-                pane_cursor += px(3.);
                 let separator = if selected {
                     selected_edge
                 } else {
@@ -1060,8 +1055,11 @@ pub fn tab_folder_styled(
                 .min_w_0()
                 .min_h(tab_height)
                 .px(padding_x)
-                .rounded_t(px(ear_radius))
-                .text_color(if selected { selected_ink } else { inactive_ink })
+                .text_color(if pane_selected {
+                    selected_ink
+                } else {
+                    inactive_ink
+                })
                 .when(pane_selected, |button| {
                     button
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1073,17 +1071,7 @@ pub fn tab_folder_styled(
                 })
                 .when(!pane_selected, |button| {
                     button
-                        .when(selected, |button| {
-                            button
-                                .bg(inactive_face)
-                                .border_t_1()
-                                .border_l_1()
-                                .border_r_1()
-                                .border_color(inactive_edge)
-                                .when(!prefs.high_contrast, |button| {
-                                    button.shadow(vec![tuck_shadow.clone()])
-                                })
-                        })
+                        .when(selected, |button| button.bg(selected_sibling_bg))
                         .hover(move |style| {
                             style
                                 .bg(inactive_hover_bg)
@@ -1125,7 +1113,6 @@ pub fn tab_folder_styled(
                 pane_button = attach_focus(pane_button, group_focus.clone());
             }
             pane_elements.push(pane_button.into_any_element());
-            pane_cursor += px(pane_width);
         }
         if let (Some(on_close), Some(width)) = (entry_on_close, close_reveal)
             && width > 0.5
@@ -1185,10 +1172,9 @@ pub fn tab_folder_styled(
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_end()
+                .justify_center()
                 .w(px(width))
                 .h_full()
-                .pr(px(style.gap))
                 .overflow_hidden()
                 .child(close_button);
             pane_elements.push(close_group.into_any_element());
@@ -1300,15 +1286,10 @@ pub fn tab_folder_styled(
         a: accent.a * 0.38,
         ..accent
     };
-    let active_hover_fill = if active_group_ear.is_some() {
-        active_pane_hover_bg
-    } else {
-        hover_bg
-    };
+    let active_hover_fill = hover_bg;
     FolderTabsElement {
         id: ElementId::from(folder_id),
         active: active_index,
-        active_ear_inset: active_group_ear,
         active_ear_hover,
         active_hover_fill,
         strip_tabs,
@@ -1465,7 +1446,6 @@ fn ear_fillet_polygons(
 struct FolderTabsElement {
     id: ElementId,
     active: usize,
-    active_ear_inset: Option<(Pixels, Pixels)>,
     active_ear_hover: Rc<Cell<bool>>,
     active_hover_fill: Rgba,
     strip_tabs: Vec<AnyElement>,
@@ -1687,14 +1667,6 @@ impl Element for FolderTabsElement {
             window.request_animation_frame();
         }
         let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
-            let bounds = if let Some((offset, width)) = self.active_ear_inset {
-                Bounds::new(
-                    bounds.origin + point(offset, px(0.)),
-                    size(width, bounds.size.height),
-                )
-            } else {
-                *bounds
-            };
             let shifted = Bounds::new(bounds.origin - point(scroll_offset, px(0.)), bounds.size);
             let left = shifted.left().max(tabs_viewport.left());
             let right = shifted.right().min(tabs_viewport.right());

@@ -401,33 +401,43 @@ impl Gallery {
             true,
             0.16,
         );
-        let len = self.tabs.len();
-        let can_close = len > 1;
         let weak = cx.weak_entity();
         let root_focus = self.focus.clone();
-        let close_for = |index: usize| -> Option<tab::TabCloseHandler> {
-            if !can_close {
+        let close_tab_for = |tab_id: usize| -> Option<tab::TabCloseHandler> {
+            if self.tabs.len() <= 1 {
                 return None;
             }
             let weak = weak.clone();
             let root_focus = root_focus.clone();
             Some(Box::new(move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    let current_len = this.tabs.len();
-                    if current_len <= 1 || index >= current_len {
-                        return;
+                    if super::close_gallery_tab(
+                        &mut this.tabs,
+                        &mut this.active_tab,
+                        &mut this.tab_active_pane,
+                        tab_id,
+                    ) {
+                        super::restore_focus_after_render(window, &root_focus);
+                        cx.notify();
                     }
-                    this.tabs.remove(index);
-                    if let Some(next) =
-                        meniscus_ui::core::patterns::neighbor_after_close(current_len, index)
-                    {
-                        this.active_tab = next;
-                    } else {
-                        this.active_tab = 0;
+                });
+            }))
+        };
+        let close_pane_for = |tab_id: usize, pane_id: String| -> Option<tab::TabCloseHandler> {
+            let weak = weak.clone();
+            let root_focus = root_focus.clone();
+            Some(Box::new(move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if super::close_gallery_pane(
+                        &mut this.tabs,
+                        &mut this.active_tab,
+                        &mut this.tab_active_pane,
+                        tab_id,
+                        &pane_id,
+                    ) {
+                        super::restore_focus_after_render(window, &root_focus);
+                        cx.notify();
                     }
-                    this.tab_active_pane = 0;
-                    super::restore_focus_after_render(window, &root_focus);
-                    cx.notify();
                 });
             }))
         };
@@ -441,63 +451,80 @@ impl Gallery {
             .tabs
             .iter()
             .enumerate()
-            .map(|(index, (_tab_id, title, _))| {
+            .map(|(index, tab)| {
+                let tab_id = tab.id;
+                let title = tab.title.clone();
                 let label_weak = weak.clone();
                 let on_select: tab::TabSelectHandler = Box::new(move |_, _, cx| {
                     let _ = label_weak.update(cx, |this, cx| {
-                        this.active_tab = index;
-                        this.tab_active_pane = 0;
-                        cx.notify();
+                        if let Some(position) = this.tabs.iter().position(|tab| tab.id == tab_id) {
+                            this.active_tab = position;
+                            this.tab_active_pane = 0;
+                            cx.notify();
+                        }
                     });
                 });
-                if index == 1 {
-                    let make_pane = |pane_id: &str,
-                                     label: String,
-                                     icon: icons::IconName,
-                                     pane_index: usize|
-                     -> tab::TabPane {
-                        let weak = weak.clone();
-                        let close_label = format!("Close {label}");
-                        tab::TabPane {
-                            id: pane_id.into(),
-                            label: label.into(),
-                            icon: Some(icon),
-                            on_select: Box::new(move |_, _, cx| {
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.active_tab = 1;
-                                    this.tab_active_pane = pane_index;
-                                    cx.notify();
-                                });
-                            }),
-                            on_close: close_for(1),
-                            close_label: close_label.into(),
-                        }
-                    };
+                let entry_id = format!("demo-tab-{}", tab.id);
+                if tab.panes.is_empty() {
                     tab::TabFolderEntry {
-                        id: "demo-tab-group".into(),
+                        id: entry_id.into(),
                         label: title.clone().into(),
                         content: tab::tab_label(title.clone()).into_any_element(),
                         on_select,
-                        on_close: close_for(1),
-                        close_label: "Close group".into(),
-                        panes: vec![
-                            make_pane("zsh", "Terminal".into(), icons::IconName::Monitor, 0),
-                            make_pane("build", "Build output".into(), icons::IconName::Activity, 1),
-                        ],
-                        active_pane: self.tab_active_pane,
+                        on_close: close_tab_for(tab_id),
+                        close_label: format!("Close {title}").into(),
+                        panes: Vec::new(),
+                        active_pane: 0,
                         reveal: Some(self.grouped_reveal.clone()),
                         on_reveal_change: Some(reveal_notify.clone()),
                     }
                 } else {
+                    let make_pane = |pane: &GalleryPane| -> tab::TabPane {
+                        let weak = weak.clone();
+                        let pane_id = pane.id.clone();
+                        let pane_id_for_select = pane_id.clone();
+                        let close_label = format!("Close {}", pane.label);
+                        tab::TabPane {
+                            id: pane.id.clone().into(),
+                            label: pane.label.clone().into(),
+                            icon: Some(pane.icon),
+                            on_select: Box::new(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    let Some(tab_position) =
+                                        this.tabs.iter().position(|tab| tab.id == tab_id)
+                                    else {
+                                        return;
+                                    };
+                                    let Some(pane_position) = this.tabs[tab_position]
+                                        .panes
+                                        .iter()
+                                        .position(|pane| pane.id == pane_id_for_select)
+                                    else {
+                                        return;
+                                    };
+                                    this.active_tab = tab_position;
+                                    this.tab_active_pane = pane_position;
+                                    cx.notify();
+                                });
+                            }),
+                            on_close: close_pane_for(tab_id, pane_id),
+                            close_label: close_label.into(),
+                        }
+                    };
+                    let active_pane = if self.active_tab == index {
+                        self.tab_active_pane.min(tab.panes.len() - 1)
+                    } else {
+                        0
+                    };
                     tab::TabFolderEntry {
-                        id: format!("demo-tab-{}", index).into(),
+                        id: entry_id.into(),
                         label: title.clone().into(),
                         content: tab::tab_label(title.clone()).into_any_element(),
                         on_select,
-                        on_close: close_for(index),
-                        close_label: format!("Close {title}").into(),
-                        panes: Vec::new(),
-                        active_pane: 0,
+                        on_close: close_tab_for(tab_id),
+                        close_label: "Close group".into(),
+                        panes: tab.panes.iter().map(make_pane).collect(),
+                        active_pane,
                         reveal: Some(self.grouped_reveal.clone()),
                         on_reveal_change: Some(reveal_notify.clone()),
                     }
@@ -514,25 +541,32 @@ impl Gallery {
             cx.listener(|this, _, _, cx| {
                 let id = this.next_tab_id;
                 this.next_tab_id += 1;
-                this.tabs
-                    .push((id, format!("Tab {}", id + 1), tab::TabPress::default()));
+                this.tabs.push(GalleryTab {
+                    id,
+                    title: format!("Tab {}", id + 1),
+                    panes: Vec::new(),
+                });
                 this.active_tab = this.tabs.len() - 1;
                 this.tab_active_pane = 0;
                 cx.notify();
             }),
         );
         let (_, ink, secondary) = materials::frost_palette(tokens);
-        let panel_title = if self.active_tab == 1 && self.tabs.len() > 1 {
-            match self.tab_active_pane {
-                0 => "Terminal — zsh".to_string(),
-                _ => "Build output".to_string(),
-            }
-        } else {
-            self.tabs
-                .get(self.active_tab)
-                .or_else(|| self.tabs.first())
-                .map_or_else(|| "No tabs".to_string(), |(_, title, _)| title.clone())
-        };
+        let panel_title = self
+            .tabs
+            .get(self.active_tab)
+            .or_else(|| self.tabs.first())
+            .map_or_else(
+                || "No tabs".to_string(),
+                |tab| {
+                    if tab.panes.is_empty() {
+                        tab.title.clone()
+                    } else {
+                        let pane_index = self.tab_active_pane.min(tab.panes.len() - 1);
+                        tab.panes[pane_index].label.clone()
+                    }
+                },
+            );
         let panel_body = div()
             .p_4()
             .flex()

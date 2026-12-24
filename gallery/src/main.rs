@@ -226,6 +226,18 @@ fn galaxy_backdrop(
     .size_full()
 }
 
+struct GalleryPane {
+    id: String,
+    label: String,
+    icon: icons::IconName,
+}
+
+struct GalleryTab {
+    id: usize,
+    title: String,
+    panes: Vec<GalleryPane>,
+}
+
 struct Gallery {
     demo: Demo,
     sample_input: Entity<text_input::InputState>,
@@ -236,7 +248,7 @@ struct Gallery {
     tokens: Tokens,
     pinned: bool,
     count: usize,
-    tabs: Vec<(usize, String, tab::TabPress)>,
+    tabs: Vec<GalleryTab>,
     active_tab: usize,
     tab_active_pane: usize,
     grouped_reveal: tab::GroupedTabReveal,
@@ -268,12 +280,97 @@ fn synthetic_wallpaper() -> std::sync::Arc<RenderImage> {
     std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
 }
 
-fn default_tabs() -> Vec<(usize, String, tab::TabPress)> {
+fn default_tabs() -> Vec<GalleryTab> {
     vec![
-        (0, "Overview".into(), tab::TabPress::default()),
-        (1, "Terminal — zsh".into(), tab::TabPress::default()),
-        (2, "Notes".into(), tab::TabPress::default()),
+        GalleryTab {
+            id: 0,
+            title: "Overview".into(),
+            panes: Vec::new(),
+        },
+        GalleryTab {
+            id: 1,
+            title: "Terminal — zsh".into(),
+            panes: vec![
+                GalleryPane {
+                    id: "zsh".into(),
+                    label: "Terminal".into(),
+                    icon: icons::IconName::Monitor,
+                },
+                GalleryPane {
+                    id: "build".into(),
+                    label: "Build output".into(),
+                    icon: icons::IconName::Activity,
+                },
+            ],
+        },
+        GalleryTab {
+            id: 2,
+            title: "Notes".into(),
+            panes: Vec::new(),
+        },
     ]
+}
+
+fn close_gallery_tab(
+    tabs: &mut Vec<GalleryTab>,
+    active_tab: &mut usize,
+    tab_active_pane: &mut usize,
+    tab_id: usize,
+) -> bool {
+    let current_len = tabs.len();
+    let Some(index) = tabs.iter().position(|tab| tab.id == tab_id) else {
+        return false;
+    };
+    if current_len <= 1 {
+        return false;
+    }
+    tabs.remove(index);
+    *active_tab =
+        meniscus_ui::core::patterns::neighbor_after_close(current_len, index).unwrap_or(0);
+    *tab_active_pane = 0;
+    true
+}
+
+fn close_gallery_pane(
+    tabs: &mut Vec<GalleryTab>,
+    active_tab: &mut usize,
+    tab_active_pane: &mut usize,
+    tab_id: usize,
+    pane_id: &str,
+) -> bool {
+    let Some(tab_index) = tabs.iter().position(|tab| tab.id == tab_id) else {
+        return false;
+    };
+    let Some(pane_index) = tabs[tab_index]
+        .panes
+        .iter()
+        .position(|pane| pane.id == pane_id)
+    else {
+        return false;
+    };
+    if tabs[tab_index].panes.len() <= 1 && tabs.len() <= 1 {
+        return false;
+    }
+    tabs[tab_index].panes.remove(pane_index);
+    if tabs[tab_index].panes.len() == 1 {
+        let remaining = tabs[tab_index].panes.remove(0);
+        tabs[tab_index].title = remaining.label;
+    } else if tabs[tab_index].panes.is_empty() {
+        let current_len = tabs.len();
+        if current_len <= 1 {
+            return false;
+        }
+        tabs.remove(tab_index);
+        *active_tab =
+            meniscus_ui::core::patterns::neighbor_after_close(current_len, tab_index).unwrap_or(0);
+        *tab_active_pane = 0;
+        return true;
+    }
+    let max_pane = tabs
+        .get(*active_tab)
+        .map_or(0, |tab| tab.panes.len().saturating_sub(1));
+    *tab_active_pane = (*tab_active_pane).min(max_pane);
+    true
 }
 
 fn row() -> Div {
@@ -535,4 +632,62 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{close_gallery_pane, close_gallery_tab, default_tabs};
+
+    #[test]
+    fn test_gallery_closing_overview_removes_only_overview() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (0, 0);
+        assert!(close_gallery_tab(&mut tabs, &mut active, &mut pane, 0));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!((active, pane), (0, 0));
+        assert!(!tabs[0].panes.is_empty(), "the group must keep its panes");
+    }
+
+    #[test]
+    fn test_gallery_closing_pane_keeps_group_and_converts_last_pane() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (1, 1);
+        assert!(close_gallery_pane(
+            &mut tabs,
+            &mut active,
+            &mut pane,
+            1,
+            "build"
+        ));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert!(tabs[1].panes.is_empty());
+        assert_eq!(tabs[1].title, "Terminal");
+        assert_eq!((active, pane), (1, 0));
+        assert!(!close_gallery_pane(
+            &mut tabs,
+            &mut active,
+            &mut pane,
+            1,
+            "missing"
+        ));
+    }
+
+    #[test]
+    fn test_gallery_closing_group_removes_only_group() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (1, 0);
+        assert!(close_gallery_tab(&mut tabs, &mut active, &mut pane, 1));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        assert_eq!((active, pane), (1, 0));
+        assert_eq!(tabs[1].title, "Notes");
+    }
 }
