@@ -18,9 +18,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point,
-    RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnyElement, Background, Bounds, BoxShadow, Corners, Div, IntoElement, PathBuilder, Pixels,
+    Point, RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 use crate::theme::depth::{self, Card};
@@ -130,19 +130,29 @@ pub fn radius(kind: MaterialType, tokens: &Tokens) -> f32 {
     }
 }
 
-/// Opaque paper for sustained reading or typing. Meniscus §2.2.
+/// Opaque River Slate card for sustained reading or typing. Meniscus §2.2.
 pub fn paper_card(tokens: &Tokens) -> Div {
     let paper = tokens.meniscus().paper;
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Paper, tokens);
+    let mut shadows = vec![
+        controls::shadow_layer(paper.shadow.key),
+        controls::shadow_layer(paper.shadow.contact),
+    ];
+    if !tokens.preferences().high_contrast {
+        shadows.push(BoxShadow {
+            color: to_rgba(tokens.river_slate.bevel).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+            inset: true,
+        });
+    }
     div()
         .bg(fill)
         .border_1()
-        .border_color(edge.unwrap_or_else(|| to_rgba(paper.edge)))
+        .border_color(edge.unwrap_or_else(|| to_rgba(tokens.river_slate.border)))
         .rounded(px(radius(MaterialType::Paper, tokens)))
-        .shadow(vec![
-            controls::shadow_layer(paper.shadow.key),
-            controls::shadow_layer(paper.shadow.contact),
-        ])
+        .shadow(shadows)
         .text_color(ink)
 }
 

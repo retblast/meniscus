@@ -73,6 +73,79 @@ impl SeaGlassMaterial {
     }
 }
 
+/// River Slate: the opaque mineral companion to sea glass for solid surfaces.
+///
+/// The presets are the light and dark bases before the active accent is
+/// lightly mixed in. Tabs and cards share the same stone so active sheets,
+/// inactive tabs and paper cards read as one material family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiverSlate {
+    /// Active primary solid surface face.
+    pub face: Color,
+
+    /// Crisp cool-slate border for active solids.
+    pub border: Color,
+
+    /// High-contrast slate ink on the active face.
+    pub ink: Color,
+
+    /// Subtle top-edge light bevel.
+    pub bevel: Color,
+
+    /// Recessed solid face for inactive folder tabs.
+    pub inactive_face: Color,
+
+    /// Muted slate ink on inactive tabs.
+    pub inactive_ink: Color,
+
+    /// Soft bottom inset tuck shadow for inactive tabs.
+    pub tuck: Color,
+}
+
+impl RiverSlate {
+    /// The light-mode River Slate preset.
+    pub const fn light() -> Self {
+        Self {
+            face: Color::from_rgb(0xE9, 0xEE, 0xF0),
+            border: Color::from_rgb(0xC5, 0xD1, 0xD8),
+            ink: Color::from_rgb(0x23, 0x2B, 0x30),
+            bevel: Color::new(0xFF, 0xFF, 0xFF, 0x99),
+            inactive_face: Color::from_rgb(0xDC, 0xE3, 0xE7),
+            inactive_ink: Color::from_rgb(0x4E, 0x5B, 0x64),
+            tuck: Color::new(0x1B, 0x26, 0x2C, 0x30),
+        }
+    }
+
+    /// The dark-mode River Slate preset.
+    pub const fn dark() -> Self {
+        Self {
+            face: Color::from_rgb(0x20, 0x26, 0x2B),
+            border: Color::from_rgb(0x32, 0x3D, 0x45),
+            ink: Color::from_rgb(0xE6, 0xEC, 0xEF),
+            bevel: Color::new(0xFF, 0xFF, 0xFF, 0x2E),
+            inactive_face: Color::from_rgb(0x18, 0x1D, 0x21),
+            inactive_ink: Color::from_rgb(0x9A, 0xA8, 0xB2),
+            tuck: Color::new(0x00, 0x00, 0x00, 0x66),
+        }
+    }
+
+    /// Resolve the preset for the active light or dark theme.
+    pub const fn for_dark(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+
+    /// Tint the stone faces lightly with the active accent while keeping the
+    /// borders, ink and bevel neutral slate.
+    pub fn with_accent(self, accent: Color) -> Self {
+        const ACCENT_MIX: f32 = 0.05;
+        Self {
+            face: self.face.mix(accent, ACCENT_MIX),
+            inactive_face: self.inactive_face.mix(accent, ACCENT_MIX),
+            ..self
+        }
+    }
+}
+
 /// Shape density for borders and corners.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Shape {
@@ -211,6 +284,9 @@ pub struct Tokens {
 
     /// Shared sea-glass optics for every translucent surface in the active theme.
     pub sea_glass: SeaGlassMaterial,
+
+    /// River Slate faces, borders, inks and bevels for opaque solid surfaces.
+    pub river_slate: RiverSlate,
     pub focus: FocusToken,
     pub selection: SelectionToken,
     pub fallbacks: Fallbacks,
@@ -468,7 +544,6 @@ impl Tokens {
         let Meniscus {
             colors,
             glass,
-            paper,
             frost,
             dark_frost,
             droplet,
@@ -621,6 +696,7 @@ impl Tokens {
             frost_tint.with_opacity(frost.see_through_opacity.min(frost_opacity))
         };
         let sea_glass = SeaGlassMaterial::for_dark(preferences.dark);
+        let river_slate = RiverSlate::for_dark(preferences.dark).with_accent(accent);
 
         Self {
             ambient: MaterialToken {
@@ -640,9 +716,9 @@ impl Tokens {
             paper: MaterialToken {
                 shape: Shape::Rounded,
                 radius: radii.container,
-                background: colors.paper,
-                border: Some(paper.edge),
-                text: colors.ink,
+                background: river_slate.face,
+                border: Some(river_slate.border),
+                text: river_slate.ink,
             },
             droplet: MaterialToken {
                 shape: Shape::Pill,
@@ -666,6 +742,7 @@ impl Tokens {
                 text: colors.ink_inverse,
             },
             sea_glass,
+            river_slate,
             focus: FocusToken {
                 color: focus_color,
                 ring: focus_color.with_opacity(controls.focus.opacity),
@@ -942,6 +1019,58 @@ mod tests {
     }
 
     #[test]
+    fn test_theme_tokens_river_slate_presets_and_contrast() -> Result<()> {
+        // -- Setup & Fixtures
+        let light = RiverSlate::light();
+        let dark = RiverSlate::dark();
+        let light_tokens = test_tokens();
+        let dark_tokens = Tokens::new(
+            Meniscus::default(),
+            Preferences {
+                dark: true,
+                ..supported()
+            },
+        );
+
+        // -- Check Light and dark presets
+        assert_eq!(light.face, Color::from_rgb(0xE9, 0xEE, 0xF0));
+        assert_eq!(light.border, Color::from_rgb(0xC5, 0xD1, 0xD8));
+        assert_eq!(light.ink, Color::from_rgb(0x23, 0x2B, 0x30));
+        assert_eq!(light.inactive_face, Color::from_rgb(0xDC, 0xE3, 0xE7));
+        assert_eq!(light.inactive_ink, Color::from_rgb(0x4E, 0x5B, 0x64));
+        assert_eq!(dark.face, Color::from_rgb(0x20, 0x26, 0x2B));
+        assert_eq!(dark.border, Color::from_rgb(0x32, 0x3D, 0x45));
+        assert_eq!(dark.ink, Color::from_rgb(0xE6, 0xEC, 0xEF));
+        assert_eq!(dark.inactive_face, Color::from_rgb(0x18, 0x1D, 0x21));
+        assert_eq!(dark.inactive_ink, Color::from_rgb(0x9A, 0xA8, 0xB2));
+        // A 4-6% accent mix keeps the stone close to the preset.
+        for (tokens, preset) in [(&light_tokens, light), (&dark_tokens, dark)] {
+            let face = tokens.river_slate.face;
+            let distance = (i16::from(face.red) - i16::from(preset.face.red)).abs()
+                + (i16::from(face.green) - i16::from(preset.face.green)).abs()
+                + (i16::from(face.blue) - i16::from(preset.face.blue)).abs();
+            assert!(distance > 0 && distance <= 40, "accent tint {face:?}");
+            assert_eq!(tokens.river_slate.border, preset.border);
+            assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
+            assert!(
+                tokens
+                    .river_slate
+                    .inactive_ink
+                    .contrast_ratio(tokens.river_slate.inactive_face)
+                    >= MIN_TEXT_CONTRAST
+            );
+        }
+        assert_eq!(light_tokens.paper.background, light_tokens.river_slate.face);
+        assert_eq!(light_tokens.paper.border, Some(light.border));
+        assert_eq!(light_tokens.paper.text, light.ink);
+        assert_eq!(dark_tokens.paper.background, dark_tokens.river_slate.face);
+        assert_eq!(dark_tokens.paper.border, Some(dark.border));
+        assert_eq!(dark_tokens.paper.text, dark.ink);
+
+        Ok(())
+    }
+
+    #[test]
     fn test_theme_tokens_over_lighter_backdrop_draws_thinner_tints() -> Result<()> {
         // -- Setup & Fixtures
         let tokens = test_tokens();
@@ -1158,7 +1287,8 @@ mod tests {
         assert_ne!(tokens.utility.background, base.utility.background);
         assert_ne!(tokens.frost.background, base.frost.background);
         assert_ne!(tokens.see_through, base.see_through);
-        assert_eq!(tokens.paper.background, base.paper.background);
+        assert_ne!(tokens.paper.background, base.paper.background);
+        assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
         assert_ne!(tokens.dark_frost.background, base.dark_frost.background);
         assert!(tokens.accent_ink.contrast_ratio(tokens.droplet.background) >= MIN_TEXT_CONTRAST);
         assert!(tokens.accent_ink.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
@@ -1203,7 +1333,7 @@ mod tests {
         assert_eq!(tokens.colors.ink_glass, Color::from_rgb(0x4B, 0x50, 0x52));
         assert_eq!(tokens.ambient.text, tokens.text.glass);
         assert_eq!(tokens.frost.text, Color::from_rgb(0x2E, 0x34, 0x36));
-        assert_eq!(tokens.paper.border, Some(Color::new(0, 0, 0, 20)));
+        assert_eq!(tokens.paper.border, Some(Color::from_rgb(0xC5, 0xD1, 0xD8)));
         assert_eq!(
             tokens.droplet.border,
             Some(Color::new(0x1A, 0x5F, 0xB4, 31))

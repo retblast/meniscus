@@ -99,14 +99,15 @@ impl Default for TabStyle {
     fn default() -> Self {
         let meniscus = super::Meniscus::default();
         let paper = meniscus.paper;
+        let slate = super::RiverSlate::light().with_accent(meniscus.colors.accent);
         Self {
-            selected_face: meniscus.colors.paper,
-            selected_ink: meniscus.colors.accent_ink,
-            inactive_face: Color::new(0, 0, 0, 0),
-            inactive_ink: meniscus.colors.ink,
-            selected_edge: paper.edge,
-            panel_edge: paper.edge,
-            inactive_edge: Color::new(0, 0, 0, 0),
+            selected_face: slate.face,
+            selected_ink: slate.ink,
+            inactive_face: slate.inactive_face,
+            inactive_ink: slate.inactive_ink,
+            selected_edge: slate.border,
+            panel_edge: slate.border,
+            inactive_edge: slate.border,
             shadow: Some(paper.shadow),
             ear_radius: meniscus.radii.button,
             panel_radius: meniscus.radii.container,
@@ -125,23 +126,24 @@ impl Default for TabStyle {
 }
 
 impl TabStyle {
-    /// Resolve the default tab style from a token snapshot.
+    /// Resolve the default River Slate tab style from a token snapshot.
     pub fn from_tokens(tokens: &Tokens) -> Self {
         let meniscus = tokens.meniscus();
         let high_contrast = tokens.preferences().high_contrast;
+        let slate = tokens.river_slate;
         let edge = if high_contrast {
             tokens.fallbacks.edge
         } else {
-            tokens.paper.border.unwrap_or(meniscus.paper.edge)
+            slate.border
         };
         Self {
-            selected_face: tokens.paper.background,
-            selected_ink: tokens.accent_ink,
-            inactive_face: Color::new(0, 0, 0, 0),
-            inactive_ink: tokens.colors.ink,
+            selected_face: slate.face,
+            selected_ink: slate.ink,
+            inactive_face: slate.inactive_face,
+            inactive_ink: slate.inactive_ink,
             selected_edge: edge,
             panel_edge: edge,
-            inactive_edge: Color::new(0, 0, 0, 0),
+            inactive_edge: edge,
             shadow: (!high_contrast).then_some(meniscus.paper.shadow),
             ear_radius: tokens.radii.button,
             panel_radius: tokens.radii.container,
@@ -386,16 +388,33 @@ pub fn tab_item_styled(
     let (_, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
 
-    let surface_tag = if selected && style.selected_face.alpha == 255 {
+    let river_slate = tokens.river_slate;
+    let opaque_face = if selected {
+        style.selected_face.alpha == 255
+    } else {
+        style.inactive_face.alpha == 255
+    };
+    let surface_tag = if opaque_face {
         SurfaceTag::Paper
     } else {
         SurfaceTag::Frost
     };
     let selected_bg = to_rgba(style.selected_face);
     let accent = to_rgba(tokens.accent);
-    let hover_bg = Rgba {
-        a: accent.a * 0.14,
-        ..accent
+    let hover_bg = if style.inactive_face.alpha > 0 {
+        to_rgba(style.inactive_face.mix(style.selected_face, 0.35))
+    } else {
+        Rgba {
+            a: accent.a * 0.14,
+            ..accent
+        }
+    };
+    let bevel_shadow = BoxShadow {
+        color: to_rgba(river_slate.bevel).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(1.),
+        spread_radius: px(0.),
+        inset: true,
     };
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -419,6 +438,7 @@ pub fn tab_item_styled(
             tab.bg(selected_bg)
                 .text_color(selected_ink)
                 .font_weight(FontWeight::SEMIBOLD)
+                .when(!prefs.high_contrast, |tab| tab.shadow(vec![bevel_shadow]))
         })
         .when(!selected, |tab| {
             tab.text_color(inactive_ink)
@@ -583,24 +603,15 @@ pub fn tab_folder_styled(
     let close_radius = style.close_radius;
     let selected_ink = to_rgba(style.selected_ink);
     let accent = to_rgba(tokens.accent);
+    let river_slate = tokens.river_slate;
+    let inactive_face_color = if style.inactive_face.alpha > 0 {
+        style.inactive_face
+    } else {
+        river_slate.inactive_face
+    };
+    let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
     let hover_bg = Rgba {
         a: accent.a * 0.14,
-        ..accent
-    };
-    let group_hover_inactive_bg = Rgba {
-        a: accent.a * 0.12,
-        ..accent
-    };
-    let inactive_tab_bg = Rgba {
-        a: accent.a * 0.05625,
-        ..accent
-    };
-    let group_inactive_bg = Rgba {
-        a: accent.a * 0.09375,
-        ..accent
-    };
-    let grouped_pane_inactive_bg = Rgba {
-        a: accent.a * 0.125,
         ..accent
     };
     let active_pane_hover_bg = Rgba {
@@ -608,9 +619,27 @@ pub fn tab_folder_styled(
         ..accent
     };
     let inactive_ink = to_rgba(style.inactive_ink);
-    let inactive_face = to_rgba(style.inactive_face);
+    let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
     let selected_edge = to_rgba(style.selected_edge);
+    let tuck_shadow = BoxShadow {
+        color: to_rgba(river_slate.tuck).into(),
+        offset: point(px(0.), px(-3.)),
+        blur_radius: px(6.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let bevel_color = if style.selected_face.luminance() < 0.35 {
+        Color::new(
+            river_slate.bevel.red,
+            river_slate.bevel.green,
+            river_slate.bevel.blue,
+            (u16::from(river_slate.bevel.alpha) / 3).max(1) as u8,
+        )
+    } else {
+        river_slate.bevel
+    };
+    let top_bevel = to_rgba(bevel_color);
     let padding_x = px(style.padding);
     let tab_gap = px(style.gap);
     let tab_height = px(style.height);
@@ -756,19 +785,17 @@ pub fn tab_folder_styled(
                 })
                 .when(!selected, |tab| {
                     tab.text_color(inactive_ink)
-                        .when(style.inactive_face.alpha > 0, |tab| {
-                            tab.bg(inactive_face)
-                                .border_t_1()
-                                .border_l_1()
-                                .border_r_1()
-                                .border_color(inactive_edge)
-                        })
-                        .when(style.inactive_face.alpha == 0, |tab| {
-                            tab.bg(inactive_tab_bg)
+                        .bg(inactive_face)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(inactive_edge)
+                        .when(!prefs.high_contrast, |tab| {
+                            tab.shadow(vec![tuck_shadow.clone()])
                         })
                         .hover(move |style| {
                             style
-                                .bg(hover_bg)
+                                .bg(inactive_hover_bg)
                                 .text_color(selected_ink)
                                 .text_bg(crate::theme::pebble::HOVER_MARK)
                         })
@@ -900,7 +927,7 @@ pub fn tab_folder_styled(
         } else {
             group = group.hover(move |style| {
                 style
-                    .bg(group_hover_inactive_bg)
+                    .bg(inactive_hover_bg)
                     .text_bg(crate::theme::pebble::HOVER_MARK)
             });
         }
@@ -911,16 +938,15 @@ pub fn tab_folder_styled(
             group = group.child(hover_probe(right_edge_hover.clone()));
         }
         if !selected {
-            if inactive_face.a > 0. {
-                group = group
-                    .bg(inactive_face)
-                    .border_t_1()
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(inactive_edge);
-            } else {
-                group = group.bg(group_inactive_bg);
-            }
+            group = group
+                .bg(inactive_face)
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(inactive_edge)
+                .when(!prefs.high_contrast, |group| {
+                    group.shadow(vec![tuck_shadow.clone()])
+                });
         }
         let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
         let mut pane_cursor = px(0.);
@@ -1053,10 +1079,20 @@ pub fn tab_folder_styled(
                 })
                 .when(!pane_selected, |button| {
                     button
-                        .when(selected, |button| button.bg(grouped_pane_inactive_bg))
+                        .when(selected, |button| {
+                            button
+                                .bg(inactive_face)
+                                .border_t_1()
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(inactive_edge)
+                                .when(!prefs.high_contrast, |button| {
+                                    button.shadow(vec![tuck_shadow.clone()])
+                                })
+                        })
                         .hover(move |style| {
                             style
-                                .bg(hover_bg)
+                                .bg(inactive_hover_bg)
                                 .text_color(selected_ink)
                                 .text_bg(crate::theme::pebble::HOVER_MARK)
                         })
@@ -1264,6 +1300,7 @@ pub fn tab_folder_styled(
         panel_radius,
         foot_radius,
         paper_bg,
+        top_bevel,
         paper_edge,
         key_shadow: style.shadow.map(|shadow| shadow_layer(shadow.key)),
         contact_shadow: style.shadow.map(|shadow| shadow_layer(shadow.contact)),
@@ -1504,6 +1541,7 @@ struct FolderTabsElement {
     panel_radius: f32,
     foot_radius: f32,
     paper_bg: Rgba,
+    top_bevel: Rgba,
     paper_edge: Rgba,
     key_shadow: Option<BoxShadow>,
     contact_shadow: Option<BoxShadow>,
@@ -1844,6 +1882,7 @@ impl Element for FolderTabsElement {
         let surface_tag = self.surface_tag;
         let focus_width = self.focus_width;
         let focus_color = self.focus_color;
+        let top_bevel = self.top_bevel;
         self.sheet_focus.set(false);
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
@@ -1923,6 +1962,15 @@ impl Element for FolderTabsElement {
             if let Ok(path) = fill_path.build() {
                 window.paint_path(path, self.paper_bg);
             }
+            paint_sheet_top_bevel(
+                window,
+                panel_bounds,
+                ear_bounds,
+                self.ear_radius,
+                self.panel_radius,
+                top_bevel,
+                self.high_contrast,
+            );
 
             let inset_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, 0.5)
                 .into_iter()
@@ -1998,17 +2046,12 @@ impl Element for FolderTabsElement {
                 sheet_bounds.bottom_right() + padding,
             );
             let press_ear = press_starts_in_ear(active_tab_bounds, visual.origin);
-            let face = if press_ear {
-                ear_bounds.unwrap_or(panel_bounds)
-            } else {
-                panel_bounds
-            };
             let transform = if press_ear {
-                visual.transform_tab_ear(face, tokens_depth)
+                visual.transform_tab_ear(panel_bounds, tokens_depth)
             } else {
-                visual.transform(face, tokens_depth, 1.0)
+                visual.transform(panel_bounds, tokens_depth, 1.0)
             };
-            window.paint_projective_layer(source, face.center(), transform, |window| {
+            window.paint_projective_layer(source, panel_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
         } else {
@@ -2021,6 +2064,51 @@ impl Element for FolderTabsElement {
             prepaint.max_scroll,
             self.fade_color,
         );
+    }
+}
+
+fn paint_sheet_top_bevel(
+    window: &mut Window,
+    panel: Bounds<Pixels>,
+    ear: Option<Bounds<Pixels>>,
+    ear_radius: f32,
+    panel_radius: f32,
+    color: Rgba,
+    high_contrast: bool,
+) {
+    if high_contrast || color.a <= 0. {
+        return;
+    }
+    let mut path = PathBuilder::stroke(px(1.));
+    let mut drew = false;
+    let mut add_line = |x1: Pixels, x2: Pixels, y: Pixels| {
+        if x2 > x1 {
+            path.move_to(point(x1, y));
+            path.line_to(point(x2, y));
+            drew = true;
+        }
+    };
+    if let Some(ear) = ear {
+        let top = ear.top() + px(0.5);
+        let inset = px(ear_radius).min(ear.size.width / 2.);
+        add_line(ear.left() + inset, ear.right() - inset, top);
+        let panel_top = panel.top() + px(0.5);
+        let panel_inset = px(panel_radius).min(panel.size.width / 2.);
+        let left_end = ear.left() - px(6.);
+        if left_end > panel.left() + panel_inset {
+            add_line(panel.left() + panel_inset, left_end, panel_top);
+        }
+        let right_start = ear.right() + px(6.);
+        if panel.right() - panel_inset > right_start {
+            add_line(right_start, panel.right() - panel_inset, panel_top);
+        }
+    } else {
+        let top = panel.top() + px(0.5);
+        let inset = px(panel_radius).min(panel.size.width / 2.);
+        add_line(panel.left() + inset, panel.right() - inset, top);
+    }
+    if drew && let Ok(path) = path.build() {
+        window.paint_path(path, color);
     }
 }
 
@@ -2286,8 +2374,13 @@ mod tests {
     fn test_tab_style_from_tokens_and_dark_terminal_customization() {
         let tokens = Tokens::default();
         let default_style = TabStyle::from_tokens(&tokens);
-        assert_eq!(default_style.selected_face, tokens.paper.background);
-        assert_eq!(default_style.selected_ink, tokens.accent_ink);
+        assert_eq!(default_style.selected_face, tokens.river_slate.face);
+        assert_eq!(default_style.selected_ink, tokens.river_slate.ink);
+        assert_eq!(
+            default_style.inactive_face,
+            tokens.river_slate.inactive_face
+        );
+        assert_eq!(default_style.inactive_ink, tokens.river_slate.inactive_ink);
         assert_eq!(default_style.ear_radius, tokens.radii.button);
         assert_eq!(default_style.panel_radius, tokens.radii.container);
         assert_eq!(default_style.pane_width, 112.);
