@@ -2,8 +2,8 @@
 //! Reference: docs/design-guide.md, docs/mocks/tactile-pebble.html.
 //! The stable outer hit area contains the projected face and its contents.
 use super::controls::{
-    FOCUS_MARK, HoverFade, Pressure, block_panel_press, button_press, focus_ring,
-    paint_outer_drop_shadows, press_position, projected_content, toggled,
+    FOCUS_MARK, HoverFade, Pressure, block_panel_press, button_press, focus_ring, press_position,
+    projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::{
@@ -324,12 +324,12 @@ impl Face {
         for shadow in &mut shadows {
             shadow.color.a *= opacity;
         }
-        paint_outer_drop_shadows(window, bounds, corner, &shadows);
         let has_fill = self.top.a > 0. || self.bottom.a > 0.;
         let w = f32::from(bounds.size.width);
         let h = f32::from(bounds.size.height);
         let geometry = w.min(h);
         if has_fill {
+            window.paint_drop_shadows(bounds, corner, &shadows);
             let fill = linear_gradient(
                 180.,
                 linear_color_stop(fade(self.top), 0.),
@@ -608,8 +608,7 @@ pub(crate) fn face_layer(
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
             if let Some(fill) = fill {
                 if !solid_fallback {
-                    paint_outer_drop_shadows(
-                        window,
+                    window.paint_drop_shadows(
                         bounds,
                         Corners::all(corner),
                         &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
