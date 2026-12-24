@@ -285,6 +285,13 @@ pub struct TabFolderEntry {
     pub on_reveal_change: Option<GroupedNotifyHandler>,
 }
 
+fn press_starts_in_ear(
+    active_tab_bounds: Option<Bounds<Pixels>>,
+    origin: gpui::Point<Pixels>,
+) -> bool {
+    active_tab_bounds.is_some_and(|tab| tab.contains(&origin))
+}
+
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
 pub fn panel_press_params(tokens: &Tokens) -> (f32, f32) {
     let depth = tokens.controls.lighting.panel_press_offset;
@@ -609,7 +616,6 @@ pub fn tab_folder_styled(
     let tab_height = px(style.height);
     let shared_pressure = Pressure::projective(tokens);
     let shared_press = Rc::new(Cell::new(PressVisual::default()));
-    let press_ear = Rc::new(Cell::new(false));
     let sheet_focus = Rc::new(Cell::new(false));
     let active_index = if entries.is_empty() {
         0
@@ -798,14 +804,9 @@ pub fn tab_folder_styled(
                 if index + 1 == entry_count {
                     tab = tab.child(hover_probe(right_edge_hover.clone()));
                 }
-                let press_in_ear = press_ear.clone();
                 tab = shared_pressure
-                    .track_where(tab, false, move |_, _, cx| {
-                        let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
-                        if accepts {
-                            press_in_ear.set(true);
-                        }
-                        accepts
+                    .track_where(tab, false, |_, _, cx| {
+                        !cx.default_global::<ButtonLightFocus>().control_down
                     })
                     .child(label);
                 if let Some(on_close) = entry_on_close {
@@ -1128,13 +1129,8 @@ pub fn tab_folder_styled(
             pane_elements.push(close_group.into_any_element());
         }
         if selected {
-            let press_in_ear = press_ear.clone();
-            group = shared_pressure.track_where(group, false, move |_, _, cx| {
-                let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
-                if accepts {
-                    press_in_ear.set(true);
-                }
-                accepts
+            group = shared_pressure.track_where(group, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
             });
             for pane in pane_elements {
                 group = group.child(pane);
@@ -1216,14 +1212,9 @@ pub fn tab_folder_styled(
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         });
-    let press_in_panel = press_ear.clone();
     let panel = shared_pressure
-        .track_where(panel_div, false, move |_, _, cx| {
-            let accepts = !cx.default_global::<ButtonLightFocus>().control_down;
-            if accepts {
-                press_in_panel.set(false);
-            }
-            accepts
+        .track_where(panel_div, false, |_, _, cx| {
+            !cx.default_global::<ButtonLightFocus>().control_down
         })
         .child(panel_content)
         .into_any_element();
@@ -1264,7 +1255,6 @@ pub fn tab_folder_styled(
         panel,
         shade,
         press: shared_press,
-        press_ear,
         sheet_focus,
         tokens_depth: tokens.controls.lighting.press_offset,
         padding: project_panel_padding(tokens),
@@ -1505,7 +1495,6 @@ struct FolderTabsElement {
     panel: AnyElement,
     shade: AnyElement,
     press: Rc<Cell<PressVisual>>,
-    press_ear: Rc<Cell<bool>>,
     sheet_focus: Rc<Cell<bool>>,
     tokens_depth: f32,
     padding: Pixels,
@@ -1546,6 +1535,7 @@ struct FolderScrollState {
 
 struct FolderTabsPrepaint {
     active_ear_bounds: Option<Bounds<Pixels>>,
+    active_tab_bounds: Option<Bounds<Pixels>>,
     panel_bounds: Bounds<Pixels>,
     tabs_viewport: Bounds<Pixels>,
     scroll: Rc<std::cell::RefCell<FolderScrollState>>,
@@ -1716,6 +1706,9 @@ impl Element for FolderTabsElement {
         if scroll_animating {
             window.request_animation_frame();
         }
+        let active_tab_bounds = tab_bounds
+            .get(self.active)
+            .map(|bounds| Bounds::new(bounds.origin - point(scroll_offset, px(0.)), bounds.size));
         let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
             let bounds = if let Some((offset, width)) = self.active_ear_inset {
                 Bounds::new(
@@ -1757,6 +1750,7 @@ impl Element for FolderTabsElement {
 
         FolderTabsPrepaint {
             active_ear_bounds,
+            active_tab_bounds,
             panel_bounds,
             tabs_viewport,
             scroll,
@@ -1839,6 +1833,7 @@ impl Element for FolderTabsElement {
 
         let panel_bounds = prepaint.panel_bounds;
         let ear_bounds = prepaint.active_ear_bounds;
+        let active_tab_bounds = prepaint.active_tab_bounds;
         let sheet_bounds = ear_bounds.map_or(panel_bounds, |ear| ear.union(&panel_bounds));
         let visual = self.press.get();
         let reduced_motion = self.reduced_motion;
@@ -2002,12 +1997,13 @@ impl Element for FolderTabsElement {
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let face = if self.press_ear.get() {
+            let press_ear = press_starts_in_ear(active_tab_bounds, visual.origin);
+            let face = if press_ear {
                 ear_bounds.unwrap_or(panel_bounds)
             } else {
                 panel_bounds
             };
-            let transform = if self.press_ear.get() {
+            let transform = if press_ear {
                 visual.transform_tab_ear(face, tokens_depth)
             } else {
                 visual.transform(face, tokens_depth, 1.0)
@@ -2321,6 +2317,18 @@ mod tests {
         let press = TabPress::default();
         assert_eq!(press.visual().amount, 0.);
         Ok(())
+    }
+
+    #[test]
+    fn test_tab_press_origin_uses_active_tab_bounds_for_the_ear() {
+        let tab = Bounds::new(point(px(20.), px(20.)), size(px(100.), px(30.)));
+        let panel = Bounds::new(point(px(20.), px(50.)), size(px(460.), px(58.)));
+        // A top-right press on the leftmost tab stays on the ear, not the
+        // much wider panel beneath it.
+        assert!(press_starts_in_ear(Some(tab), point(px(118.), px(23.))));
+        assert!(!press_starts_in_ear(Some(tab), point(px(118.), px(60.))));
+        assert!(!press_starts_in_ear(None, point(px(118.), px(23.))));
+        assert!(panel.contains(&point(px(118.), px(60.))));
     }
 
     #[test]
