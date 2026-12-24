@@ -7,7 +7,7 @@ use super::controls::{
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
 use super::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_veil, soft_light_alpha, soft_light_reach,
+    sea_glass_edge, sea_glass_fill, sea_glass_veil_for, soft_light_alpha, soft_light_reach,
 };
 use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
@@ -166,7 +166,7 @@ pub(crate) fn paint_fill_texture(
         Corners::all(corner),
         &soft_edge_shadows(top, material, geometry),
     );
-    let veil = sea_glass_veil(material);
+    let veil = sea_glass_veil_for(fill, material);
     if veil > 0. {
         paint_soft_light(
             window,
@@ -196,18 +196,86 @@ pub(crate) fn paint_fill_texture(
     }
 }
 
+/// Paint a bright sea-glass bead for a knob or thumb. Keeps a high-opacity
+/// body so the track cannot bleed through, then adds the shared soft inset
+/// edge absorption and specular sheen.
+pub(crate) fn paint_bead_texture(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    light: [f32; 2],
+    material: &SeaGlassMaterial,
+    solid_fallback: bool,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    if solid_fallback {
+        window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+        return;
+    }
+    let body = Rgba {
+        a: fill.a.max(0.94),
+        ..fill
+    };
+    let top = blend_toward(
+        body,
+        Rgba {
+            a: body.a,
+            ..rgb(0xffffff)
+        },
+        0.04,
+    );
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(body, 0.),
+        linear_color_stop(top, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let geometry = w.min(h);
+    let edge_base = Rgba {
+        a: material.edge_absorption.clamp(0., 1.),
+        ..body
+    };
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &soft_edge_shadows(edge_base, material, geometry),
+    );
+    let highlight = soft_light_alpha(material);
+    if highlight > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+}
+
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
     pub(super) shadows: Vec<BoxShadow>,
     pub(super) highlight: f32,
     material: SeaGlassMaterial,
+    edge_tint: Rgba,
 }
 
 pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
     use ControlState::*;
     let accent = to_rgba(tokens.accent);
     let material = tokens.sea_glass;
+    let edge_tint = tint(to_rgba(tokens.utility.background), accent, 0.14);
     let (base, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Hovered | Focused => (
@@ -234,6 +302,7 @@ pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
         shadows,
         highlight,
         material,
+        edge_tint,
     })
 }
 
@@ -273,7 +342,7 @@ impl Face {
             // reveals the tumbled-glass edge on hover and press.
             let edge_base = Rgba {
                 a: self.material.edge_absorption.clamp(0.0, 1.0),
-                ..rgb(0xffffff)
+                ..self.edge_tint
             };
             let mut edge_shadows = soft_edge_shadows(edge_base, &self.material, geometry);
             for shadow in &mut edge_shadows {

@@ -25,7 +25,9 @@ use gpui::{
 
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
-use crate::theme::optics::{sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil};
+use crate::theme::optics::{
+    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for,
+};
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{
     Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls,
@@ -280,6 +282,44 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
         .child(content)
 }
 
+/// Paint a rounded sea-glass interior with soft inset edge absorption and a
+/// dark-aware frosted veil.
+fn paint_sea_glass_rounded(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    material: &SeaGlassMaterial,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    let center = sea_glass_fill(fill, 0.0, material);
+    window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &super::pebble::soft_edge_shadows(center, material, w.min(h)),
+    );
+    let veil = sea_glass_veil_for(fill, material);
+    if veil > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            [0.5, 0.4],
+            [w * 0.72, h * 0.85],
+            Rgba {
+                a: veil,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+}
+
 /// Paint a rounded sea-glass surface: interior density from transmittance,
 /// inset Beer-Lambert edge absorption, backlight lift and a subtle frosted
 /// veil. Solid fallbacks and high contrast keep the plain flattened fill.
@@ -293,37 +333,12 @@ pub(crate) fn sea_glass_surface_layer(
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
             if !translucent {
+                let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
                 window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
                 return;
             }
-            let center = sea_glass_fill(fill, 0.0, &material);
-            window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
-            if w <= 0. || h <= 0. {
-                return;
-            }
-            window.paint_inset_shadows(
-                bounds,
-                Corners::all(corner),
-                &super::pebble::soft_edge_shadows(center, &material, w.min(h)),
-            );
-            let veil = sea_glass_veil(&material);
-            if veil > 0. {
-                paint_soft_light(
-                    window,
-                    bounds,
-                    f32::from(corner),
-                    [0.5, 0.4],
-                    [w * 0.72, h * 0.85],
-                    Rgba {
-                        a: veil,
-                        ..to_rgba(Color::white())
-                    },
-                );
-            }
+            paint_sea_glass_rounded(window, bounds, radius, fill, &material);
         },
     )
     .absolute()
@@ -1051,7 +1066,7 @@ fn paint_tint(
     if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
         window.paint_path(path, center);
     }
-    let veil = sea_glass_veil(material);
+    let veil = sea_glass_veil_for(tint, material);
     if veil > 0.
         && let Ok(path) = outline_path(origin, outline, PathBuilder::fill())
     {
@@ -1086,9 +1101,20 @@ fn paint_tint(
         0.0
     };
     if band > 0. && overlay > 0. {
-        let inset = depth::inset(outline, band * 0.5);
-        if let Ok(path) = outline_path(origin, &inset, PathBuilder::stroke(px(band))) {
-            window.paint_path(path, Rgba { a: overlay, ..edge });
+        const STEPS: usize = 4;
+        const ALPHA: [f32; STEPS] = [0.90, 0.62, 0.38, 0.16];
+        let stroke = band / STEPS as f32 * 1.08;
+        for (step, alpha) in ALPHA.into_iter().enumerate() {
+            let inset = depth::inset(outline, band * (step as f32 + 0.5) / STEPS as f32);
+            if let Ok(path) = outline_path(origin, &inset, PathBuilder::stroke(px(stroke))) {
+                window.paint_path(
+                    path,
+                    Rgba {
+                        a: overlay * alpha,
+                        ..edge
+                    },
+                );
+            }
         }
     }
 }
@@ -1130,22 +1156,26 @@ pub fn rimmed(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    let card = Card {
-                        left: 0.,
-                        top: 0.,
-                        width: f32::from(bounds.size.width),
-                        height: f32::from(bounds.size.height),
-                        radius,
-                        pointer: None,
-                    };
-                    paint_tint(
-                        window,
-                        bounds.origin,
-                        &card.outline(),
-                        fill,
-                        edge_band,
-                        material.as_ref(),
-                    );
+                    if let Some(material) = material {
+                        paint_sea_glass_rounded(window, bounds, radius, fill, &material);
+                    } else {
+                        let card = Card {
+                            left: 0.,
+                            top: 0.,
+                            width: f32::from(bounds.size.width),
+                            height: f32::from(bounds.size.height),
+                            radius,
+                            pointer: None,
+                        };
+                        paint_tint(
+                            window,
+                            bounds.origin,
+                            &card.outline(),
+                            fill,
+                            edge_band,
+                            None,
+                        );
+                    }
                 },
             )
             .absolute()

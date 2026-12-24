@@ -1043,7 +1043,7 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     let knob_layer = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            crate::theme::pebble::paint_fill_texture(
+            crate::theme::pebble::paint_bead_texture(
                 window,
                 bounds,
                 knob_radius,
@@ -1847,7 +1847,7 @@ impl Pressure {
                         ..thumb.resting
                     };
                     window.paint_drop_shadows(bounds, corner, &[shadow]);
-                    crate::theme::pebble::paint_fill_texture(
+                    crate::theme::pebble::paint_bead_texture(
                         window,
                         bounds,
                         radius,

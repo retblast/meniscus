@@ -82,6 +82,14 @@ pub fn sea_glass_veil(material: &SeaGlassMaterial) -> f32 {
     (material.scattering * material.backlight_intensity * 0.10).clamp(0.0, 1.0)
 }
 
+/// Scale the white frosted veil down on dark glass so dark frost stays dark.
+/// Luminance below 0.15 skips the veil; light surfaces keep the full amount.
+pub fn sea_glass_veil_for(base: Rgba, material: &SeaGlassMaterial) -> f32 {
+    let luminance = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
+    let light = ((luminance - 0.15) / 0.50).clamp(0.0, 1.0);
+    sea_glass_veil(material) * light
+}
+
 /// Inset absorption band in px, scaled by the material's rim thickness and
 /// the surface geometry.
 pub fn sea_glass_rim_band(material: &SeaGlassMaterial, geometry: f32) -> f32 {
@@ -163,6 +171,25 @@ mod tests {
             assert_eq!(edge.b, edge.b.max(edge.r).max(edge.g));
             assert!(edge.a > base.a, "absorption adds optical depth");
         }
+    }
+
+    #[test]
+    fn test_sea_glass_veil_scales_down_on_dark_glass() {
+        let material = SeaGlassMaterial::light();
+        let light = Rgba {
+            r: 0.96,
+            g: 0.97,
+            b: 0.98,
+            a: 0.8,
+        };
+        let dark = Rgba {
+            r: 0.08,
+            g: 0.10,
+            b: 0.12,
+            a: 0.8,
+        };
+        assert!((sea_glass_veil_for(light, &material) - sea_glass_veil(&material)).abs() < 1e-6);
+        assert_eq!(sea_glass_veil_for(dark, &material), 0.0);
     }
 
     #[test]
