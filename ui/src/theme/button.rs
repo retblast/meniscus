@@ -81,9 +81,10 @@ pub fn button(
     pebble::button(id, aria_label, content, selected, enabled, tokens, on_click)
 }
 
-/// Square icon button sharing the same Meniscus sea-glass styling and physics as [`button`].
+/// Circular 1:1 icon button sharing the same Meniscus sea-glass styling and physics as [`button`].
 ///
-/// The square uses the compact rounded-rectangle pebble shape.
+/// Use this Pebble for single-element actions such as play/pause, tray icons
+/// and workspace numbers.
 pub fn icon_button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -102,7 +103,7 @@ pub fn icon_button(
         .justify_center()
         .overflow_hidden()
         .child(icon);
-    let style = Style::default().with_shape(Shape::Chip);
+    let style = Style::default().with_shape(Shape::Circle);
     let control = pebble::control_with_face(
         id,
         aria_label,
@@ -270,15 +271,12 @@ mod tests {
     }
 
     #[test]
-    fn test_button_icon_uses_compact_chip_shape()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn test_button_icon_uses_circle_shape() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let tokens = Tokens::default();
+        assert_eq!(Shape::Circle.radius(&tokens), tokens.controls.target / 2.);
         assert_eq!(
-            Style::default()
-                .with_shape(Shape::Chip)
-                .shape
-                .radius(&tokens),
-            tokens.radii.chip
+            Style::default().with_shape(Shape::Circle).shape,
+            Shape::Circle
         );
         Ok(())
     }

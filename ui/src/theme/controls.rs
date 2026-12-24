@@ -750,7 +750,7 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
                     let mut spring = state.unwrap_or_else(|| LiquidSpring::new(0., now));
                     let dt = now.duration_since(spring.last_tick).as_secs_f32();
                     spring.last_tick = now;
-                    let visual = spring.step(if on { 1. } else { 0. }, dt, reduced_motion);
+                    let visual = spring.step_hard(if on { 1. } else { 0. }, dt, reduced_motion);
                     if !visual.settled {
                         window.request_animation_frame();
                     }
@@ -932,14 +932,13 @@ impl SegmentedGroup<'_> {
     }
 }
 
-/// A slider: a pill track and a droplet thumb. §3, §7
+/// A fluid slider: a pill track and a droplet thumb. §3, §7
 ///
 /// `value` is the value from 0 to 100, or `None` when the control cannot be
 /// read. The caller adds the change handler, which receives the new value.
-///
-/// The thumb is the control the keyboard reaches, so the focus rings are the
-/// droplet's two rings around it. The track takes the pointer: a click sets
-/// the value, and a drag keeps setting it.
+/// This is the only control with gentle liquid bounce; the pointer sets the
+/// value on press and drag, and mouse-down/click propagation stops at the
+/// slider so a Well detail never opens while dragging.
 pub(crate) fn slider(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -986,6 +985,10 @@ pub(crate) fn ranged_slider(
     let change = on_change.clone();
     let clicked = seen.clone();
     let on_down = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+        // A well wraps its header and slider as one clickable Pebble. Stop
+        // the press and the click here so dragging never opens the well's
+        // detail view.
+        cx.stop_propagation();
         let Some(bounds) = clicked.get() else {
             return;
         };
@@ -1094,13 +1097,14 @@ pub(crate) fn ranged_slider(
     });
     let thumb = focus_ring(thumb, radius(MaterialType::Droplet, tokens), tokens);
 
-    let track = level_body(format!("{id}-level").into(), fraction, tokens)
+    let track = level_body(format!("{id}-level").into(), fraction, tokens, true)
         .id("slider-track")
         .child(track_bounds)
         .child(thumb);
 
     // The pointer takes the whole slider, not only its track: a press on the
-    // thumb or beside it sets the value, and a drag keeps setting it.
+    // thumb or beside it sets the value, and a drag keeps setting it. Clicks
+    // never bubble into a parent clickable well.
     div()
         .id(ElementId::from(id.clone()))
         .debug_selector(move || id.to_string())
@@ -1110,12 +1114,16 @@ pub(crate) fn ranged_slider(
         .px(px(thumb_size / 2.))
         .flex()
         .items_center()
+        .on_click(|_, _, cx| cx.stop_propagation())
         .when(value.is_some(), |slider| {
             pressure
                 .track(light.track(slider, tokens))
                 .on_mouse_down(MouseButton::Left, on_down)
                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                 .on_drag_move(on_drag)
+        })
+        .when(value.is_none(), |slider| {
+            slider.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
         .child(track)
 }
@@ -2172,6 +2180,49 @@ impl LiquidSpring {
             settled: false,
         }
     }
+
+    /// Critically damped zero-bounce motion for hard materials such as
+    /// switches and read-only level indicators. Only the fluid slider keeps
+    /// the gentle liquid bounce in [`LiquidSpring::step`].
+    fn step_hard(&mut self, target: f32, dt_secs: f32, reduced_motion: bool) -> LiquidVisual {
+        let target = target.clamp(0., 1.);
+        if reduced_motion {
+            self.current = target;
+            self.velocity = 0.;
+            return LiquidVisual {
+                fraction: target,
+                flow_phase: self.flow_phase,
+                caustic_phase: self.caustic_phase,
+                caustic_opacity: 0.,
+                pinch_opacity: 0.,
+                swell: 1.,
+                settled: true,
+            };
+        }
+        // Exact critically damped solution: x'' + 2w x' + w^2 (x - target) = 0.
+        // From rest it approaches the target monotonically with no overshoot.
+        let omega = 18_f32;
+        let dt = dt_secs.clamp(0., 0.1);
+        let offset = self.current - target;
+        let slope = self.velocity + omega * offset;
+        let decay = (-omega * dt).exp();
+        self.current = (target + (offset + slope * dt) * decay).clamp(0., 1.);
+        self.velocity = (slope - omega * (offset + slope * dt)) * decay;
+        let settled = (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008;
+        if settled {
+            self.current = target;
+            self.velocity = 0.;
+        }
+        LiquidVisual {
+            fraction: self.current,
+            flow_phase: self.flow_phase,
+            caustic_phase: self.caustic_phase,
+            caustic_opacity: 0.,
+            pinch_opacity: 0.,
+            swell: 1.,
+            settled,
+        }
+    }
 }
 
 fn paint_liquid_fill(
@@ -2279,8 +2330,10 @@ fn sea_glass_track(tokens: &Tokens, geometry: f32) -> (Rgba, Rgba, Vec<BoxShadow
     (top, bottom, shadows)
 }
 
-/// The slider and OSD share the same recessed liquid track.
-fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
+/// The slider and OSD share the same recessed liquid track. `fluid` keeps the
+/// gentle liquid bounce for sliders; read-only indicators use critically
+/// damped zero-bounce motion.
+fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens, fluid: bool) -> Div {
     let target = fraction.unwrap_or(0.).clamp(0., 1.);
     let Slider { track, shadow, .. } = tokens.controls.slider;
     let track_h = track.max(12.);
@@ -2298,7 +2351,11 @@ fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
                     let mut spring = state.unwrap_or_else(|| LiquidSpring::new(target, now));
                     let dt = now.duration_since(spring.last_tick).as_secs_f32();
                     spring.last_tick = now;
-                    let visual = spring.step(target, dt, reduced_motion);
+                    let visual = if fluid {
+                        spring.step(target, dt, reduced_motion)
+                    } else {
+                        spring.step_hard(target, dt, reduced_motion)
+                    };
                     if !visual.settled {
                         window.request_animation_frame();
                     }
@@ -2447,6 +2504,7 @@ pub(crate) fn level_indicator(percent: u8, tokens: &Tokens) -> Div {
         "osd-level-track".into(),
         Some(f32::from(percent.min(100)) / 100.),
         tokens,
+        false,
     )
     .debug_selector(|| "osd-level-track".to_owned())
 }
@@ -2527,32 +2585,51 @@ fn droplet_glint(
     )
 }
 
-/// The raised container used for settings and system level controls.
+/// A raised Rounded-Rect Pebble container for a quiet well header and fluid
+/// slider. The caller adds the header, slider, accessible label and click
+/// handler. The surface shares the Pebble sea-glass face rather than a
+/// recessed pocket.
 pub(crate) fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
-    let radius = tokens
-        .radii
-        .button
-        .max(tokens.inset_radius())
-        .min(tokens.radii.container);
+    let radius = crate::theme::pebble::Shape::Rounded.radius(tokens);
     let slider = tokens.controls.slider;
-    let well = block_panel_press(div().id(id))
+    let style = crate::theme::pebble::Style {
+        fill: Some(
+            tokens
+                .ambient
+                .background
+                .with_opacity(tokens.controls.lighting.level_well),
+        ),
+        ink: Some(tokens.frost.text),
+        shape: crate::theme::pebble::Shape::Rounded,
+    };
+    let pressure = Pressure::projective(tokens);
+    let well = div()
+        .id(id)
+        .role(Role::Button)
         .relative()
+        .flex()
+        .flex_col()
         .flex_shrink_0()
         .px(px(slider.well_inset))
         .pt(px(slider.well_top))
+        .rounded(px(radius))
         .text_size(px(slider.label_size))
         .font_weight(FontWeight::SEMIBOLD)
-        .rounded(px(radius));
-    if tokens.preferences().high_contrast {
-        let (hovered, _, _) = ghost_style(ControlState::Hovered, tokens);
-        well.hover(move |style| style.bg(hovered))
-    } else {
-        crate::theme::materials::raised_rim(
-            well.child(level_shadow(slider.well_shadow, radius)),
+        .text_color(to_rgba(tokens.frost.text))
+        .focusable()
+        .tab_index(0)
+        .hover(|style| style.text_bg(crate::theme::pebble::HOVER_MARK));
+    let well = pressure
+        .track(well)
+        .child(crate::theme::pebble::face_layer(
+            Some(false),
+            true,
+            style,
             radius,
             tokens,
-        )
-    }
+        ))
+        .child(pressure.layer(radius, tokens));
+    focus_ring(well, radius, tokens)
 }
 
 /// The value a pointer at `position` names on a track of `bounds`.
@@ -3338,6 +3415,31 @@ mod tests {
         assert_eq!(last.caustic_opacity, 0.);
         assert_eq!(last.pinch_opacity, 0.);
         assert_eq!(last.swell, 1.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_liquid_hard_step_is_critically_damped_without_overshoot() -> Result<()> {
+        let now = Instant::now();
+        let mut spring = LiquidSpring::new(0.1, now);
+        let first = spring.step_hard(0.9, 1. / 60., false);
+        assert!(!first.settled);
+        assert_eq!(first.caustic_opacity, 0.);
+        assert_eq!(first.pinch_opacity, 0.);
+        assert_eq!(first.swell, 1.);
+        let mut last = first;
+        for _ in 0..240 {
+            last = spring.step_hard(0.9, 1. / 60., false);
+            assert!(
+                last.fraction <= 0.9,
+                "critically damped motion must not overshoot"
+            );
+            if last.settled {
+                break;
+            }
+        }
+        assert!(last.settled);
+        assert_eq!(last.fraction, 0.9);
         Ok(())
     }
 

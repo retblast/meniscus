@@ -26,7 +26,8 @@ use gpui::{
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
 use crate::theme::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for,
+    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for, soft_light_alpha,
+    soft_light_reach,
 };
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{
@@ -301,27 +302,52 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
         .child(content)
 }
 
-/// Paint a rounded sea-glass interior with soft inset edge absorption and a
-/// dark-aware frosted veil.
-fn paint_sea_glass_rounded(
+/// The resting light direction shared by every sea-glass surface.
+pub(crate) const SEA_GLASS_REST_LIGHT: [f32; 2] = [0.30, 0.10];
+
+/// The one translucent sea-glass surface texture used by panels, pebbles and
+/// wells: sea-glass gradient, soft inset edge absorption, dark-aware veil and
+/// the soft top-left highlight.
+///
+/// Callers draw their own drop shadow first when the surface needs one. Solid
+/// fallbacks keep the flattened fill without absorption or highlight.
+pub(crate) fn paint_sea_glass_texture(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     radius: f32,
     fill: Rgba,
+    light: [f32; 2],
     material: &SeaGlassMaterial,
+    solid_fallback: bool,
 ) {
     let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    let center = sea_glass_fill(fill, 0.0, material);
-    window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
+    let (top, bottom) = if solid_fallback {
+        (fill, fill)
+    } else {
+        (
+            sea_glass_fill(fill, 0., material),
+            sea_glass_fill(fill, 1., material),
+        )
+    };
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(bottom, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    if solid_fallback {
+        return;
+    }
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     if w <= 0. || h <= 0. {
         return;
     }
+    let geometry = w.min(h);
     window.paint_inset_shadows(
         bounds,
         Corners::all(corner),
-        &super::pebble::soft_edge_shadows(center, material, w.min(h)),
+        &super::pebble::soft_edge_shadows(top, material, geometry),
     );
     let veil = sea_glass_veil_for(fill, material);
     if veil > 0. {
@@ -337,6 +363,39 @@ fn paint_sea_glass_rounded(
             },
         );
     }
+    let highlight = soft_light_alpha(material);
+    if highlight > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+}
+
+/// Paint a rounded sea-glass interior with the shared surface texture.
+fn paint_sea_glass_rounded(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    material: &SeaGlassMaterial,
+) {
+    paint_sea_glass_texture(
+        window,
+        bounds,
+        radius,
+        fill,
+        SEA_GLASS_REST_LIGHT,
+        material,
+        false,
+    );
 }
 
 /// Paint a rounded sea-glass surface: interior density from transmittance,
@@ -736,57 +795,6 @@ fn visibility_amount(
 
 pub fn surface_rim(radius: f32, light: Rgba, dark: Rgba) -> impl IntoElement {
     drawn_surface_rim(radius, light, dark, SurfaceLight::default())
-}
-
-/// Keep the bright reflection on the upper bevel and sides of a raised row.
-pub(super) fn raised_rim(row: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
-    let rim = tokens.meniscus().frost.rim;
-    let light = to_rgba(rim.light);
-    let dark = to_rgba(rim.dark);
-    let well = tokens
-        .ambient
-        .background
-        .with_opacity(tokens.controls.lighting.level_well);
-    let (dark, light_edge) = soften_rim((dark, light));
-    let row = row
-        .child(sea_glass_surface_layer(to_rgba(well), radius, tokens))
-        .child(surface_rim(
-            radius,
-            Rgba {
-                a: light_edge.a * 0.3,
-                ..light_edge
-            },
-            dark,
-        ));
-    let lighting = tokens.controls.lighting;
-    let gain = f32::from(lighting.nested_rim.percent()) / 100.;
-    lit_edge(
-        row,
-        tokens,
-        true,
-        None,
-        move |bounds, direction, opacity, window, cx| {
-            let position = direction.position(window);
-            if opacity <= 0. {
-                return;
-            }
-            let outline = rounded_outline(bounds, radius);
-            let light = Rgba {
-                a: light.a * gain * opacity * controls::rim_light_scale(window, cx),
-                ..light
-            };
-            RimLight {
-                origin: bounds.origin,
-                center: [
-                    f32::from(bounds.size.width) * position[0],
-                    f32::from(bounds.size.height) * position[1],
-                ],
-                reach: lighting.rim_light_reach,
-                color: light,
-            }
-            .paint(&outline, 1., window);
-        },
-    )
 }
 
 type LightTarget = Rc<RefCell<Option<(Bounds<Pixels>, SurfaceLight)>>>;

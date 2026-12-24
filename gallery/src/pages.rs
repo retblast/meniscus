@@ -259,24 +259,34 @@ impl Gallery {
             .child(field)
             .child(
                 level::well("volume-well", tokens)
-                    .child(
-                        row()
-                            .justify_between()
-                            .child("Volume")
-                            .child(format!("{}%", self.demo.volume)),
-                    )
+                    .aria_label("Volume")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.demo.action = "Volume details";
+                        cx.notify();
+                    }))
+                    .child(level::header(
+                        icons::IconName::Volume2,
+                        "Volume",
+                        format!("{}%", self.demo.volume),
+                        tokens,
+                    ))
                     .child(volume),
             )
             .child(level::indicator(self.demo.volume, tokens))
             .child(level::loading_bar("tide-loading", tokens))
             .child(
                 level::well("steps-well", tokens)
-                    .child(
-                        row()
-                            .justify_between()
-                            .child("Steps")
-                            .child(format!("{} / 8", self.demo.steps)),
-                    )
+                    .aria_label("Steps")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.demo.action = "Steps details";
+                        cx.notify();
+                    }))
+                    .child(level::header(
+                        icons::IconName::Activity,
+                        "Steps",
+                        format!("{} / 8", self.demo.steps),
+                        tokens,
+                    ))
                     .child(steps),
             )
     }

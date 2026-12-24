@@ -109,10 +109,17 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
 
 ### Consumer contracts
 
-- **Pebble shapes:** `pebble::Shape` selects the capsule for single-line
-  buttons, the rounded rectangle (`radii.button`) for multi-line/tall tiles,
-  and the chip (`radii.chip`) for compact square tiles and bar chips. All
-  shapes share one face, pointer light, focus ring and tilt pipeline.
+- **Material invariant:** Panels, Pebbles and raised Wells share one
+  translucent sea-glass texture, optical clarity and soft edge absorption.
+- **Three primitives:** Pebble is the only button style (`Shape::Circle` 1:1
+  for single-element actions, `Shape::Capsule` for single-line text,
+  `Shape::Rounded` for multi-line tiles). `widget::status` builds the flush
+  tinted stadium status pill with a circular Pebble and tabular metadata.
+  `level::well` builds the raised Rounded-Rect Pebble Well with a quiet
+  `level::header` and fluid slider; the slider stops click propagation.
+- **Optical stacking:** Compositor regions are ordered bottom-to-top; rcomp
+  compounds blur and absorption across overlapping `meniscus_material_manager_v1`
+  regions so stacked sea-glass looks optically thicker.
 - **Row:** `row::Row` uses the shared Pebble face with rounded-rectangle
   geometry and only applies projective press physics when `on_click` is set;
   passive rows stay still, and disabled rows keep `block_panel_press`.

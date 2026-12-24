@@ -236,12 +236,33 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
 Read these before changing controls or porting a consumer. Each contract exists
 because a workaround previously lived in `rshell` or `rterm`.
 
-- **Pebble shapes:** Every button uses the shared Pebble face, `face_layer`,
-  and `Pressure::projective` tilt pipeline. `pebble::Shape::Capsule` is the
-  single-line default; `Shape::Rounded` (`radii.button`) is for multi-line and
-  tall tiles; `Shape::Chip` (`radii.chip`) is for compact square tiles and bar
-  chips. Keep one material, pointer light and focus ring across shapes; do not
-  add a separate Utility, Droplet or Row face.
+- **Unified material invariant (`panel == pebble == well`):** Unless
+  explicitly stated otherwise, Meniscus stacks pebbles on pebbles. Translucent
+  panels (bar, popovers, toasts), pebbles (all buttons) and raised wells
+  (`level::well`) share the exact same translucent sea-glass texture, optical
+  clarity and soft edge absorption from `SeaGlassMaterial` through
+  `materials::paint_sea_glass_texture`, `sea_glass_surface_layer` and
+  `pebble::face_layer`. Do not reintroduce separate recessed well pockets or
+  glass materials.
+- **Three primitives (Pebble / Widget / Well):**
+  - **Pebble** is the only button style. Use `Shape::Circle` (1:1) for
+    single-element actions (workspace numbers, play/pause, tray icons),
+    `Shape::Capsule` for single-line text, and `Shape::Rounded`
+    (`radii.button`) for multi-line tiles. `button::icon_button` uses Circle.
+    Keep one face, pointer light, focus ring and tilt pipeline across shapes;
+    do not add a separate Utility, Droplet or Row face.
+  - **Widget** is the flush status pill for live ambient readouts on a panel
+    or bar (MPRIS, System Sensors). Use `widget::status` / `widget::Widget` /
+    `widget::pill`: a flat, slightly darker tinted stadium pill with no carved
+    inset border or shadow line, seating a circular Pebble on the left and
+    quiet tabular metadata on the right, with an optional inline action.
+  - **Well** is a raised Rounded-Rect Pebble container pairing a quiet
+    `level::header` (icon, title, tabular value, chevron) with a fluid slider
+    below. The Well itself is the clickable Pebble detail target; never stack
+    another long Pebble button inside it. The slider stops mouse-down and click
+    propagation so dragging never opens the detail view. Only the Well fluid
+    slider keeps gentle liquid bounce; switches and read-only indicators use
+    critically damped zero-bounce motion, and hard materials do not bounce.
 - **Row press physics and accessibility:** `row::Row` uses the shared Pebble
   face and tilt pipeline with rounded-rectangle geometry (`radii.chip` selected,
   `radii.button` otherwise), replacing `controls::ghost_face_projective` and
@@ -299,8 +320,15 @@ because a workaround previously lived in `rshell` or `rterm`.
   window/frame with `on_next_frame`, and `compositor::configure_window` owns
   background appearance and overlay-split fallback. Hosts still own windows,
   layer surfaces, output routing and lifecycle. Do not make consumers
-  hand-compute bounds for buttons, rows, panels, tabs or chrome. Low-level
-  `apply_regions`/`overlay_layer` stay for advanced hosts.
+  hand-compute bounds for buttons, rows, panels, tabs, widgets, wells or
+  chrome. Low-level `apply_regions`/`overlay_layer` stay for advanced hosts.
+- **Optical stacking contract (`meniscus_material_manager_v1`):** Meniscus
+  records panels, pebbles and raised wells bottom-to-top in paint order.
+  Overlapping translucent sea-glass regions are intentional: rcomp must
+  compound blur and absorption bottom-to-top across overlapping
+  `meniscus_material_manager_v1` regions so stacked glass looks optically
+  thicker rather than see-through glass-on-glass. Clients draw one tint per
+  layer and never pre-multiply the stack.
 
 
 Read [PLAN.md](PLAN.md) first. Keep the current milestone inside this repository.

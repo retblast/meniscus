@@ -6,9 +6,7 @@ use super::controls::{
     projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
-use super::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_veil_for, soft_light_alpha, soft_light_reach,
-};
+use super::optics::{sea_glass_edge, sea_glass_fill, soft_light_alpha, soft_light_reach};
 use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
@@ -26,18 +24,23 @@ pub(crate) const HOVER_MARK: Hsla = Hsla {
 
 /// The silhouette of a pebble control.
 ///
-/// The shape only changes the corner radius. Every shape uses the same
-/// sea-glass face, pointer light, focus ring and projective press physics.
+/// The shape only changes the geometry. Every shape uses the same sea-glass
+/// face, pointer light, focus ring and projective press physics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shape {
-    /// A capsule pill for single-line buttons, radius half the target height.
+    /// A capsule pill for single-line text, radius half the target height.
     #[default]
     Capsule,
+
+    /// A 1:1 circle for single-element actions such as workspace numbers,
+    /// play/pause and tray icons.
+    Circle,
 
     /// A rounded rectangle for multi-line and tall tiles at `radii.button`.
     Rounded,
 
-    /// A compact rounded rectangle for square tiles and bar chips at `radii.chip`.
+    /// A compact rounded rectangle at `radii.chip`. Retained for compatibility;
+    /// prefer `Circle` for 1:1 actions or `Rounded` for tiles.
     Chip,
 }
 
@@ -45,7 +48,7 @@ impl Shape {
     /// The corner radius in logical pixels for this shape.
     pub fn radius(self, tokens: &Tokens) -> f32 {
         match self {
-            Self::Capsule => tokens.controls.target / 2.,
+            Self::Capsule | Self::Circle => tokens.controls.target / 2.,
             Self::Rounded => tokens.radii.button,
             Self::Chip => tokens.radii.chip,
         }
@@ -175,63 +178,15 @@ pub(crate) fn paint_fill_texture(
     material: &SeaGlassMaterial,
     solid_fallback: bool,
 ) {
-    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    let (top, bottom) = if solid_fallback {
-        (fill, fill)
-    } else {
-        (
-            sea_glass_fill(fill, 0., material),
-            sea_glass_fill(fill, 1., material),
-        )
-    };
-    let gradient = linear_gradient(
-        180.,
-        linear_color_stop(top, 0.),
-        linear_color_stop(bottom, 1.),
-    );
-    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
-    if solid_fallback {
-        return;
-    }
-    let w = f32::from(bounds.size.width);
-    let h = f32::from(bounds.size.height);
-    if w <= 0. || h <= 0. {
-        return;
-    }
-    let geometry = w.min(h);
-    window.paint_inset_shadows(
+    super::materials::paint_sea_glass_texture(
+        window,
         bounds,
-        Corners::all(corner),
-        &soft_edge_shadows(top, material, geometry),
+        radius,
+        fill,
+        light,
+        material,
+        solid_fallback,
     );
-    let veil = sea_glass_veil_for(fill, material);
-    if veil > 0. {
-        paint_soft_light(
-            window,
-            bounds,
-            f32::from(corner),
-            [0.5, 0.4],
-            [w * 0.72, h * 0.85],
-            Rgba {
-                a: veil,
-                ..rgb(0xffffff)
-            },
-        );
-    }
-    let highlight = soft_light_alpha(material);
-    if highlight > 0. {
-        paint_soft_light(
-            window,
-            bounds,
-            f32::from(corner),
-            light,
-            soft_light_reach(material, w, h),
-            Rgba {
-                a: highlight,
-                ..rgb(0xffffff)
-            },
-        );
-    }
 }
 
 /// Paint a bright sea-glass bead for a knob or thumb. Keeps a high-opacity
@@ -480,6 +435,7 @@ pub(crate) fn button_with_role(
 ) -> AnyElement {
     let radius = style.shape.radius(tokens);
     let padding = match style.shape {
+        Shape::Circle => px(0.),
         Shape::Chip => px(tokens.spacing.scale[3]),
         Shape::Capsule | Shape::Rounded => px(tokens.spacing.scale[5]),
     };
@@ -797,9 +753,11 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let tokens = Tokens::default();
         assert_eq!(Shape::Capsule.radius(&tokens), tokens.controls.target / 2.);
+        assert_eq!(Shape::Circle.radius(&tokens), tokens.controls.target / 2.);
         assert_eq!(Shape::Rounded.radius(&tokens), tokens.radii.button);
         assert_eq!(Shape::Chip.radius(&tokens), tokens.radii.chip);
-        assert_ne!(Shape::Capsule, Shape::Rounded);
+        assert_ne!(Shape::Capsule, Shape::Circle);
+        assert_ne!(Shape::Circle, Shape::Rounded);
         assert_eq!(Style::default().shape, Shape::Capsule);
         assert_eq!(
             Style::default().with_shape(Shape::Rounded).shape,

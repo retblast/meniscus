@@ -45,6 +45,26 @@ The Utility material tokens remain for contrast and fallback resolution, but
 there is no separate Utility button face: buttons, bar chips, rows and
 projective controls all use the shared Pebble face.
 
+### Unified material invariant: panel == pebble == well
+
+Unless explicitly stated otherwise, Meniscus stacks **pebbles on top of
+pebbles**. Translucent Panels (bar, popovers, toasts), Pebbles (every button)
+and Wells (`level::well`) share the exact same translucent sea-glass texture,
+optical clarity and soft edge absorption driven by `SeaGlassMaterial`.
+`materials::paint_sea_glass_texture` is the one recipe; `pebble::face_layer`,
+`materials::sea_glass_surface_layer` and well faces all use it. Do not add a
+recessed matte pocket or a separate glass material for wells or widgets.
+
+- **Raised wells:** `level::well` is a raised Rounded-Rect Pebble on top of the
+  parent panel. It holds a quiet [`level::header`] (icon, title, tabular value,
+  chevron) and a fluid slider below. Do not stack another long Pebble button
+  inside a well; the well itself is the clickable Pebble surface. The slider
+  stops click propagation so dragging never opens the well's detail view.
+- **Flush widgets:** a Widget is a flat, slightly darker tinted stadium pill
+  painted flush on its parent panel, with no carved inset border or shadow
+  line. It seats a circular Pebble on the left and quiet tabular metadata on
+  the right, with an optional inline action on the circular Pebble.
+
 Rules:
 - Body text must meet `MIN_TEXT_CONTRAST` (4.5:1). Meaningful marks must meet
   `MIN_MARK_CONTRAST` (3.0:1). Use `core::theme::contrast` to compute readable
@@ -60,19 +80,20 @@ Rules:
   `SeaGlassMaterial` transmittance and whose rim absorbs light with
   Beer-Lambert edge absorption, with the same solid fallback when blur is
   unavailable.
-- Toggle switches reuse the slider's liquid accent fill and spring pulse when
-  toggled; segmented choices are a vector of pebble buttons inside the restored
-  track, sharing the exact pill radius, padding, hover/press faces and selected
-  stone, with a smooth top-to-bottom gradient edge in a slightly darker
-  shade of the fill instead of a white rim.
-- Text fields and slider nubs paint the same sea-glass pebble fill texture as
-  pebble buttons: sea-glass gradient, soft inset edge shadows and the soft
-  top-left highlight. Light and dark presets share one `SeaGlassMaterial`
-  definition in `meniscus-core`: transmittance (0.75 / 0.50), edge absorption
-  (0.10 / 0.20), scattering (0.75), surface roughness (0.25), rim thickness
-  (0.15) and backlight intensity (0.25). Calendar day numbers and panel
-  shortcut buttons use the shared pebble control, so they hover, press and
-  tilt like every other button.
+- Toggle switches reuse the slider's liquid accent fill with critically
+  damped, zero-bounce motion when toggled; only the Well's fluid slider keeps
+  the gentle liquid bounce. Segmented choices are a vector of pebble buttons
+  inside the restored track, sharing the exact pill radius, padding,
+  hover/press faces and selected stone, with a smooth top-to-bottom gradient
+  edge in a slightly darker shade of the fill instead of a white rim.
+- Text fields, slider nubs, panels, pebble buttons and raised wells paint the
+  same sea-glass fill texture: sea-glass gradient, soft inset edge shadows and
+  the soft top-left highlight. Light and dark presets share one
+  `SeaGlassMaterial` definition in `meniscus-core`: transmittance (0.75 /
+  0.50), edge absorption (0.10 / 0.20), scattering (0.75), surface roughness
+  (0.25), rim thickness (0.15) and backlight intensity (0.25). Calendar day
+  numbers and panel shortcut buttons use the shared pebble control, so they
+  hover, press and tilt like every other button.
 - **Blur capability and opaque fallbacks:** glass, frost, panels, pebbles, rows,
   tabs, OSD, tooltips and toast cards only draw translucent fills when the host
   reported `BlurCapability::Supported` and no preference disables blur. Unknown
@@ -81,40 +102,50 @@ Rules:
   `WindowBackgroundAppearance::Opaque`. `Preferences::force_opaque` is the host
   override for a compositor that advertises blur but renders it badly.
 - **One Pebble face, three silhouettes:** use `pebble::Style::with_shape` with
-  `pebble::Shape::Capsule` for single-line buttons, `Shape::Rounded`
-  (`radii.button`) for multi-line or tall tiles, and `Shape::Chip`
-  (`radii.chip`) for compact square tiles and bar chips. All shapes share the
-  same sea-glass material, pointer light, focus ring and tilt physics; do not
-  add a separate Utility, Droplet or Row face.
+  `pebble::Shape::Circle` (1:1) for single-element actions such as workspace
+  numbers, play/pause and tray icons, `Shape::Capsule` for single-line text,
+  and `Shape::Rounded` (`radii.button`) for multi-line tiles. All shapes share
+  the same sea-glass material, pointer light, focus ring and tilt physics; do
+  not add a separate Utility, Droplet or Row face.
 - Never replace a terminal's ANSI/VT content palette with a chrome accent.
 
 ## 3. Controls
 
 | Control | Use | API | Gallery page |
 | --- | --- | --- | --- |
-| Pebble | The only button style: capsule for single-line actions, rounded rectangle for multi-line/tall tiles and compact/square bar chips; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
+| Pebble | The only button style: Circle (1:1) for single-element actions, Capsule for single-line text, Rounded-Rect for multi-line tiles; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
+| Widget | Flush status pill on a panel or bar for live ambient readouts with an optional inline action (MPRIS, System Sensors) | `widget::status`, `widget::Widget`, `widget::pill` | — |
+| Well | Raised sea-glass Pebble container holding a quiet header and fluid slider; the only control with gentle liquid bounce | `level::well`, `level::header`, `slider::slider`, `slider::ranged_slider` | Inputs |
 | Row / list item | Selectable launcher, clipboard, settings, menu and dock entry on the shared Pebble face with rounded-rectangle geometry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (vector of pebble buttons in a track) | Header nav |
 | Toggle / switch | Persistent boolean preference | `toggle::row`, `controls::switch`, `controls::toggled` | Appearance |
 | Text input | Single-line editable input with real focus, Backspace, paste, clear and mask | `text_input::InputState`, `text_input::Input`, `controls::field` | Inputs |
-| Slider / ranged slider | Numeric value with drag and keyboard input | `slider::slider`, `slider::ranged_slider` | Inputs |
-| Level well / indicator | Framed numeric readout and live bar | `level::well`, `level::indicator`, `level::loading_bar` | Inputs |
+| Slider / ranged slider | Numeric value with drag and keyboard input; stops click propagation inside a Well | `slider::slider`, `slider::ranged_slider` | Inputs |
+| Level indicator | Read-only level track with critically damped zero-bounce motion and loading bar | `level::indicator`, `level::loading_bar` | Inputs |
 | Unified folder tab | Single-sheet active ear + panel with shared press physics and isolated close | `tab::tab_folder_styled`, `tab::TabStyle`, `tab::TabFolderEntry` (`tab::tab_folder` uses default style; legacy `tab_item`/`tab_panel` remain deprecated) | Tabs |
 | Grouped pane tabs | Fixed-width groups holding several pane buttons, responsive overflow, drag reorder, Alt-hover reveal and title scrolling | `tab::grouped_tabs`, `tab::GroupedTabStrip`, `tab::GroupedTabLayout`, `tab::GroupedTabReveal`, `tab::TabStyle` | Tabs |
 | Toast card renderer | Host-supplied toast surface with slide/fade motion, reduced-motion crossfade and timeout/replacement lifecycle | `toast::ToastRenderer`, `toast::ToastFrame`, `toast::ToastLayout`, `toast::ToastPresenter`, `toast::ToastMotion` | Overlays |
 | Pressable frost panel | Translucent emerging card with panel press physics and selectable rows | `panel::pressable_frost_panel`, `panel::frost_panel` | Panels |
+
+### Three primitives: Pebble / Widget / Well
+
+| Primitive | Role | Rules |
+| --- | --- | --- |
+| Pebble | The only button style | Circle (1:1) for single-element actions, Capsule for single-line text, Rounded-Rect for multi-line tiles; same face, optics and tilt physics |
+| Widget | Live ambient readout on a panel or bar | Flat, slightly darker tinted stadium pill painted flush with no inset border or shadow line; circular Pebble left, quiet tabular metadata right; optional inline action |
+| Well | Numeric control with a drill-in detail | Raised Rounded-Rect Pebble container with a quiet `level::header` and fluid slider below; no separate long Pebble button inside; slider stops click propagation |
 
 ### Pebble shapes
 
 `pebble::Shape` selects the silhouette while keeping one Pebble face, pointer
 light, focus ring and press physics:
 
-| Shape | Radius | Use |
+| Shape | Geometry | Use |
 | --- | --- | --- |
-| `Shape::Capsule` (default) | `controls.target / 2` | Single-line buttons |
+| `Shape::Capsule` (default) | `controls.target / 2` | Single-line text buttons |
+| `Shape::Circle` | 1:1, `controls.target / 2` | Single-element actions: workspace numbers, play/pause, tray icons |
 | `Shape::Rounded` | `radii.button` | Multi-line or tall tiles |
-| `Shape::Chip` | `radii.chip` | Compact square tiles and bar chips |
 
 ```rust
 let tile = pebble::button_with_style(
@@ -129,9 +160,10 @@ let tile = pebble::button_with_style(
 );
 ```
 
-`button::styled` accepts the same `Style`; `button::icon_button` uses the chip
-shape. A multi-line tile grows its height with its content instead of being
-locked to the single-line target height.
+`button::styled` accepts the same `Style`; `button::icon_button` uses the
+Circle shape. A multi-line tile grows its height with its content instead of
+being locked to the single-line target height. `Shape::Chip` remains only as
+a compatibility alias for the compact chip radius.
 
 ### Tabs (style ownership, unified folder sheet & grouped tabs)
 - **Tab style ownership:** `tab::TabStyle` owns selected/inactive faces and
@@ -236,9 +268,9 @@ locked to the single-line target height.
   convenience wrappers for `Tone::Neutral`, `Tone::Accent` or
   `Tone::Danger`, taking the same `selected` and `enabled` flags as every other
   button. Do not add another button shape or face.
-- **Pebble silhouettes:** Use `Shape::Capsule` for single-line buttons,
-  `Shape::Rounded` for multi-line or tall tiles, and `Shape::Chip` for compact
-  square tiles and bar chips. All three share the same sea-glass material,
+- **Pebble silhouettes:** Use `Shape::Circle` (1:1) for single-element
+  actions, `Shape::Capsule` for single-line text, and `Shape::Rounded` for
+  multi-line or tall tiles. All three share the same sea-glass material,
   pointer light, focus ring and tilt physics.
 - **Stable hit target:** Pressure transforms the projected face inside its
   outer bounds. A press must not shrink or shift the hit target, and must not
@@ -249,6 +281,9 @@ locked to the single-line target height.
   browsing reads as selecting the widget itself.
 - **Accessibility:** Give every interactive control a `Role`, an accessible
   label, and state (`aria_toggled` via `controls::toggled`, or disabled state).
+- **Motion damping:** Only the Well's fluid slider keeps gentle liquid bounce.
+  Switches, read-only indicators, panes and all hard materials use critically
+  damped zero-bounce motion.
 - **Reduced motion:** Stop transitions and projective tilt when
   `Preferences::reduced_motion` is true. Keep the click/key action identical.
 - **Idle cost:** Do not request animation frames at rest.
@@ -269,13 +304,15 @@ the result with `cx.set_global(families)`.
 
 Meniscus exposes **feature-agnostic region hints** for compositor-owned effects. A surface submits `SurfaceRegion { x, y, width, height, radius, tag }` values in logical surface pixels. The `tag` is the semantic material role (`SurfaceTag`); the request does not name a blur or shader. The compositor decides what special treatment to apply, and may batch all regions on an output into one pass. A pill pebble uses `SurfaceRegion::pebble(...)`, whose radius is half its height. `SurfaceRegion::clipped` clamps the region to the surface and clamps the radius to half the shorter side.
 
-### Stacked pebbles rule
+### Optical stacking contract (rcomp `meniscus_material_manager_v1`)
 
-The earlier "never stack glass on glass" rule is replaced for pebble chrome:
+The earlier "never stack glass on glass" rule is replaced. Meniscus stacks
+panels, pebbles and wells on top of each other, so the compositor must treat
+the stack as optically cumulative:
 
-- **The chrome is a large pebble and buttons are smaller pebbles.** A toolbar/panel glass face may host pebble buttons on top. It is a single material stack, not a separate ad-hoc shader per control.
-- **One blur source per output.** The compositor uses the raw backdrop behind the window/layer for the chrome region and for nested pebbles. A nested pebble requests stronger bevel refraction, chromatic fringe and rim/pointer light over that same source; it must not apply a second blur to the already-blurred chrome. If stronger blur is truly needed, the compositor computes one combined kernel from the raw source.
-- **No double tint or saturation.** The client draws only the tint and content for each region; the compositor applies optics once. Contrast is checked on the composed tint, and `reduced_transparency`, `high_contrast` and `power_saver` still disable the compositor effect and use solid fallbacks.
+- **The chrome is a large pebble and controls are smaller pebbles.** A toolbar/panel well or panel glass face may host pebble buttons, wells and widgets. It is one sea-glass stack, not an ad-hoc shader per control.
+- **Compound bottom-to-top.** Regions are submitted in paint order, bottom-to-top. An rcomp `meniscus_material_manager_v1` server must compound blur and absorption across every overlapping panel, pebble and well region so stacked sea-glass looks optically thicker rather than see-through glass-on-glass. It can batch the regions in one pass, but each layer contributes its blur and absorption in stack order.
+- **No double client tint or saturation.** The client draws one tint and the content for each layer; the compositor owns the cumulative optics. Contrast is checked on the composed stack, and `reduced_transparency`, `high_contrast` and `power_saver` still disable the compositor effect and use solid fallbacks.
 - **App-internal content requires a layer split.** Rcomp only sees what is below a surface. For pebbles refracting an app's own artwork or cards, the app places content on a base layer and pebble/chrome on a transparent overlay layer and submits region hints for the overlay. Region hints still describe only geometry and semantic tag; the compositor owns the effect implementation.
 
 ### Meniscus GPUI adapter
@@ -286,13 +323,14 @@ compositor API. GPUI never sees Meniscus tag names or shader rules.
 **Automatic component regions (default):** Meniscus components record their
 semantic `SurfaceTag`, painted bounds and corner radius while they paint.
 `pebble::button`, `row::Row`, `materials::projective_control`,
-`materials::ambient_chrome`, folder and grouped tabs, panels, OSD, tooltip and
-toast cards all emit hints. `compositor::record_region`/`record_bounds` clips
-and deduplicates in paint order, applies preference and capability fallback,
-and submits one ordered list per window/frame through GPUI's `on_next_frame`
-hook. No GPUI fork change is required. Consumers must not hand-compute bounds
-for these components. Custom chrome can use `compositor::surface_hint(radius,
-tag, tokens.preferences())` as a transparent child.
+`materials::ambient_chrome`, `level::well` faces, folder and grouped tabs,
+panels, OSD, tooltip and toast cards all emit hints.
+`compositor::record_region`/`record_bounds` clips and deduplicates in paint
+order (bottom-to-top), applies preference and capability fallback, and submits
+one ordered list per window/frame through GPUI's `on_next_frame` hook. No GPUI
+fork change is required. Consumers must not hand-compute bounds for these
+components. Custom chrome can use `compositor::surface_hint(radius, tag,
+tokens.preferences())` as a transparent child.
 
 **Host boundary:** The host still owns windows, layer surfaces, output routing,
 input regions and shutdown. Call `compositor::configure_window(window, tokens,
@@ -379,12 +417,12 @@ Use `row::Row` for every selectable row/list item. It composes the shared Pebble
 
 ### Buttons
 
-There is one button style: the pebble. `pebble::button` owns the face, shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style (the icon button uses the compact chip shape); `button::styled` accepts a `Style` with a `fill`, `ink` (text colour) and `shape` for primary, neutral or destructive emphasis. `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are filled pebble convenience wrappers over `button::styled`; there is no separate droplet or Utility button face.
+There is one button style: the pebble. `pebble::button` owns the face, shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style (the icon button uses the 1:1 Circle shape); `button::styled` accepts a `Style` with a `fill`, `ink` (text colour) and `shape` for primary, neutral or destructive emphasis. `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are filled pebble convenience wrappers over `button::styled`; there is no separate droplet or Utility button face.
 
 - **Shapes:** `Style::with_shape(Shape::Capsule)` is the default single-line
-  capsule. Use `Shape::Rounded` (`radii.button`) for multi-line or tall tiles
-  and `Shape::Chip` (`radii.chip`) for compact square tiles and bar chips. See
-  [Pebble shapes](#pebble-shapes) for an example.
+  capsule. Use `Shape::Circle` (1:1, `controls.target / 2`) for single-element
+  actions, and `Shape::Rounded` (`radii.button`) for multi-line or tall tiles.
+  See [Pebble shapes](#pebble-shapes) for an example.
 - **Momentary vs toggle ARIA:** `button::button`, `button::icon_button`,
   `button::styled`, `button::droplet` and `button::droplet_with_icon` take
   `selected: Option<bool>` and `enabled: bool`, matching `pebble::button`.
@@ -414,14 +452,52 @@ There is one button style: the pebble. `pebble::button` owns the face, shape, fo
   // Wrong: raw projective_control without a finalizer has no press physics.
   ```
 
+### Widgets
+
+Use `widget::status` / [`widget::Widget`] for live ambient readouts on a panel
+or bar, such as MPRIS playback or System Sensors. A Widget is painted flush on
+its parent panel as a flat, slightly darker tinted stadium pill with no carved
+inset border or shadow line. It seats a circular Pebble on the left and quiet
+metadata with tabular numerals on the right. Pass an action only when the left
+Pebble is interactive.
+
+```rust
+let media = widget::status("media", "Now playing")
+    .action("Pause", icons::IconName::Pause, on_pause)
+    .metadata(label)
+    .build(tokens);
+```
+
+### Wells
+
+Use `level::well` for a raised Rounded-Rect Pebble container holding a quiet
+`level::header` and a `slider::slider` or `slider::ranged_slider` below. The
+Well itself is the clickable Pebble surface for opening the detail view; do
+not stack a separate long Pebble button inside it. The slider stops mouse-down
+and click propagation so dragging never opens the detail view.
+
+```rust
+level::well("volume-well", tokens)
+    .aria_label("Volume")
+    .on_click(on_open_details)
+    .child(level::header(
+        icons::IconName::Volume2,
+        "Volume",
+        format!("{volume}%"),
+        tokens,
+    ))
+    .child(slider::slider("volume", "Volume", Some(volume), on_change, tokens))
+```
+
 | Need | Public path | Older primitive |
 | --- | --- | --- |
 | Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button`, `pebble::button_with_style` | removed `controls::projective_ghost` composition |
+| Flush status widget | `widget::status`, `widget::Widget`, `widget::pill` | local bar status clusters |
 | Custom fill/ink/shape action | `button::styled` with `button::Style { fill, ink, shape }` | former droplet button surface |
 | Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
 | Selectable row | `row::Row` | removed `controls::ghost_face_projective`, `controls::sea_glass_row_layer` |
 | Toggle row | `toggle::row` | `controls::projective_toggle` |
-| Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
+| Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::header`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
 | Bar/utility projective chip | `materials::projective_control`, `materials::finish_projective_control`, `materials::projective_control_pressed` | removed `controls::control_face_projective` fade face |
 
 Buttons are in-window GPUI elements, so per-button backdrop blur and refraction need renderer or compositor support. `optics` exposes `SurfaceOptics` and rcomp owns compositor-level edge refraction and global cursor light; a filled or clear pebble can consume the same rounded silhouette once the renderer supplies a backdrop.
@@ -483,18 +559,25 @@ Before migrating a component in a consuming app:
 4. **Match existing tests and captures.** Compare before/after screenshots at
    1×, 4/3× (`1920 × 1200`), and 5/3× (`2560 × 1600`) in an isolated headless
    session before deleting the old implementation.
-5. **Use the unified Pebble shapes.** Port single-line buttons to
-   `Shape::Capsule`, multi-line/tall tiles to `Shape::Rounded`, and compact
-   square/bar chips to `Shape::Chip` (or the `projective_control` helpers).
-   Do not keep a local Utility, Droplet or Row face.
+5. **Use the three primitives and Pebble shapes.** Port single-element actions
+   to `Shape::Circle` (1:1), single-line text buttons to `Shape::Capsule`, and
+   multi-line/tall tiles to `Shape::Rounded`. Use `widget::status` for flush
+   status readouts and `level::well` for raised header-plus-slider wells. Do
+   not keep a local Utility, Droplet, Row, Widget or Well face.
 
 ## Shared primitives and compositor tags
 
 Use the shared primitives in `meniscus-ui` instead of local copies:
 
 - **Buttons (`meniscus_ui::button`):** `button` and `icon_button` are the
-  public button path (backed by `pebble::button`); see the mapping table above.
+  public button path (backed by `pebble::button`; `icon_button` is the 1:1
+  Circle Pebble); see the mapping table above.
   `button::droplet_with_icon` takes `icons::IconName`.
+- **Status widgets (`meniscus_ui::widget`) and Wells (`meniscus_ui::level`):**
+  Use `widget::status` for flush tinted status stadium pills and
+  `level::well` with `level::header` for raised sea-glass header-plus-slider
+  containers. Both follow the unified material invariant and three-primitive
+  taxonomy above.
 - **Tabs (`meniscus_ui::tab`):** Prefer `tab_folder_styled` with `TabStyle` and
   `grouped_tabs` for fixed-width grouped tabs. `tab_label` ellipsizes
   overflowing text. The legacy `tab_strip` clips the strip and attaches
@@ -529,7 +612,7 @@ and stable hit targets.
 - **Decouple face from hit target:** Projective press transforms only the
   visual face (`depth`, `tilt`, `recede`). Layout boxes and pointer bounds stay
   stationary.
-- **Sea-glass stone pebbles (buttons and inputs):** Replace glossy,
+- **Sea-glass stone pebbles (buttons, wells and inputs):** Replace glossy,
   high-saturation "candy" highlights with a broad matte sheen and a radial
   opacity profile driven by `SeaGlassMaterial`: the interior stays open so the
   backdrop reads through, while Beer-Lambert edge absorption makes the rounded
@@ -541,11 +624,13 @@ and stable hit targets.
   inset stone, with a smooth top-to-bottom gradient edge in a slightly darker
   shade of its fill so the rim reads as glass thickness instead of a white
   outline. Selected toggle labels take accent ink. High contrast keeps an
-  explicit edge for accessibility.
+  explicit edge for accessibility. Wells are raised Pebbles on top of the
+  panel, sharing the same sea-glass texture and soft edge absorption.
 - **Recessed paper motif:** Reading and editing surfaces use opaque coastal
   limestone / sea-worn sand (`#F7F5F0` in light mode) or matte dark slate (dark
-  mode). Floating composers sit on subtle `Frost` and hold a recessed sea-glass
-  input well.
+  mode). Floating composers sit on subtle `Frost` and hold a sea-glass input
+  field; raised Wells and Pebble controls stay on top of the panel rather than
+  being recessed pockets.
 - **Optical clear pebbles and global cursor light:** Borderless toolbar buttons
   stay optically clear at rest instead of showing dark hover boxes. One global
   cursor-light position owned by `rcomp` sweeps seamlessly across windows so
