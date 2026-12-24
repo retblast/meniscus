@@ -14,6 +14,142 @@ use crate::theme::contrast::{Backdrop, Surface};
 use crate::theme::meniscus::{Controls, Fallbacks, Meniscus, Palette, Radii, Spacing};
 use crate::theme::motion::Motion;
 use crate::theme::preferences::Preferences;
+use crate::theme::surface_tag::BlurCapability;
+
+/// Shared optical parameters for every translucent sea-glass surface.
+///
+/// The values are normalized presets. Light and dark mode differ only in
+/// transmittance and edge absorption; the remaining optics stay the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeaGlassMaterial {
+    /// Fraction of backdrop light passing through the interior, `0..=1`.
+    /// The complement, `1.0 - transmittance`, drives the base interior density.
+    pub transmittance: f32,
+
+    /// Extra absorption optical depth at the perimeter, `0..=1`.
+    pub edge_absorption: f32,
+
+    /// Internal frosted diffusion strength, `0..=1`.
+    pub scattering: f32,
+
+    /// Specular highlight spread and softness, `0..=1`.
+    pub surface_roughness: f32,
+
+    /// Fractional rim thickness for inset edge shadows, `0..=1`.
+    pub rim_thickness: f32,
+
+    /// Internal light lift and backlight bleed, `0..=1`.
+    pub backlight_intensity: f32,
+}
+
+impl SeaGlassMaterial {
+    /// The light-mode preset.
+    pub const fn light() -> Self {
+        Self {
+            transmittance: 0.75,
+            edge_absorption: 0.10,
+            scattering: 0.75,
+            surface_roughness: 0.25,
+            rim_thickness: 0.15,
+            backlight_intensity: 0.25,
+        }
+    }
+
+    /// The dark-mode preset.
+    pub const fn dark() -> Self {
+        Self {
+            transmittance: 0.50,
+            edge_absorption: 0.20,
+            scattering: 0.75,
+            surface_roughness: 0.25,
+            rim_thickness: 0.15,
+            backlight_intensity: 0.25,
+        }
+    }
+
+    /// Resolve the preset for the active light or dark theme.
+    pub const fn for_dark(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+}
+
+/// River Slate: the opaque mineral companion to sea glass for solid surfaces.
+///
+/// The presets are the light and dark bases before the active accent is
+/// lightly mixed in. Tabs and cards share the same stone so active sheets,
+/// inactive tabs and paper cards read as one material family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiverSlate {
+    /// Active primary solid surface face.
+    pub face: Color,
+
+    /// Crisp cool-slate border for active solids.
+    pub border: Color,
+
+    /// High-contrast slate ink on the active face.
+    pub ink: Color,
+
+    /// Subtle top-edge light bevel.
+    pub bevel: Color,
+
+    /// Recessed solid face for inactive folder tabs.
+    pub inactive_face: Color,
+
+    /// Softer border for recessed inactive tabs.
+    pub inactive_border: Color,
+
+    /// Muted slate ink on inactive tabs.
+    pub inactive_ink: Color,
+
+    /// Soft bottom inset tuck shadow for inactive tabs.
+    pub tuck: Color,
+}
+
+impl RiverSlate {
+    /// The light-mode River Slate preset.
+    pub const fn light() -> Self {
+        Self {
+            face: Color::from_rgb(0xE9, 0xEE, 0xF0),
+            border: Color::from_rgb(0xC5, 0xD1, 0xD8),
+            ink: Color::from_rgb(0x23, 0x2B, 0x30),
+            bevel: Color::new(0xFF, 0xFF, 0xFF, 0x99),
+            inactive_face: Color::from_rgb(0xDC, 0xE3, 0xE7),
+            inactive_border: Color::from_rgb(0xCF, 0xD8, 0xDD),
+            inactive_ink: Color::from_rgb(0x4E, 0x5B, 0x64),
+            tuck: Color::new(0x1B, 0x26, 0x2C, 0x30),
+        }
+    }
+
+    /// The dark-mode River Slate preset.
+    pub const fn dark() -> Self {
+        Self {
+            face: Color::from_rgb(0x20, 0x26, 0x2B),
+            border: Color::from_rgb(0x32, 0x3D, 0x45),
+            ink: Color::from_rgb(0xE6, 0xEC, 0xEF),
+            bevel: Color::new(0xFF, 0xFF, 0xFF, 0x2E),
+            inactive_face: Color::from_rgb(0x18, 0x1D, 0x21),
+            inactive_border: Color::from_rgb(0x26, 0x2F, 0x36),
+            inactive_ink: Color::from_rgb(0x9A, 0xA8, 0xB2),
+            tuck: Color::new(0x00, 0x00, 0x00, 0x66),
+        }
+    }
+
+    /// Resolve the preset for the active light or dark theme.
+    pub const fn for_dark(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+
+    /// Tint the stone faces lightly with the active accent while keeping the
+    /// borders, ink and bevel neutral slate.
+    pub fn with_accent(self, accent: Color) -> Self {
+        const ACCENT_MIX: f32 = 0.05;
+        Self {
+            face: self.face.mix(accent, ACCENT_MIX),
+            inactive_face: self.inactive_face.mix(accent, ACCENT_MIX),
+            ..self
+        }
+    }
+}
 
 /// Shape density for borders and corners.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +286,12 @@ pub struct Tokens {
 
     /// Dark frost, the tooltip's material: a dark tint with light text.
     pub dark_frost: MaterialToken,
+
+    /// Shared sea-glass optics for every translucent surface in the active theme.
+    pub sea_glass: SeaGlassMaterial,
+
+    /// River Slate faces, borders, inks and bevels for opaque solid surfaces.
+    pub river_slate: RiverSlate,
     pub focus: FocusToken,
     pub selection: SelectionToken,
     pub fallbacks: Fallbacks,
@@ -322,6 +464,40 @@ impl Tokens {
         self.preferences
     }
 
+    /// The compositor blur capability the host reported.
+    pub fn compositor_blur(&self) -> BlurCapability {
+        self.preferences.compositor_blur
+    }
+
+    /// Report the compositor blur capability and re-resolve the tokens.
+    ///
+    /// Hosts set [`BlurCapability::Supported`] only after confirming that the
+    /// compositor blurs this window. `Unknown`, `Unsupported` and forced
+    /// opaque preferences all resolve to solid fallbacks.
+    pub fn set_compositor_blur(&mut self, capability: BlurCapability) {
+        let mut preferences = self.preferences;
+        preferences.compositor_blur = capability;
+        self.set_preferences(preferences);
+    }
+
+    /// Whether glass and frost may draw translucent fills over a compositor
+    /// blur. False when blur is unknown, unsupported, disabled by preferences,
+    /// or forced opaque by the host.
+    pub fn blur_available(&self) -> bool {
+        self.preferences.compositor_blur.is_supported()
+            && !self.preferences.force_opaque
+            && !self.preferences.reduced_transparency
+            && !self.preferences.high_contrast
+            && !self.preferences.power_saver
+    }
+
+    /// Whether materials resolve to opaque fallbacks instead of translucent
+    /// compositor-backed fills. Components use this instead of checking only
+    /// accessibility flags, so unknown or unsupported blur behaves the same.
+    pub fn uses_solid_fallbacks(&self) -> bool {
+        !self.blur_available()
+    }
+
     /// The token set before preferences, as `tokens.toml` left it.
     pub fn meniscus(&self) -> &Meniscus {
         &self.meniscus
@@ -373,7 +549,6 @@ impl Tokens {
         let Meniscus {
             colors,
             glass,
-            paper,
             frost,
             dark_frost,
             droplet,
@@ -422,22 +597,27 @@ impl Tokens {
             radii.minimum = f32::from(minimum);
         }
 
-        // Transparency is decoration. When it is not wanted, each material
-        // becomes its solid fallback, still lifted by its tint if its inks
-        // need it. Power saving keeps the tint and only drops the blur.
-        let solid = preferences.reduced_transparency || preferences.high_contrast;
+        // Transparency is decoration. When it is not wanted, unavailable, or
+        // the host has not confirmed compositor blur, each material becomes
+        // its solid fallback, still lifted by its tint if its inks need it.
+        let solid = preferences.reduced_transparency
+            || preferences.high_contrast
+            || preferences.power_saver
+            || preferences.force_opaque
+            || !preferences.compositor_blur.is_supported();
         let [
             mut ambient,
             mut utility,
             mut frost_material,
             mut hug,
-            dark_frost_material,
+            mut dark_frost_material,
         ] = translucents(&meniscus, preferences);
         if !solid {
             let mix = f32::from(glass.accent_mix.percent()) / 100.;
             ambient.tint_with(accent, mix, &[colors.ink]);
             utility.tint_with(accent, mix, &[colors.ink]);
             frost_material.tint_with(accent, mix, &[colors.ink, colors.danger]);
+            dark_frost_material.tint_with(accent, (mix * 1.20).min(0.35), &[colors.ink_inverse]);
         }
         let (ambient_fill, glass_opacity) = ambient.resolve(solid, backdrop, accent);
         let (utility_fill, utility_opacity) = utility.resolve(solid, backdrop, accent);
@@ -520,6 +700,8 @@ impl Tokens {
         } else {
             frost_tint.with_opacity(frost.see_through_opacity.min(frost_opacity))
         };
+        let sea_glass = SeaGlassMaterial::for_dark(preferences.dark);
+        let river_slate = RiverSlate::for_dark(preferences.dark).with_accent(accent);
 
         Self {
             ambient: MaterialToken {
@@ -539,9 +721,9 @@ impl Tokens {
             paper: MaterialToken {
                 shape: Shape::Rounded,
                 radius: radii.container,
-                background: colors.paper,
-                border: Some(paper.edge),
-                text: colors.ink,
+                background: river_slate.face,
+                border: Some(river_slate.border),
+                text: river_slate.ink,
             },
             droplet: MaterialToken {
                 shape: Shape::Pill,
@@ -564,6 +746,8 @@ impl Tokens {
                 border: Some(dark_frost.rim.dark),
                 text: colors.ink_inverse,
             },
+            sea_glass,
+            river_slate,
             focus: FocusToken {
                 color: focus_color,
                 ring: focus_color.with_opacity(controls.focus.opacity),
@@ -789,11 +973,114 @@ mod tests {
     type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
     use super::*;
+    use crate::theme::{SurfaceOptics, SurfaceTag};
+
+    fn supported() -> Preferences {
+        Preferences {
+            compositor_blur: BlurCapability::Supported,
+            ..Preferences::default()
+        }
+    }
+
+    fn test_tokens() -> Tokens {
+        Tokens::new(Meniscus::default(), supported())
+    }
+
+    #[test]
+    fn test_theme_tokens_sea_glass_material_light_and_dark_presets() -> Result<()> {
+        // -- Setup & Fixtures
+        let light = SeaGlassMaterial::light();
+        let dark = SeaGlassMaterial::dark();
+        let light_tokens = test_tokens();
+        let dark_tokens = Tokens::new(
+            Meniscus::default(),
+            Preferences {
+                dark: true,
+                ..supported()
+            },
+        );
+
+        // -- Exec & Check
+        assert_eq!(light.transmittance, 0.75);
+        assert_eq!(light.edge_absorption, 0.10);
+        assert_eq!(light.scattering, 0.75);
+        assert_eq!(light.surface_roughness, 0.25);
+        assert_eq!(light.rim_thickness, 0.15);
+        assert_eq!(light.backlight_intensity, 0.25);
+        assert_eq!(dark.transmittance, 0.50);
+        assert_eq!(dark.edge_absorption, 0.20);
+        assert_eq!(dark.scattering, 0.75);
+        assert_eq!(dark.surface_roughness, 0.25);
+        assert_eq!(dark.rim_thickness, 0.15);
+        assert_eq!(dark.backlight_intensity, 0.25);
+        assert_eq!(SeaGlassMaterial::for_dark(false), light);
+        assert_eq!(SeaGlassMaterial::for_dark(true), dark);
+        assert_eq!(light_tokens.sea_glass, light);
+        assert_eq!(dark_tokens.sea_glass, dark);
+        assert_eq!(light_tokens.sea_glass, SeaGlassMaterial::for_dark(false));
+        assert_eq!(dark_tokens.sea_glass, SeaGlassMaterial::for_dark(true));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_tokens_river_slate_presets_and_contrast() -> Result<()> {
+        // -- Setup & Fixtures
+        let light = RiverSlate::light();
+        let dark = RiverSlate::dark();
+        let light_tokens = test_tokens();
+        let dark_tokens = Tokens::new(
+            Meniscus::default(),
+            Preferences {
+                dark: true,
+                ..supported()
+            },
+        );
+
+        // -- Check Light and dark presets
+        assert_eq!(light.face, Color::from_rgb(0xE9, 0xEE, 0xF0));
+        assert_eq!(light.border, Color::from_rgb(0xC5, 0xD1, 0xD8));
+        assert_eq!(light.ink, Color::from_rgb(0x23, 0x2B, 0x30));
+        assert_eq!(light.inactive_face, Color::from_rgb(0xDC, 0xE3, 0xE7));
+        assert_eq!(light.inactive_border, Color::from_rgb(0xCF, 0xD8, 0xDD));
+        assert_eq!(light.inactive_ink, Color::from_rgb(0x4E, 0x5B, 0x64));
+        assert_eq!(dark.face, Color::from_rgb(0x20, 0x26, 0x2B));
+        assert_eq!(dark.border, Color::from_rgb(0x32, 0x3D, 0x45));
+        assert_eq!(dark.ink, Color::from_rgb(0xE6, 0xEC, 0xEF));
+        assert_eq!(dark.inactive_face, Color::from_rgb(0x18, 0x1D, 0x21));
+        assert_eq!(dark.inactive_border, Color::from_rgb(0x26, 0x2F, 0x36));
+        assert_eq!(dark.inactive_ink, Color::from_rgb(0x9A, 0xA8, 0xB2));
+        // A 4-6% accent mix keeps the stone close to the preset.
+        for (tokens, preset) in [(&light_tokens, light), (&dark_tokens, dark)] {
+            let face = tokens.river_slate.face;
+            let distance = (i16::from(face.red) - i16::from(preset.face.red)).abs()
+                + (i16::from(face.green) - i16::from(preset.face.green)).abs()
+                + (i16::from(face.blue) - i16::from(preset.face.blue)).abs();
+            assert!(distance > 0 && distance <= 40, "accent tint {face:?}");
+            assert_eq!(tokens.river_slate.border, preset.border);
+            assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
+            assert!(
+                tokens
+                    .river_slate
+                    .inactive_ink
+                    .contrast_ratio(tokens.river_slate.inactive_face)
+                    >= MIN_TEXT_CONTRAST
+            );
+        }
+        assert_eq!(light_tokens.paper.background, light_tokens.river_slate.face);
+        assert_eq!(light_tokens.paper.border, Some(light.border));
+        assert_eq!(light_tokens.paper.text, light.ink);
+        assert_eq!(dark_tokens.paper.background, dark_tokens.river_slate.face);
+        assert_eq!(dark_tokens.paper.border, Some(dark.border));
+        assert_eq!(dark_tokens.paper.text, dark.ink);
+
+        Ok(())
+    }
 
     #[test]
     fn test_theme_tokens_over_lighter_backdrop_draws_thinner_tints() -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
         let dark = Backdrop::solid(Color::from_rgb(0x10, 0x14, 0x18));
         let light = Backdrop::solid(Color::from_rgb(0xF4, 0xF4, 0xF0));
 
@@ -815,10 +1102,7 @@ mod tests {
                 assert!(ink.contrast_ratio(shown) >= MIN_TEXT_CONTRAST);
             }
             // The palette keeps the designed inks over any backdrop.
-            assert_eq!(
-                tokens.colors.ink_glass_2,
-                Tokens::default().colors.ink_glass_2
-            );
+            assert_eq!(tokens.colors.ink_glass_2, test_tokens().colors.ink_glass_2);
         }
         // Over the light backdrop only the primary glass ink reads. The text
         // uses it for both roles. Over the dark backdrop it uses the darkest ink.
@@ -836,7 +1120,7 @@ mod tests {
             Meniscus::default(),
             Preferences {
                 glass_opacity: Some(Opacity::from_percent(80)),
-                ..Preferences::default()
+                ..supported()
             },
         );
 
@@ -858,11 +1142,11 @@ mod tests {
         for preferences in [
             Preferences {
                 reduced_transparency: true,
-                ..Preferences::default()
+                ..supported()
             },
             Preferences {
                 high_contrast: true,
-                ..Preferences::default()
+                ..supported()
             },
         ] {
             let tokens = Tokens::new(Meniscus::default(), preferences);
@@ -878,7 +1162,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_for_failure_raises_frost_until_the_danger_ink_reads() -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Exec
         let failure = tokens.for_failure();
@@ -900,13 +1184,15 @@ mod tests {
     fn test_theme_tokens_default_dark_frost_keeps_its_light_text_readable_over_white() -> Result<()>
     {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
-        // The designed 90% already reads over white, the worst backdrop for
-        // light text, so the tint is not raised. The radius is the chip's.
+        // The designed floor reads over white, the worst backdrop for light
+        // text, so the tint stays translucent instead of nearly solid.
         let dark_frost = tokens.dark_frost;
-        assert_eq!(dark_frost.background, Color::new(0x2E, 0x34, 0x36, 230));
+        // The accent tint is 20% stronger than the glass/frost mix: #2f3c47 at 72%.
+        assert_eq!(dark_frost.background, Color::new(47, 60, 71, 184));
+        assert_eq!(dark_frost.background.alpha, 184);
         assert_eq!(dark_frost.text, Color::white());
         assert_eq!(dark_frost.radius, 8.);
         let over = |behind: Color| {
@@ -914,7 +1200,11 @@ mod tests {
                 .text
                 .contrast_ratio(dark_frost.background.over(behind))
         };
-        assert!(over(Color::white()) >= 9.3, "{}", over(Color::white()));
+        assert!(
+            over(Color::white()) >= MIN_TEXT_CONTRAST,
+            "{}",
+            over(Color::white())
+        );
         assert!(over(Color::black()) > over(Color::white()));
 
         Ok(())
@@ -927,12 +1217,12 @@ mod tests {
         meniscus.dark_frost.opacity = Opacity::from_percent(30);
 
         // -- Exec
-        let tokens = Tokens::new(meniscus, Preferences::default());
+        let tokens = Tokens::new(meniscus, supported());
         let solid = Tokens::new(
             meniscus,
             Preferences {
                 reduced_transparency: true,
-                ..Preferences::default()
+                ..supported()
             },
         );
 
@@ -964,7 +1254,7 @@ mod tests {
                 theme,
                 Preferences {
                     accent: Some(accent),
-                    ..Preferences::default()
+                    ..supported()
                 },
             );
             let manual = tokens.controls.segmented;
@@ -992,26 +1282,28 @@ mod tests {
     fn test_theme_tokens_set_wallpaper_accent_keeps_ink_readable_and_restores_default() -> Result<()>
     {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
         let color = Color::from_rgb(250, 240, 20);
 
         // -- Exec & Check
         tokens.set_wallpaper_accent(Some(color));
         assert_eq!(tokens.accent, color);
         assert!(tokens.focus.color.contrast_ratio(tokens.paper.background) >= MIN_MARK_CONTRAST);
-        let base = Tokens::default();
+        let base = test_tokens();
         assert_ne!(tokens.ambient.background, base.ambient.background);
         assert_ne!(tokens.utility.background, base.utility.background);
         assert_ne!(tokens.frost.background, base.frost.background);
         assert_ne!(tokens.see_through, base.see_through);
-        assert_eq!(tokens.paper.background, base.paper.background);
-        assert_eq!(tokens.dark_frost.background, base.dark_frost.background);
+        assert_ne!(tokens.paper.background, base.paper.background);
+        assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
+        assert_ne!(tokens.dark_frost.background, base.dark_frost.background);
         assert!(tokens.accent_ink.contrast_ratio(tokens.droplet.background) >= MIN_TEXT_CONTRAST);
         assert!(tokens.accent_ink.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
         tokens.set_wallpaper_accent(None);
-        let default = Tokens::default();
+        let default = test_tokens();
         assert_eq!(tokens.accent, default.accent);
         assert_eq!(tokens.frost.background, default.frost.background);
+        assert_eq!(tokens.dark_frost.background, default.dark_frost.background);
         assert_eq!(tokens.droplet.background, default.droplet.background);
         assert_eq!(tokens.droplet.text, default.droplet.text);
 
@@ -1021,14 +1313,14 @@ mod tests {
     #[test]
     fn test_theme_tokens_set_preferences_keeps_the_wallpaper_accent() -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
         let color = Color::from_rgb(200, 100, 50);
         tokens.set_wallpaper_accent(Some(color));
 
         // -- Exec
         tokens.set_preferences(Preferences {
             reduced_motion: true,
-            ..Preferences::default()
+            ..supported()
         });
 
         // -- Check
@@ -1041,14 +1333,14 @@ mod tests {
     #[test]
     fn test_theme_tokens_default_keeps_the_designed_colours_and_edges() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         assert_eq!(tokens.droplet.shape, Shape::Pill);
         assert_eq!(tokens.colors.ink_glass, Color::from_rgb(0x4B, 0x50, 0x52));
         assert_eq!(tokens.ambient.text, tokens.text.glass);
         assert_eq!(tokens.frost.text, Color::from_rgb(0x2E, 0x34, 0x36));
-        assert_eq!(tokens.paper.border, Some(Color::new(0, 0, 0, 20)));
+        assert_eq!(tokens.paper.border, Some(Color::from_rgb(0xC5, 0xD1, 0xD8)));
         assert_eq!(
             tokens.droplet.border,
             Some(Color::new(0x1A, 0x5F, 0xB4, 31))
@@ -1062,7 +1354,7 @@ mod tests {
     fn test_theme_tokens_default_raises_translucent_tints_until_the_darkest_ink_reads() -> Result<()>
     {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         // The tints keep their colours and only gain opacity, and only as
@@ -1110,7 +1402,7 @@ mod tests {
         let white = Backdrop::solid(Color::white());
 
         // -- Exec
-        let tokens = Tokens::default().over(white);
+        let tokens = test_tokens().over(white);
 
         // -- Check
         // Over white every designed ink reads at the floors, so no text
@@ -1126,7 +1418,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_default_utility_text_reads_in_every_enabled_state() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         for state in ControlState::ENABLED {
@@ -1145,20 +1437,20 @@ mod tests {
     fn test_theme_tokens_set_preferences_opacity_setting_is_a_floor_contrast_may_raise()
     -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
 
         // -- Exec & Check
         // Below what the text needs, the setting is raised.
         tokens.set_preferences(Preferences {
             glass_opacity: Some(Opacity::from_percent(20)),
             frost_opacity: Some(Opacity::from_percent(20)),
-            ..Preferences::default()
+            ..supported()
         });
-        assert_eq!(tokens.opacity, Tokens::default().opacity);
+        assert_eq!(tokens.opacity, test_tokens().opacity);
         // Above it, the setting holds.
         tokens.set_preferences(Preferences {
             frost_opacity: Some(Opacity::from_percent(97)),
-            ..Preferences::default()
+            ..supported()
         });
         assert_eq!(tokens.opacity.frost.percent(), 97);
         assert_eq!(
@@ -1173,12 +1465,12 @@ mod tests {
     fn test_theme_tokens_set_preferences_reduced_transparency_draws_the_solid_fallbacks()
     -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
 
         // -- Exec
         tokens.set_preferences(Preferences {
             reduced_transparency: true,
-            ..Preferences::default()
+            ..supported()
         });
 
         // -- Check
@@ -1201,15 +1493,67 @@ mod tests {
     }
 
     #[test]
+    fn test_theme_tokens_compositor_blur_capability_controls_solid_fallbacks() -> Result<()> {
+        // Supported keeps the translucent glass and frost.
+        let supported = test_tokens();
+        assert!(supported.blur_available());
+        assert!(!supported.uses_solid_fallbacks());
+        assert!(supported.ambient.background.alpha < 255);
+        assert!(supported.frost.background.alpha < 255);
+
+        // Unknown, unsupported and forced opaque all draw solid fallbacks.
+        for preferences in [
+            Preferences::default(),
+            Preferences {
+                compositor_blur: BlurCapability::Unsupported,
+                ..supported.preferences()
+            },
+            Preferences {
+                force_opaque: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                power_saver: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                high_contrast: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                reduced_transparency: true,
+                ..supported.preferences()
+            },
+        ] {
+            let tokens = Tokens::new(Meniscus::default(), preferences);
+            assert!(tokens.uses_solid_fallbacks(), "{preferences:?}");
+            assert_eq!(tokens.ambient.background.alpha, 255, "{preferences:?}");
+            assert_eq!(tokens.frost.background.alpha, 255, "{preferences:?}");
+            assert_eq!(tokens.dark_frost.background.alpha, 255, "{preferences:?}");
+            assert_eq!(tokens.selection.fill.alpha, 255, "{preferences:?}");
+            assert_eq!(SurfaceTag::Glass.optics(preferences), SurfaceOptics::NONE);
+        }
+
+        // The host can report a capability after construction.
+        let mut tokens = Tokens::new(Meniscus::default(), Preferences::default());
+        assert!(tokens.uses_solid_fallbacks());
+        tokens.set_compositor_blur(BlurCapability::Supported);
+        assert!(!tokens.uses_solid_fallbacks());
+        assert_eq!(tokens.compositor_blur(), BlurCapability::Supported);
+
+        Ok(())
+    }
+
+    #[test]
     fn test_theme_tokens_set_preferences_min_corner_radius_sets_the_concentric_minimum()
     -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
 
         // -- Exec
         tokens.set_preferences(Preferences {
             min_corner_radius: Some(9),
-            ..Preferences::default()
+            ..supported()
         });
 
         // -- Check
@@ -1226,12 +1570,12 @@ mod tests {
         meniscus.contrast.darkest = Color::from_rgb(0x80, 0x80, 0x80);
 
         // -- Exec
-        let tokens = Tokens::new(meniscus, Preferences::default());
+        let tokens = Tokens::new(meniscus, supported());
 
         // -- Check
         // A user who knows nothing darker than mid grey sits behind the
         // shell gets lighter glass, still readable over that grey.
-        let default = Tokens::default();
+        let default = test_tokens();
         assert!(tokens.opacity.glass < default.opacity.glass);
         assert!(tokens.opacity.frost < default.opacity.frost);
         let shown = tokens.ambient.background.over(meniscus.contrast.darkest);
@@ -1249,7 +1593,7 @@ mod tests {
         meniscus.contrast.darkest = Color::white();
         let preferences = Preferences {
             frost_opacity: Some(Opacity::from_percent(10)),
-            ..Preferences::default()
+            ..supported()
         };
 
         // -- Exec
@@ -1259,7 +1603,7 @@ mod tests {
         assert_eq!(tokens.opacity.frost.percent(), 10);
         assert!(tokens.opacity.frost < meniscus.frost.see_through_opacity);
         assert_eq!(tokens.see_through, tokens.frost.background);
-        let default = Tokens::default();
+        let default = test_tokens();
         assert_eq!(
             default.see_through.alpha,
             meniscus.frost.see_through_opacity.alpha()
@@ -1271,7 +1615,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_inset_radius_inside_a_frost_panel_takes_the_minimum() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         // 14 px container less 16 px padding leaves nothing, so 6 px holds.
@@ -1284,7 +1628,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_default_paper_text_meets_minimum_contrast() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
@@ -1295,7 +1639,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_default_selection_is_the_hug_and_its_ink_reads_on_frost() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         // Section 6.3, study 5: white 82%, an accent border at 38%, and the
@@ -1318,7 +1662,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_set_wallpaper_accent_keeps_the_selection_ink_readable() -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
 
         // -- Exec & Check
         for accent in [
@@ -1348,13 +1692,13 @@ mod tests {
     #[test]
     fn test_theme_tokens_set_preferences_solid_frost_draws_a_solid_selection() -> Result<()> {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = test_tokens();
         assert!(tokens.selection.fill.alpha < 255);
 
         // -- Exec
         tokens.set_preferences(Preferences {
             reduced_transparency: true,
-            ..Preferences::default()
+            ..supported()
         });
 
         // -- Check
@@ -1368,7 +1712,7 @@ mod tests {
     #[test]
     fn test_theme_tokens_default_focus_ring_is_the_accent_at_60_with_a_gap() -> Result<()> {
         // -- Exec
-        let tokens = Tokens::default();
+        let tokens = test_tokens();
 
         // -- Check
         // Section 8: a 2 px accent ring at 60% with a 3 px gap.

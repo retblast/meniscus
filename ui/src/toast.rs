@@ -7,7 +7,10 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, FontWeight, Role, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Bounds, FontWeight, Pixels, Role, Size, Window, div, point, prelude::*, px,
+    size,
+};
 
 use crate::icons::{IconName, icon as render_icon};
 use crate::theme::{CubicBezier, Tokens, controls, materials, pebble};
@@ -62,6 +65,32 @@ pub fn toast_height(data: &ToastData, tokens: &Tokens) -> f32 {
         TOAST_HEIGHT + tokens.controls.target + tokens.spacing.scale[2]
     } else {
         TOAST_HEIGHT
+    }
+}
+
+/// The toast card size in logical pixels.
+pub fn toast_size(data: &ToastData, tokens: &Tokens) -> Size<Pixels> {
+    size(px(TOAST_WIDTH), px(toast_height(data, tokens)))
+}
+
+/// The toast layout on its host surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToastLayout {
+    /// Surface size the host presents for the toast.
+    pub surface: Size<Pixels>,
+
+    /// Card rectangle in surface-local pixels.
+    pub card: Bounds<Pixels>,
+}
+
+impl ToastLayout {
+    /// Lay out the toast card for `data` on a host surface.
+    pub fn new(data: &ToastData, tokens: &Tokens) -> Self {
+        let size = toast_size(data, tokens);
+        Self {
+            surface: size,
+            card: Bounds::new(point(px(0.), px(0.)), size),
+        }
     }
 }
 
@@ -134,6 +163,15 @@ impl ToastPresence {
     pub fn entering(now: Instant) -> Self {
         Self {
             from: 0.,
+            target: 1.,
+            started: now,
+        }
+    }
+
+    /// A presence already resting fully visible, for a restored card.
+    pub fn visible(now: Instant) -> Self {
+        Self {
+            from: 1.,
             target: 1.,
             started: now,
         }
@@ -236,7 +274,13 @@ pub fn toast_card(
         .id("notification-toast")
         .role(Role::Alert)
         .aria_label(format!("{}: {}", data.app, data.summary))
+        .relative()
         .size_full()
+        .child(crate::theme::compositor::surface_hint(
+            tokens.radii.container,
+            crate::theme::SurfaceTag::Frost,
+            tokens.preferences(),
+        ))
         .p_3()
         .flex()
         .items_start()
@@ -310,12 +354,71 @@ pub fn toast_card(
             "notification-toast-close",
             "Dismiss notification card",
             render_icon(IconName::X, ink),
-            false,
+            None,
             true,
             tokens,
             move |_, window, cx| on_dismiss(window, cx),
         ))
         .into_any_element()
+}
+
+/// One frame to paint on a host-supplied toast surface.
+pub struct ToastFrame<'a> {
+    pub data: &'a ToastData,
+    pub pose: ToastPose,
+}
+
+/// Renderer for the toast card with Meniscus slide/fade motion on a
+/// host-supplied surface.
+///
+/// The host owns the window or layer surface, its lifecycle, timeout driving
+/// and input routing. Meniscus renders the card at the resolved pose and keeps
+/// the static [`toast_card`] API available for simple in-window consumers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ToastRenderer;
+
+impl ToastRenderer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Render one toast frame. The element fills `ToastLayout::surface`.
+    pub fn render(
+        &mut self,
+        frame: ToastFrame<'_>,
+        tokens: &Tokens,
+        cx: &App,
+        on_open: impl Fn(&mut Window, &mut App) + 'static,
+        on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
+        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let ToastFrame { data, pose } = frame;
+        let layout = ToastLayout::new(data, tokens);
+        let (frost, _, _) = materials::frost_palette(tokens);
+        let card = toast_card(data, tokens, cx, on_open, on_action, on_dismiss);
+        div()
+            .relative()
+            .w(layout.surface.width)
+            .h(layout.surface.height)
+            .font(materials::ui_font(cx))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(f32::from(layout.card.left()) + pose.offset_x))
+                    .top(layout.card.top())
+                    .w(layout.card.size.width)
+                    .h(layout.card.size.height)
+                    .opacity(pose.opacity)
+                    .rounded(px(tokens.radii.container))
+                    .child(materials::sea_glass_surface_layer(
+                        frost,
+                        tokens.radii.container,
+                        tokens,
+                    ))
+                    .child(card),
+            )
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -406,6 +509,175 @@ mod tests {
                 offset_x: 0.,
                 opacity: 0.5
             }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_renderer_entrance_exit_timeout_replacement_and_reduced_motion() -> Result<()> {
+        let tokens = Tokens::default();
+        let motion = ToastMotion::new(&tokens);
+        let start = Instant::now();
+        let data = ToastData {
+            app: "Editor".into(),
+            summary: "Saved".into(),
+            ..ToastData::default()
+        };
+
+        // Entrance moves in from the right and fades in.
+        let presence = ToastPresence::entering(start);
+        let entering = motion.pose(presence.at(start, motion.duration), false, 12.);
+        assert_eq!(
+            entering,
+            ToastPose {
+                offset_x: 12.,
+                opacity: 0.
+            }
+        );
+        let settled = motion.pose(
+            presence.at(start + motion.duration, motion.duration),
+            false,
+            12.,
+        );
+        assert_eq!(
+            settled,
+            ToastPose {
+                offset_x: 0.,
+                opacity: 1.
+            }
+        );
+
+        // Dismissal reverses from the current presence.
+        let mut leaving = ToastPresence::entering(start);
+        let halfway = start + motion.duration / 2;
+        leaving.turn(0., halfway, motion.duration);
+        let exit = motion.pose(leaving.at(halfway, motion.duration), true, 12.);
+        assert!(exit.offset_x > 0. && exit.offset_x < 12.);
+        assert!(exit.opacity > 0. && exit.opacity < 1.);
+
+        // Timeout expiry clears the presenter and drives a leaving presence.
+        let mut presenter = ToastPresenter::default();
+        presenter.present(data.clone(), 1, start);
+        let deadline = presenter
+            .current()
+            .map(|entry| entry.until)
+            .ok_or("deadline")?;
+        assert!(!presenter.expire(deadline - Duration::from_millis(1)));
+        assert!(presenter.expire(deadline));
+        assert!(presenter.current().is_none());
+
+        // Replacement updates the version and deadline without letting the old
+        // deadline clear the new card.
+        presenter.present(data.clone(), 2, start);
+        let first = presenter
+            .current()
+            .map(|entry| entry.until)
+            .ok_or("deadline")?;
+        presenter.present(data, 3, start + Duration::from_millis(10));
+        assert_eq!(presenter.current().map(|entry| entry.version), Some(3));
+        assert!(!presenter.expire(first));
+        assert!(presenter.current().is_some());
+
+        // Reduced motion crossfades in place without horizontal travel.
+        let reduced_tokens = Tokens::new(
+            crate::theme::Meniscus::default(),
+            crate::theme::Preferences {
+                reduced_motion: true,
+                compositor_blur: crate::theme::BlurCapability::Supported,
+                ..crate::theme::Preferences::default()
+            },
+        );
+        let reduced = ToastMotion::new(&reduced_tokens);
+        assert_eq!(
+            reduced.pose(0.5, true, 12.),
+            ToastPose {
+                offset_x: 0.,
+                opacity: 0.5
+            }
+        );
+        Ok(())
+    }
+
+    #[gpui::test]
+    fn test_ui_toast_renderer_paints_card_at_pose(cx: &mut gpui::TestAppContext) {
+        struct ToastView {
+            pose: ToastPose,
+        }
+        impl gpui::Render for ToastView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let tokens = Tokens::default();
+                let data = ToastData {
+                    app: "Editor".into(),
+                    summary: "Saved".into(),
+                    body: "All changes were written to disk.".into(),
+                    actions: vec![ToastAction {
+                        key: "later".into(),
+                        label: "Later".into(),
+                    }],
+                };
+                let mut renderer = ToastRenderer::new();
+                div().w(px(TOAST_WIDTH)).h(px(200.)).child(renderer.render(
+                    ToastFrame {
+                        data: &data,
+                        pose: self.pose,
+                    },
+                    &tokens,
+                    cx,
+                    |_, _| {},
+                    |_, _, _| {},
+                    |_, _| {},
+                ))
+            }
+        }
+        let window = cx.add_window(|_, _| ToastView {
+            pose: ToastPose {
+                offset_x: 12.,
+                opacity: 0.5,
+            },
+        });
+        let result = window.update(cx, |_, window, _| {
+            assert!(!window.painted_quads().is_empty());
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[test]
+    fn test_ui_toast_layout_and_action_sizes() -> Result<()> {
+        let tokens = Tokens::default();
+        let mut data = ToastData {
+            app: "Editor".into(),
+            summary: "Saved".into(),
+            ..ToastData::default()
+        };
+        let plain = ToastLayout::new(&data, &tokens);
+        assert_eq!(plain.card.size.width, px(TOAST_WIDTH));
+        assert_eq!(plain.card.size.height, px(TOAST_HEIGHT));
+        assert_eq!(plain.surface, plain.card.size);
+        assert_eq!(ToastRenderer::new(), ToastRenderer);
+
+        data.actions = vec![
+            ToastAction {
+                key: "default".into(),
+                label: "Open".into(),
+            },
+            ToastAction {
+                key: "later".into(),
+                label: "Later".into(),
+            },
+            ToastAction {
+                key: "extra".into(),
+                label: "Extra".into(),
+            },
+        ];
+        let with_actions = ToastLayout::new(&data, &tokens);
+        assert_eq!(data.visible_actions().count(), 2);
+        assert_eq!(
+            with_actions.card.size.height,
+            px(TOAST_HEIGHT + tokens.controls.target + tokens.spacing.scale[2])
         );
         Ok(())
     }

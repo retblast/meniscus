@@ -10,13 +10,124 @@
 //! layer split is enabled, otherwise the base surface. Use [`overlay_layer`]
 //! to route glass and pebble chrome to the overlay; it paints the same
 //! subtree on the base layer when the split is disabled.
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use super::materials::SurfaceLight;
 use super::{Preferences, SurfaceRegion, SurfaceTag, Tokens};
 use gpui::{
-    App, Bounds, CompositorLayer, CompositorLayerElement, CompositorLayerSplit, CompositorRegion,
-    CompositorTag, IntoElement, MAX_COMPOSITOR_REGIONS, Pixels, Point, Size, Subscription, Window,
-    compositor_layer,
+    AnyWindowHandle, App, Bounds, CompositorLayer, CompositorLayerElement, CompositorLayerSplit,
+    CompositorRegion, CompositorTag, IntoElement, MAX_COMPOSITOR_REGIONS, Pixels, Point, Size,
+    Subscription, Window, canvas, compositor_layer, prelude::*,
 };
+
+/// Regions recorded while components paint, flushed once after the frame.
+struct PendingRegions {
+    scheduled: bool,
+    regions: Vec<CompositorRegion>,
+}
+
+thread_local! {
+    static FRAME_REGIONS: RefCell<HashMap<AnyWindowHandle, PendingRegions>> =
+        RefCell::new(HashMap::new());
+}
+
+fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
+    let key = window.window_handle();
+    let schedule = FRAME_REGIONS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        let pending = map.entry(key).or_insert_with(|| PendingRegions {
+            scheduled: false,
+            regions: Vec::new(),
+        });
+        if let Some(region) = region
+            && pending.regions.len() < MAX_COMPOSITOR_REGIONS
+            && !pending.regions.iter().any(|existing| existing == &region)
+        {
+            pending.regions.push(region);
+        }
+        let schedule = !pending.scheduled;
+        pending.scheduled = true;
+        schedule
+    });
+    if schedule {
+        window.on_next_frame(move |window, _| {
+            let regions = FRAME_REGIONS.with(|cell| {
+                cell.borrow_mut()
+                    .remove(&key)
+                    .map_or_else(Vec::new, |pending| pending.regions)
+            });
+            window.set_compositor_regions(&regions);
+        });
+    }
+}
+
+/// Record a component surface hint while it paints.
+///
+/// Components call this through [`record_bounds`] or [`surface_hint`]. The
+/// collector deduplicates in paint order, applies preference and capability
+/// fallback, and submits one region list to the window's active effect layer
+/// after the frame. Repeated identical regions are ignored.
+pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Preferences) {
+    let effective = region.tag.effective(preferences);
+    let converted = if effective.wants_blur() {
+        region.clipped(surface_size(window)).map(|clipped| {
+            CompositorRegion::new(
+                clipped.x,
+                clipped.y,
+                clipped.width,
+                clipped.height,
+                clipped.radius,
+                compositor_tag(effective),
+            )
+        })
+    } else {
+        None
+    };
+    record_compositor_region(window, converted);
+}
+
+/// Record a surface region from window-local paint bounds.
+pub fn record_bounds(
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    tag: SurfaceTag,
+    preferences: Preferences,
+) {
+    record_region(window, region_from_bounds(bounds, radius, tag), preferences);
+}
+
+/// A transparent paint helper that records its own painted bounds as a
+/// Meniscus surface region. Components include it automatically; custom
+/// Meniscus-like chrome can add it to its own subtree.
+pub fn surface_hint(
+    radius: f32,
+    tag: SurfaceTag,
+    preferences: Preferences,
+) -> impl IntoElement + use<> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            record_bounds(window, bounds, radius, tag, preferences);
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// Configure Meniscus compositor integration for a window.
+///
+/// The host still owns the window and any layer lifecycle. Meniscus disables
+/// the overlay split when blur is unavailable or forced opaque, applies the
+/// matching window background appearance, and component paint hints flush
+/// automatically to the active effect layer.
+pub fn configure_window(window: &mut Window, tokens: &Tokens, overlay_split: bool) {
+    let enabled = overlay_split && tokens.blur_available();
+    set_overlay_split(window, enabled);
+    window.set_background_appearance(crate::theme::materials::glass_window_background(tokens));
+}
 
 /// Maximum number of regions forwarded for one window surface.
 ///
@@ -230,10 +341,17 @@ pub fn follow_cursor_light(
 mod tests {
     type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
-    use gpui::{Context, Render, TestAppContext, div, point, prelude::*, px, size};
+    use gpui::{Context, Render, TestAppContext, div, point, px, size};
 
     use super::*;
     use crate::theme::SurfaceOptics;
+
+    fn supported() -> Preferences {
+        Preferences {
+            compositor_blur: crate::theme::BlurCapability::Supported,
+            ..Preferences::default()
+        }
+    }
 
     struct EmptyView;
 
@@ -308,7 +426,7 @@ mod tests {
 
     #[test]
     fn test_theme_compositor_regions_preserve_order_skip_invalid_and_bound() -> Result<()> {
-        let normal = Preferences::default();
+        let normal = supported();
         let input = [
             SurfaceRegion::new(10., 10., 20., 20., 99., SurfaceTag::Glass),
             SurfaceRegion::new(-10., 0., 0., 10., 0., SurfaceTag::Frost),
@@ -340,23 +458,29 @@ mod tests {
             SurfaceRegion::pebble(0., 40., 80., 30., SurfaceTag::Frost),
             SurfaceRegion::pebble(0., 80., 80., 30., SurfaceTag::DarkFrost),
         ];
-        assert_eq!(
-            regions(&input, [200., 200.], Preferences::default()).len(),
-            3
-        );
+        assert_eq!(regions(&input, [200., 200.], supported()).len(), 3);
         for preferences in [
             Preferences {
                 reduced_transparency: true,
-                ..Preferences::default()
+                ..supported()
             },
             Preferences {
                 high_contrast: true,
-                ..Preferences::default()
+                ..supported()
             },
             Preferences {
                 power_saver: true,
-                ..Preferences::default()
+                ..supported()
             },
+            Preferences {
+                force_opaque: true,
+                ..supported()
+            },
+            Preferences {
+                compositor_blur: crate::theme::BlurCapability::Unsupported,
+                ..supported()
+            },
+            Preferences::default(),
         ] {
             assert!(regions(&input, [200., 200.], preferences).is_empty());
             assert_eq!(SurfaceTag::Glass.optics(preferences), SurfaceOptics::NONE);
@@ -384,12 +508,12 @@ mod tests {
         let hints = [SurfaceRegion::pebble(10., 10., 80., 30., SurfaceTag::Glass)];
 
         let result = window.update(cx, |_, window, _| {
-            apply_regions(window, &hints, Preferences::default());
-            let expected = regions(&hints, surface_size(window), Preferences::default());
+            apply_regions(window, &hints, supported());
+            let expected = regions(&hints, surface_size(window), supported());
             assert_eq!(expected.len(), 1);
             assert_eq!(window.compositor_regions(), expected.as_slice());
 
-            apply_regions(window, &hints, Preferences::default());
+            apply_regions(window, &hints, supported());
             assert_eq!(window.compositor_regions(), expected.as_slice());
 
             apply_regions(
@@ -397,16 +521,16 @@ mod tests {
                 &hints,
                 Preferences {
                     high_contrast: true,
-                    ..Preferences::default()
+                    ..supported()
                 },
             );
             assert!(window.compositor_regions().is_empty());
 
-            apply_regions(window, &hints, Preferences::default());
+            apply_regions(window, &hints, supported());
             set_overlay_split(window, true);
             assert_eq!(effect_layer(window), CompositorLayer::Overlay);
             assert!(window.compositor_layer_split().enabled);
-            apply_regions(window, &hints, Preferences::default());
+            apply_regions(window, &hints, supported());
             assert_eq!(window.compositor_regions(), expected.as_slice());
 
             apply_regions(
@@ -414,14 +538,14 @@ mod tests {
                 &hints,
                 Preferences {
                     reduced_transparency: true,
-                    ..Preferences::default()
+                    ..supported()
                 },
             );
             assert!(window.compositor_regions().is_empty());
             clear_regions(window);
             assert!(window.compositor_regions().is_empty());
 
-            apply_regions(window, &hints, Preferences::default());
+            apply_regions(window, &hints, supported());
             set_overlay_split(window, false);
             assert_eq!(effect_layer(window), CompositorLayer::Base);
             assert!(!window.compositor_layer_split().enabled);
@@ -438,6 +562,63 @@ mod tests {
             assert_eq!(cursor_light_in_window(window, point(px(2.), px(4.))), None);
             let subscription = observe_cursor_light(window, |_, _| {});
             drop(subscription);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_records_deduped_regions_and_flushes_after_frame(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let result = window.update(cx, |_, window, cx| {
+            let bounds = Bounds::new(point(px(4.), px(6.)), size(px(80.), px(30.)));
+            record_bounds(window, bounds, 15., SurfaceTag::Frost, supported());
+            record_bounds(window, bounds, 15., SurfaceTag::Frost, supported());
+            record_bounds(
+                window,
+                Bounds::new(point(px(10.), px(10.)), size(px(40.), px(20.))),
+                8.,
+                SurfaceTag::Glass,
+                supported(),
+            );
+            assert!(window.compositor_regions().is_empty());
+            assert!(window.simulate_next_frame(cx) >= 1);
+            assert_eq!(
+                window.compositor_regions(),
+                &[
+                    CompositorRegion::new(4., 6., 80., 30., 15., "frost"),
+                    CompositorRegion::new(10., 10., 40., 20., 8., "glass"),
+                ]
+            );
+
+            // A fallback frame clears the previous hints.
+            record_bounds(
+                window,
+                bounds,
+                15.,
+                SurfaceTag::Frost,
+                Preferences::default(),
+            );
+            assert!(window.simulate_next_frame(cx) >= 1);
+            assert!(window.compositor_regions().is_empty());
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_configure_window_disables_split_without_blur(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let result = window.update(cx, |_, window, _| {
+            let unknown = Tokens::default();
+            configure_window(window, &unknown, true);
+            assert!(!window.compositor_layer_split().enabled);
+
+            let supported_tokens = Tokens::new(crate::theme::Meniscus::default(), supported());
+            configure_window(window, &supported_tokens, true);
+            assert!(window.compositor_layer_split().enabled);
+            configure_window(window, &supported_tokens, false);
+            assert!(!window.compositor_layer_split().enabled);
         });
         assert!(result.is_ok(), "window update should succeed");
     }

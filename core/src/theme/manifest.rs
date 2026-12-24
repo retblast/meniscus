@@ -2290,9 +2290,13 @@ mod tests {
         // -- Exec
         // #656769 reads on the resting utility tint, but not once a press
         // darkens it. The tokens stand, and control text takes `colors.ink`.
+        let supported = Preferences {
+            compositor_blur: crate::theme::BlurCapability::Supported,
+            ..Preferences::default()
+        };
         let meniscus = parse("[colors]\nink_glass = \"#656769\"")?;
-        let tokens = Tokens::new(meniscus, Preferences::default()).over(white);
-        let designed = Tokens::default().over(white);
+        let tokens = Tokens::new(meniscus, supported).over(white);
+        let designed = Tokens::new(Meniscus::default(), supported).over(white);
 
         // -- Check
         assert_eq!(tokens.utility.text, meniscus.colors.ink);

@@ -23,6 +23,9 @@ pub use chrono::NaiveDate;
 
 use crate::theme::{ControlState, MaterialType, Tokens, controls, materials, pebble};
 
+/// Callback invoked when a day cell is chosen.
+type DaySelectHandler = Rc<dyn Fn(NaiveDate, &mut Window, &mut App)>;
+
 /// Localized weekday and month names plus the first weekday column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarLocale {
@@ -306,6 +309,7 @@ fn read_pipe(
 #[derive(Default)]
 pub struct CalendarState {
     month: Option<NaiveDate>,
+    selected: Option<NaiveDate>,
     pub locale: CalendarLocale,
     pub scroll: controls::PageScroll,
 }
@@ -323,6 +327,16 @@ impl CalendarState {
         } else {
             self.month = shift_month(self.shown(today), months);
         }
+    }
+
+    /// The chosen day, defaulting to `today`.
+    pub fn selected(&self, today: NaiveDate) -> NaiveDate {
+        self.selected.unwrap_or(today)
+    }
+
+    /// Choose a day from the month grid.
+    pub fn select(&mut self, date: NaiveDate) {
+        self.selected = Some(date);
     }
 
     /// Replace the locale, for example after a background `locale` read.
@@ -366,8 +380,19 @@ pub fn month_grid(
     locale: &CalendarLocale,
     tokens: &Tokens,
 ) -> gpui::Stateful<gpui::Div> {
+    month_grid_interactive(today, today, shown, locale, tokens, None)
+}
+
+fn month_grid_interactive(
+    today: NaiveDate,
+    selected: NaiveDate,
+    shown: NaiveDate,
+    locale: &CalendarLocale,
+    tokens: &Tokens,
+    on_select: Option<DaySelectHandler>,
+) -> gpui::Stateful<gpui::Div> {
     let (_, _, secondary) = materials::frost_palette(tokens);
-    let (today_fill, today_edge, today_ink) =
+    let (_, _, today_ink) =
         materials::resolve_style(ControlState::Selected, MaterialType::Utility, tokens);
     let month_name = locale.month_name(shown.month0());
     let mut days = div()
@@ -407,30 +432,51 @@ pub fn month_grid(
                         .items_center()
                         .justify_center();
                     if let Some(day) = day {
-                        let today_label = if *day == today { ", today" } else { "" };
-                        let label =
-                            format!("{month_name} {}, {}{today_label}", day.day(), day.year());
-                        cell.child(
-                            div()
-                                .id(("calendar-day", day.day() as usize))
-                                .role(Role::GridCell)
-                                .aria_label(label)
-                                .min_w(px(tokens.controls.target))
-                                .min_h(px(tokens.controls.target))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(tokens.inset_radius()))
-                                .when(*day == today, |day| {
-                                    day.bg(today_fill)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(today_ink)
-                                        .when_some(today_edge, |day, edge| {
-                                            day.border_1().border_color(edge)
-                                        })
-                                })
-                                .child(day.day().to_string()),
+                        let is_today = *day == today;
+                        let is_selected = *day == selected;
+                        let today_label = if is_today { ", today" } else { "" };
+                        let selected_label = if is_selected { ", selected" } else { "" };
+                        let label = format!(
+                            "{month_name} {}, {}{today_label}{selected_label}",
+                            day.day(),
+                            day.year()
+                        );
+                        let radius = tokens.inset_radius();
+                        let column = div()
+                            .when(is_selected || is_today, |number| {
+                                number
+                                    .text_color(today_ink)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .child(day.day().to_string());
+                        let mut button = pebble::control_with_face(
+                            format!("calendar-day-{}", day.day()),
+                            label,
+                            column,
+                            None,
+                            Some(is_selected),
+                            true,
+                            pebble::Style::default(),
+                            Role::GridCell,
+                            radius,
+                            px(0.),
+                            tokens,
                         )
+                        .w(px(tokens.controls.target))
+                        .aria_selected(is_selected);
+                        if let Some(on_select) = on_select.clone() {
+                            let date = *day;
+                            button =
+                                button.on_click(move |_, window, cx| on_select(date, window, cx));
+                        } else {
+                            button = button.tab_index(-1);
+                        }
+                        if is_today && !is_selected {
+                            button = button
+                                .border_1()
+                                .border_color(materials::to_rgba(tokens.focus.color));
+                        }
+                        cell.child(button)
                     } else {
                         cell
                     }
@@ -486,7 +532,21 @@ pub fn calendar_page(
     tokens: &Tokens,
     on_move: impl Fn(i8, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    calendar_page_with_selection(calendar, today, agenda, tokens, on_move, |_, _, _| {})
+}
+
+/// Render the calendar page with a callback when a day cell is chosen.
+pub fn calendar_page_with_selection(
+    calendar: &CalendarState,
+    today: NaiveDate,
+    agenda: &AgendaState,
+    tokens: &Tokens,
+    on_move: impl Fn(i8, &mut Window, &mut App) + 'static,
+    on_select: impl Fn(NaiveDate, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
     let shown = calendar.shown(today);
+    let selected = calendar.selected(today);
+    let on_select: DaySelectHandler = Rc::new(on_select);
     let month_name = calendar.locale.month_name(shown.month0());
     let on_move = Rc::new(on_move);
     let move_controls = div().flex().justify_between().gap_2().children(
@@ -519,7 +579,14 @@ pub fn calendar_page(
                 .child(format!("{month_name} {}", shown.year())),
         )
         .child(move_controls)
-        .child(month_grid(today, shown, &calendar.locale, tokens))
+        .child(month_grid_interactive(
+            today,
+            selected,
+            shown,
+            &calendar.locale,
+            tokens,
+            Some(on_select),
+        ))
         .child("Next seven days")
         .child(agenda_list(agenda));
     let body = controls::ring_room(body, controls::FocusShape::Rectangle, tokens);
@@ -569,8 +636,12 @@ mod tests {
             calendar.shown(today),
             NaiveDate::from_ymd_opt(2024, 3, 1).ok_or("date")?
         );
+        let chosen = NaiveDate::from_ymd_opt(2024, 3, 12).ok_or("date")?;
+        calendar.select(chosen);
+        assert_eq!(calendar.selected(today), chosen);
         calendar.reset_month();
         assert_eq!(calendar.shown(today), today);
+        assert_eq!(calendar.selected(today), chosen);
         Ok(())
     }
 

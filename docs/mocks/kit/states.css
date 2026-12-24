@@ -82,5 +82,5 @@ body.reduced-motion * {
 
 :where(button, input, .mn-btn, .mn-pill, .mn-pebble, .mn-toggle):focus-visible {
 	outline: var(--mn-focus-width, 2px) solid var(--mn-accent-ink);
-	outline-offset: var(--mn-focus-gap, 3px);
+	outline-offset: calc(-1 * var(--mn-focus-width, 2px));
 }

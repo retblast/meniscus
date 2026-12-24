@@ -61,16 +61,19 @@ gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533
 Minimal token and control usage:
 
 ```rust
-use meniscus_core::theme::{Meniscus, Preferences, Tokens};
+use meniscus_core::theme::{BlurCapability, Meniscus, Preferences, Tokens};
 use meniscus_ui::{button, materials, pebble};
 
-let tokens = Tokens::new(
+let mut tokens = Tokens::new(
     Meniscus::default(),
     Preferences {
         reduced_motion: true,
         ..Preferences::default()
     },
 );
+// Report the compositor capability after querying it. Unknown or unsupported
+// blur uses opaque fallbacks; never expose translucent surfaces over no blur.
+tokens.set_compositor_blur(BlurCapability::Supported);
 let card = materials::paper_card(&tokens);
 let action = button::droplet("apply", "Apply", button::Tone::Accent, &tokens);
 ```
@@ -84,6 +87,41 @@ cx.set_global(families);
 
 See [docs/design-guide.md](docs/design-guide.md) for which material or control
 to choose, required states, and boundaries when porting `rshell` or `rterm`.
+
+### Consumer contracts
+
+- **Row:** `row::Row` only applies projective press physics when `on_click` is
+  set; passive rows stay still, and disabled rows keep `block_panel_press`.
+  `selected(bool)` also sets default `aria_selected` while explicit
+  `aria_selected`/`aria_toggled` overrides win. Use `full_width(false)` and
+  `stacked(true)` for fit-content shortcut tiles.
+- **Toast motion:** Use `toast::ToastRenderer` with `ToastFrame { data, pose }`,
+  `ToastPresenter`, `ToastPresence` and `ToastMotion` on a host-owned surface.
+  `toast_card` remains for simple static cards. Meniscus never opens windows or
+  layer surfaces.
+- **Projective control:** `materials::projective_control` returns the face
+  only. Finish it with `materials::finish_projective_control`, or use
+  `materials::projective_control_pressed` for a complete pressed control.
+- **Button ARIA:** `button::button`, `button::icon_button` and
+  `button::styled` take `selected: Option<bool>`. Use `None` for momentary
+  actions and `Some(bool)` only for toggles.
+- **Tabs:** `tab::TabStyle` owns the paper-tab face, ink, edges, shadow, radii,
+  padding and close content (including dark terminal surfaces). `tab_folder`
+  and `tab_folder_styled` build one connected sheet whose entries may carry
+  grouped panes; `tab::grouped_tabs` remains available for fixed-width grouped
+  strips with overflow, drag reorder, Alt-hover reveal and title scrolling.
+  `tab_item` and `tab_panel` are deprecated.
+- **Blur capability:** Call `tokens.set_compositor_blur(BlurCapability::Supported)`
+  only when the compositor blurs this window. Unknown, unsupported,
+  `reduced_transparency`, `high_contrast`, `power_saver` and
+  `Preferences::force_opaque` all use opaque fallbacks and
+  `WindowBackgroundAppearance::Opaque`.
+- **Compositor regions:** Components record their own `SurfaceRegion` hints
+  while painting and Meniscus flushes one ordered deduplicated list per
+  window/frame. Call `compositor::configure_window(window, tokens, split)` for
+  layer-split and background integration; the host still owns windows and
+  layer-surface lifecycle. Low-level `apply_regions`/`overlay_layer` APIs stay
+  available for advanced hosts.
 
 ## Verification
 

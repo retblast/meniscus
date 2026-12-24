@@ -235,7 +235,7 @@ pub struct DarkFrost {
     /// Tint, `#2E3436`.
     pub tint: Color,
 
-    /// Tint opacity, 90%.
+    /// Tint opacity, 72%.
     pub opacity: Opacity,
 
     /// Rim: white 18% plus black 35%.
@@ -891,7 +891,7 @@ impl Default for DarkFrost {
     fn default() -> Self {
         Self {
             tint: Color::from_rgb(0x2E, 0x34, 0x36),
-            opacity: Opacity::from_percent(90),
+            opacity: Opacity::from_percent(72),
             rim: Rim {
                 light: white(18),
                 dark: black(35),

@@ -6,30 +6,247 @@
 //! close button inside the tab is hit-test isolated so clicking or pressing it
 //! never selects or depresses the tab or its panel.
 use super::controls::{
-    ButtonLightFocus, FOCUS_MARK, HoverFade, PressVisual, Pressure, ProjectedPressure,
-    block_panel_press, focus_ring, press_position, project_panel_padding, projected_content,
-    shadow_layer,
+    ButtonLightFocus, FOCUS_MARK, PressVisual, Pressure, ProjectedPressure, block_panel_press,
+    focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
-use super::materials::to_rgba;
-use super::pebble::face;
-use super::{ControlState, Tokens};
+use super::materials::{stone_gradient, to_rgba};
+use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
-    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Display,
-    Element, ElementId, FlexDirection, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    LayoutId, MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString, Style, Window, canvas,
-    div, outline, point, prelude::*, px, relative, rgba, size,
+    AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
+    Display, Div, Element, ElementId, FlexDirection, FontWeight, GlobalElementId,
+    InspectorElementId, LayoutId, MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString,
+    Stateful, Style, Window, canvas, div, point, prelude::*, px, relative, rgba, size,
 };
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const HOVER_MARK: Hsla = Hsla {
-    h: 0.2,
-    s: 1.,
-    l: 0.5,
-    a: 0.,
-};
+const TAB_REVEAL_EXTENSION: f32 = 30.;
+const TAB_SCROLL_SPEED: f32 = 40.;
+const TAB_SCROLL_PAUSE: f32 = 0.6;
+const FOLDER_TAB_TILT: f32 = 0.35;
+
+/// Visual ownership for Meniscus folder tabs and grouped tabs.
+///
+/// `TabStyle` carries every surface decision so an application can style a
+/// dark terminal notebook or an editor surface without cloning `Tokens` or
+/// hiding the paper face. Start from [`TabStyle::from_tokens`] and override
+/// the fields you need.
+#[derive(Clone, Debug)]
+pub struct TabStyle {
+    /// Face of the selected tab ear and folder sheet.
+    pub selected_face: Color,
+
+    /// Ink on the selected tab ear.
+    pub selected_ink: Color,
+
+    /// Face of an inactive tab ear. Transparent keeps the ear optically clear.
+    pub inactive_face: Color,
+
+    /// Ink on an inactive tab ear.
+    pub inactive_ink: Color,
+
+    /// Edge line of the selected ear and sheet.
+    pub selected_edge: Color,
+
+    /// Edge line of the content panel.
+    pub panel_edge: Color,
+
+    /// Optional edge line for inactive ears.
+    pub inactive_edge: Color,
+
+    /// Drop shadow cast by the sheet; `None` removes it.
+    pub shadow: Option<super::meniscus::Shadow>,
+
+    /// Top corner radius of a tab ear.
+    pub ear_radius: f32,
+
+    /// Outer corner radius of the folder panel.
+    pub panel_radius: f32,
+
+    /// Concave fillet radius where the active ear joins the panel.
+    pub foot_radius: f32,
+
+    /// Horizontal padding inside a tab.
+    pub padding: f32,
+
+    /// Gap between a tab's icon, label and close control.
+    pub gap: f32,
+
+    /// Least height of a tab ear.
+    pub height: f32,
+
+    /// Fixed width of one pane button inside a grouped folder tab.
+    pub pane_width: f32,
+
+    /// Square size of the close control.
+    pub close_size: f32,
+
+    /// Corner radius of the close control.
+    pub close_radius: f32,
+
+    /// Hover fill of the close control.
+    pub close_hover: Color,
+
+    /// Visible glyph or content of the close control.
+    pub close_glyph: SharedString,
+
+    /// Fill the available width when placed in a sized parent.
+    pub fill_width: bool,
+}
+
+impl Default for TabStyle {
+    fn default() -> Self {
+        let meniscus = super::Meniscus::default();
+        let paper = meniscus.paper;
+        let slate = super::RiverSlate::light().with_accent(meniscus.colors.accent);
+        Self {
+            selected_face: slate.face,
+            selected_ink: meniscus.colors.accent_ink,
+            inactive_face: slate.inactive_face,
+            inactive_ink: slate.inactive_ink,
+            selected_edge: slate.border,
+            panel_edge: slate.border,
+            inactive_edge: slate.inactive_border,
+            shadow: Some(paper.shadow),
+            ear_radius: meniscus.radii.button,
+            panel_radius: meniscus.radii.container,
+            foot_radius: 6.,
+            padding: 12.,
+            gap: 8.,
+            height: meniscus.controls.target,
+            pane_width: 112.,
+            close_size: meniscus.controls.target.min(24.),
+            close_radius: meniscus.radii.chip,
+            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
+            close_glyph: "×".into(),
+            fill_width: false,
+        }
+    }
+}
+
+impl TabStyle {
+    /// Resolve the default River Slate tab style from a token snapshot.
+    pub fn from_tokens(tokens: &Tokens) -> Self {
+        let meniscus = tokens.meniscus();
+        let high_contrast = tokens.preferences().high_contrast;
+        let slate = tokens.river_slate;
+        let edge = if high_contrast {
+            tokens.fallbacks.edge
+        } else {
+            slate.border
+        };
+        let inactive_edge = if high_contrast {
+            tokens.fallbacks.edge
+        } else {
+            slate.inactive_border
+        };
+        Self {
+            selected_face: slate.face,
+            selected_ink: tokens.accent_ink,
+            inactive_face: slate.inactive_face,
+            inactive_ink: slate.inactive_ink,
+            selected_edge: edge,
+            panel_edge: edge,
+            inactive_edge,
+            shadow: (!high_contrast).then_some(meniscus.paper.shadow),
+            ear_radius: tokens.radii.button,
+            panel_radius: tokens.radii.container,
+            foot_radius: 6.,
+            padding: 12.,
+            gap: 8.,
+            height: tokens.controls.target,
+            pane_width: 112.,
+            close_size: tokens.controls.target.min(24.),
+            close_radius: tokens.radii.button,
+            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
+            close_glyph: "×".into(),
+            fill_width: false,
+        }
+    }
+
+    pub fn with_fill_width(mut self, fill_width: bool) -> Self {
+        self.fill_width = fill_width;
+        self
+    }
+
+    pub fn with_selected_face(mut self, face: Color) -> Self {
+        self.selected_face = face;
+        self
+    }
+
+    pub fn with_selected_ink(mut self, ink: Color) -> Self {
+        self.selected_ink = ink;
+        self
+    }
+
+    pub fn with_inactive_face(mut self, face: Color) -> Self {
+        self.inactive_face = face;
+        self
+    }
+
+    pub fn with_inactive_ink(mut self, ink: Color) -> Self {
+        self.inactive_ink = ink;
+        self
+    }
+
+    pub fn with_selected_edge(mut self, edge: Color) -> Self {
+        self.selected_edge = edge;
+        self
+    }
+
+    pub fn with_panel_edge(mut self, edge: Color) -> Self {
+        self.panel_edge = edge;
+        self
+    }
+
+    pub fn with_inactive_edge(mut self, edge: Color) -> Self {
+        self.inactive_edge = edge;
+        self
+    }
+
+    pub fn with_shadow(mut self, shadow: Option<super::meniscus::Shadow>) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    pub fn with_radii(mut self, ear: f32, panel: f32, foot: f32) -> Self {
+        self.ear_radius = ear;
+        self.panel_radius = panel;
+        self.foot_radius = foot;
+        self
+    }
+
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn with_height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn with_close(
+        mut self,
+        glyph: impl Into<SharedString>,
+        size: f32,
+        radius: f32,
+        hover: Color,
+    ) -> Self {
+        self.close_glyph = glyph.into();
+        self.close_size = size;
+        self.close_radius = radius;
+        self.close_hover = hover;
+        self
+    }
+}
 
 /// Shared live press state linking a [`tab_item`] to its paired [`tab_panel`].
 #[derive(Clone, Default)]
@@ -48,7 +265,21 @@ pub type TabCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'sta
 /// Callback invoked when a tab ear is activated.
 pub type TabSelectHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// One pane button inside a grouped folder tab.
+pub struct TabPane {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Option<crate::icons::IconName>,
+    pub on_select: TabSelectHandler,
+    pub on_close: Option<TabCloseHandler>,
+    pub close_label: SharedString,
+}
+
 /// One tab entry passed to [`tab_folder`].
+///
+/// An entry with a non-empty `panes` list renders one grouped tab ear with a
+/// clickable button per pane. Single tabs leave `panes` empty and use
+/// `label`, `content`, `on_select` and `on_close`.
 pub struct TabFolderEntry {
     pub id: SharedString,
     pub label: SharedString,
@@ -56,6 +287,10 @@ pub struct TabFolderEntry {
     pub on_select: TabSelectHandler,
     pub on_close: Option<TabCloseHandler>,
     pub close_label: SharedString,
+    pub panes: Vec<TabPane>,
+    pub active_pane: usize,
+    pub reveal: Option<GroupedTabReveal>,
+    pub on_reveal_change: Option<GroupedNotifyHandler>,
 }
 
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
@@ -71,14 +306,19 @@ pub fn coupled_visual(visual: PressVisual) -> Option<PressVisual> {
     (visual.amount > 0.).then_some(visual)
 }
 
-/// Shared tab item matching Meniscus matte sea-glass styling and driving coupled
-/// press state through `press`.
+/// Standalone tab item with a caller-owned [`TabStyle`] and coupled press
+/// state through `press`.
 ///
-/// Unselected tabs stay optically clear at rest and reveal a faint sea-glass
-/// boundary on hover or focus. Selected tabs wear a matte sea-glass surface.
-/// When `on_close` is provided, the inner close button blocks the tab's press
-/// and stops click propagation so closing never selects or depresses the tab
-/// or its paired panel.
+/// Tabs use their own surface style, not pebble-button fill. Unselected tabs
+/// stay optically clear unless `TabStyle::inactive_face` is visible, and tint
+/// their label, icon and close glyph to `selected_ink` on hover. Selected tabs
+/// use `selected_face` and `selected_ink`. When `on_close` is provided, the
+/// inner close button blocks the tab press and stops click propagation so
+/// closing never selects or depresses the tab or its paired panel.
+///
+/// Legacy standalone tab item. Prefer [`tab_folder_styled`] or
+/// [`tab_item_styled`] with a [`TabStyle`].
+#[deprecated(note = "use tab_folder_styled or tab_item_styled with a TabStyle")]
 #[expect(
     clippy::too_many_arguments,
     reason = "Matches the existing public tab_item API across meniscus consumers"
@@ -94,110 +334,86 @@ pub fn tab_item(
     close_label: impl Into<SharedString>,
     tokens: &Tokens,
 ) -> impl IntoElement {
+    let style = TabStyle::from_tokens(tokens);
+    tab_item_styled(
+        id,
+        label,
+        content,
+        selected,
+        press,
+        on_select,
+        on_close,
+        close_label,
+        style,
+        tokens,
+    )
+}
+
+/// Standalone tab item with a caller-owned [`TabStyle`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tab id, label, content, state, press, callbacks and style are explicit UI inputs"
+)]
+pub fn tab_item_styled(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    selected: bool,
+    press: TabPress,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: Option<TabCloseHandler>,
+    close_label: impl Into<SharedString>,
+    style: TabStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
     let tab_id: SharedString = id.into();
     let close_id = SharedString::from(format!("{tab_id}-close"));
     let close_label: SharedString = close_label.into();
-    let radius = tokens.radii.button;
+    let radius = style.ear_radius;
     let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
-    let close_size = tokens.controls.target.min(24.);
-    let close_hover_bg = rgba(0xffffff73);
+    let close_size = style.close_size;
+    let close_hover_bg = to_rgba(style.close_hover);
+    let close_glyph = style.close_glyph.clone();
+    let close_radius = style.close_radius;
+    let selected_ink = to_rgba(style.selected_ink);
+    let inactive_ink = to_rgba(style.inactive_ink);
+    let inactive_face = to_rgba(style.inactive_face);
+    let inactive_edge = to_rgba(style.inactive_edge);
+    let padding_x = px(style.padding);
+    let tab_gap = px(style.gap);
+    let min_height = px(style.height);
     let tab_progress = press.0.clone();
-    let visual_progress = press.0.clone();
-    let (depth, tilt) = panel_press_params(tokens);
+    let (_, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
-    let accent = to_rgba(tokens.accent);
-    let solid_fill = to_rgba(tokens.fallbacks.utility);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let duration = if prefs.reduced_motion {
-        Duration::ZERO
+
+    let river_slate = tokens.river_slate;
+    let opaque_face = if selected {
+        style.selected_face.alpha == 255
     } else {
-        tokens.motion.durations.small
+        style.inactive_face.alpha == 255
     };
-    let selected_face = face(ControlState::Selected, accent);
-    let hover_face = face(ControlState::Hovered, accent);
-    let press_face = face(ControlState::Pressed, accent);
-
-    let bg_layer = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let mark = window.text_style().background_color;
-            let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
-            let active = visual_progress.get().amount.clamp(0., 1.);
-            let amount = window.with_global_id("tab-sea-glass-hover".into(), |id, window| {
-                window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                    let now = Instant::now();
-                    let target = if hovered { 1. } else { 0. };
-                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                    if fade.target() != target {
-                        fade = HoverFade::new(fade.amount(now, duration), target, now);
-                    }
-                    let amount = fade.amount(now, duration);
-                    if amount != target {
-                        window.request_animation_frame();
-                    }
-                    (amount, fade)
-                })
-            });
-            let rest = [0.30, 0.10];
-            let pos = if prefs.reduced_motion || prefs.high_contrast {
-                rest
-            } else if active > 0. {
-                press_position(bounds, visual_progress.get().position)
-            } else if mark == Some(HOVER_MARK) {
-                press_position(bounds, window.mouse_position())
-            } else {
-                rest
-            };
-            if prefs.high_contrast {
-                if selected || hovered || active > 0. {
-                    window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
-                    );
-                }
-                return;
-            }
-            if prefs.reduced_transparency {
-                if selected || hovered || active > 0. {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
-                }
-                return;
-            }
-            for (layer, opacity) in [
-                (
-                    &selected_face,
-                    if selected {
-                        (1. - active) * (1. - 0.12 * amount)
-                    } else {
-                        0.
-                    },
-                ),
-                (
-                    &hover_face,
-                    if selected {
-                        amount * (1. - active) * 0.35
-                    } else {
-                        amount * (1. - active)
-                    },
-                ),
-                (&press_face, active),
-            ] {
-                if opacity > 0.
-                    && let Some(layer) = layer
-                {
-                    layer.paint(bounds, pos, opacity, radius, window);
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0();
-
-    let selected_bg = to_rgba(tokens.paper.background);
-    let selected_edge = if prefs.high_contrast {
-        edge_color
+    let surface_tag = if opaque_face {
+        SurfaceTag::Paper
     } else {
-        tokens.paper.border.map_or(rgba(0x00000014), to_rgba)
+        SurfaceTag::Frost
+    };
+    let selected_bg = to_rgba(style.selected_face);
+    let accent = to_rgba(tokens.accent);
+    let hover_bg = if style.inactive_face.alpha > 0 {
+        to_rgba(style.inactive_face.mix(style.selected_face, 0.35))
+    } else {
+        Rgba {
+            a: accent.a * 0.14,
+            ..accent
+        }
+    };
+    let bevel_shadow = BoxShadow {
+        color: to_rgba(river_slate.bevel).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(1.),
+        spread_radius: px(0.),
+        inset: true,
     };
     let mut tab = div()
         .id(ElementId::from(tab_id))
@@ -212,23 +428,32 @@ pub fn tab_item(
         .flex()
         .items_center()
         .min_w_0()
-        .overflow_hidden()
-        .gap_2()
+        .gap(tab_gap)
         .rounded_t(px(radius))
-        .min_h(px(tokens.controls.target))
-        .px_3()
+        .min_h(min_height)
+        .px(padding_x)
+        .when(style.fill_width, |tab| tab.w_full())
         .when(selected, |tab| {
             tab.bg(selected_bg)
-                .border_t_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(selected_edge)
-                .text_color(to_rgba(tokens.accent_ink))
+                .text_color(selected_ink)
                 .font_weight(FontWeight::SEMIBOLD)
+                .when(!prefs.high_contrast, |tab| tab.shadow(vec![bevel_shadow]))
+        })
+        .when(!selected, |tab| {
+            tab.text_color(inactive_ink)
+                .when(style.inactive_face.alpha > 0, |tab| {
+                    tab.bg(inactive_face)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(inactive_edge)
+                })
         })
         .focusable()
         .tab_index(0)
-        .hover(|s| s.text_bg(HOVER_MARK))
+        .when(!selected, |tab| {
+            tab.hover(move |style| style.bg(hover_bg).text_color(selected_ink))
+        })
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         })
@@ -238,8 +463,8 @@ pub fn tab_item(
         .track_where(tab, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
-        .when(!selected, |tab| tab.child(bg_layer))
         .child(pressure.shade(radius, tokens, Some(press.0), None))
+        .child(super::compositor::surface_hint(radius, surface_tag, prefs))
         .child(content);
 
     if let Some(on_close) = on_close {
@@ -253,11 +478,12 @@ pub fn tab_item(
                 .justify_center()
                 .min_w(px(close_size))
                 .min_h(px(close_size))
-                .rounded(px(radius))
+                .rounded(px(close_radius))
+                .text_bg(gpui::transparent_black())
                 .hover(move |style| style.bg(close_hover_bg))
                 .focusable()
                 .tab_index(0)
-                .child("×")
+                .child(close_glyph)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = true;
                     cx.stop_propagation();
@@ -271,15 +497,16 @@ pub fn tab_item(
         tab = tab.child(close);
     }
 
-    let tab = focus_ring(tab, radius, tokens);
+    let tab = tab_focus_ring(tab, radius, tokens);
     projected_content(
         tab,
         (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
             pose: Box::new(move || tab_progress.get()),
-            depth,
+            depth: tokens.controls.lighting.press_offset,
             tilt,
             padding,
             face: None,
+            tab_ear: true,
         }),
     )
 }
@@ -289,6 +516,7 @@ pub fn tab_item(
 ///
 /// Projective warping is skipped when `reduced_motion` or `high_contrast` is
 /// enabled, while layout and hit targets remain unchanged.
+#[deprecated(note = "prefer tab_folder_styled for unified folder sheets")]
 pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -> impl IntoElement {
     let (depth, tilt) = panel_press_params(tokens);
     let progress = press.0.clone();
@@ -301,6 +529,7 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
             tilt,
             padding: project_panel_padding(tokens),
             face: None,
+            tab_ear: false,
         }),
     )
 }
@@ -310,8 +539,13 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
 ///
 /// Pressing the active tab ear (outside its close button) or empty space in the
 /// panel body tilts and recedes the entire folder sheet around one shared pivot
-/// with zero seam splitting. Inactive tabs remain independent optically clear
-/// sea-glass pebbles.
+/// with zero seam splitting. Keyboard focus on the active tab draws one ring
+/// around the same ear-plus-panel contour. Inactive tabs keep the paper tab
+/// style, stay optically clear by default, and tint their ink on hover.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tab folder layout, callbacks, style, tokens and text context are explicit UI inputs"
+)]
 pub fn tab_folder(
     id: impl Into<SharedString>,
     entries: Vec<TabFolderEntry>,
@@ -320,199 +554,695 @@ pub fn tab_folder(
     on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     panel_content: impl IntoElement,
     tokens: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let style = TabStyle::from_tokens(tokens);
+    tab_folder_styled(
+        id,
+        entries,
+        active,
+        trailing,
+        on_drag_start,
+        panel_content,
+        style,
+        tokens,
+        window,
+        cx,
+    )
+}
+
+/// Build a unified folder tab sheet with a caller-owned [`TabStyle`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tab folder layout, callbacks, style and tokens are explicit UI inputs"
+)]
+pub fn tab_folder_styled(
+    id: impl Into<SharedString>,
+    entries: Vec<TabFolderEntry>,
+    active: usize,
+    trailing: Option<AnyElement>,
+    on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    panel_content: impl IntoElement,
+    style: TabStyle,
+    tokens: &Tokens,
+    window: &Window,
+    cx: &App,
 ) -> impl IntoElement {
     let folder_id: SharedString = id.into();
     let prefs = tokens.preferences();
-    let ear_radius = tokens.radii.button;
-    let panel_radius = tokens.radii.container;
-    let paper = tokens.meniscus().paper;
-    let paper_bg = to_rgba(tokens.paper.background);
-    let paper_edge = if prefs.high_contrast {
-        to_rgba(tokens.fallbacks.edge)
-    } else {
-        tokens.paper.border.map_or(rgba(0x00000014), to_rgba)
-    };
-    let close_size = tokens.controls.target.min(24.);
-    let close_hover_bg = rgba(0xffffff73);
+    let ear_radius = style.ear_radius;
+    let panel_radius = style.panel_radius;
+    let foot_radius = style.foot_radius;
+    let (paper_top, paper_bottom) = stone_gradient(style.selected_face);
+    let paper_edge = to_rgba(style.panel_edge);
+    let close_size = style.close_size;
+    let close_hover_bg = to_rgba(style.close_hover);
+    let close_glyph = style.close_glyph.clone();
+    let close_radius = style.close_radius;
+    let selected_ink = to_rgba(style.selected_ink);
     let accent = to_rgba(tokens.accent);
-    let solid_fill = to_rgba(tokens.fallbacks.utility);
-    let edge_color = to_rgba(tokens.fallbacks.edge);
-    let duration = if prefs.reduced_motion {
-        Duration::ZERO
+    let river_slate = tokens.river_slate;
+    let inactive_face_color = if style.inactive_face.alpha > 0 {
+        style.inactive_face
     } else {
-        tokens.motion.durations.small
+        river_slate.inactive_face
     };
+    let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
+    let hover_bg = to_rgba(
+        style
+            .selected_face
+            .mix(tokens.accent, 0.06)
+            .mix(Color::white(), 0.05),
+    );
+    let active_pane_hover_bg = hover_bg;
+    let inactive_ink = to_rgba(style.inactive_ink);
+    let inactive_face = to_rgba(inactive_face_color);
+    let inactive_edge = to_rgba(style.inactive_edge);
+    let selected_edge = to_rgba(style.selected_edge);
+    let tuck_shadow = BoxShadow {
+        color: to_rgba(river_slate.tuck).into(),
+        offset: point(px(0.), px(-3.)),
+        blur_radius: px(6.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let bevel_color = if style.selected_face.luminance() < 0.35 {
+        Color::new(
+            river_slate.bevel.red,
+            river_slate.bevel.green,
+            river_slate.bevel.blue,
+            (u16::from(river_slate.bevel.alpha) / 3).max(1) as u8,
+        )
+    } else {
+        river_slate.bevel
+    };
+    let top_bevel = to_rgba(bevel_color);
+    let padding_x = px(style.padding);
+    let tab_gap = px(style.gap);
+    let tab_height = px(style.height);
     let shared_pressure = Pressure::projective(tokens);
     let shared_press = Rc::new(Cell::new(PressVisual::default()));
+    let sheet_focus = Rc::new(Cell::new(false));
     let active_index = if entries.is_empty() {
         0
     } else {
         active.min(entries.len() - 1)
     };
 
+    let build_close = |on_close: TabCloseHandler, close_id: SharedString, label: SharedString| {
+        let close = block_panel_press(
+            div()
+                .id(ElementId::from(close_id))
+                .role(Role::Button)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(close_size))
+                .min_h(px(close_size))
+                .rounded(px(close_radius))
+                .text_bg(gpui::transparent_black())
+                .hover(move |style| style.bg(close_hover_bg))
+                .focusable()
+                .tab_index(0)
+                .child(close_glyph.clone())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = true;
+                    cx.stop_propagation();
+                })
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_close(event, window, cx);
+                }),
+        );
+        focus_ring(close, ear_radius, tokens)
+    };
+
     let mut strip_tabs = Vec::with_capacity(entries.len());
+    let active_ear_hover = Rc::new(Cell::new(false));
     for (index, entry) in entries.into_iter().enumerate() {
         let selected = index == active_index;
-        let close_id = SharedString::from(format!("{}-close", entry.id));
-        let mut tab = div()
-            .id(ElementId::from(entry.id.clone()))
-            .role(Role::Tab)
-            .aria_label(entry.label)
-            .aria_toggled(if selected {
-                gpui::Toggled::True
+        let TabFolderEntry {
+            id: entry_id,
+            label: entry_label,
+            content: entry_content,
+            on_select: entry_on_select,
+            on_close: entry_on_close,
+            close_label: entry_close_label,
+            panes,
+            active_pane,
+            reveal,
+            on_reveal_change,
+        } = entry;
+        if panes.is_empty() {
+            let close_id = SharedString::from(format!("{entry_id}-close"));
+            let reveal_ratio = reveal
+                .as_ref()
+                .map_or(0., |reveal| reveal.width(&entry_id, 1.0));
+            let hover_started = reveal.as_ref().and_then(GroupedTabReveal::hover_started);
+            let text_width = crate::theme::tab_group::pane_text_width(
+                entry_label.as_ref(),
+                selected,
+                cx,
+                window,
+            );
+            let max_label_width = style.pane_width.max(40.);
+            let base_label_width = text_width.min(max_label_width).max(0.);
+            let needed = (text_width - base_label_width).clamp(0., TAB_REVEAL_EXTENSION);
+            let extra = needed * reveal_ratio;
+            let label_width = base_label_width + extra;
+            let capped = text_width > max_label_width;
+            let raw_overflow = text_width - label_width;
+            let overflow = if raw_overflow > 0. {
+                raw_overflow + 8.
             } else {
-                gpui::Toggled::False
-            })
+                0.
+            };
+            let scrolling = reveal_ratio > 0.
+                && !prefs.reduced_motion
+                && hover_started.is_some()
+                && overflow > 0.;
+            let mut label = div().flex().items_center().flex_none().min_w(px(0.));
+            if capped || scrolling {
+                label = label.w(px(label_width)).overflow_hidden();
+            }
+            if scrolling {
+                window.request_animation_frame();
+                let elapsed = hover_started
+                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
+                    .unwrap_or(0.);
+                let offset = crate::theme::tab_group::title_scroll_offset(
+                    elapsed,
+                    overflow,
+                    TAB_SCROLL_SPEED,
+                    TAB_SCROLL_PAUSE,
+                );
+                label = label.child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .left(px(offset))
+                        .whitespace_nowrap()
+                        .child(entry_content),
+                );
+            } else {
+                label = label.child(entry_content);
+            }
+            let mut tab = div()
+                .id(ElementId::from(entry_id.clone()))
+                .role(Role::Tab)
+                .aria_label(entry_label)
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .relative()
+                .flex()
+                .items_center()
+                .flex_none()
+                .min_w_0()
+                .gap(tab_gap)
+                .rounded_t(px(ear_radius))
+                .min_h(tab_height)
+                .when(!selected, |tab| {
+                    tab.h(px(style.height + panel_radius))
+                        .pb(px(panel_radius))
+                        .mb(px(-panel_radius))
+                })
+                .px(padding_x)
+                .focusable()
+                .tab_index(0)
+                .when(selected, |tab| {
+                    tab.text_color(selected_ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |style| {
+                            style.bg(hover_bg).text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
+                })
+                .when(!selected, |tab| {
+                    tab.text_color(inactive_ink)
+                        .bg(inactive_face)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(inactive_edge)
+                        .when(!prefs.high_contrast, |tab| {
+                            tab.shadow(vec![tuck_shadow.clone()])
+                        })
+                        .hover(move |style| {
+                            style
+                                .bg(inactive_hover_bg)
+                                .text_color(selected_ink)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
+                })
+                .capture_any_mouse_down(|_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = false;
+                })
+                .on_click(entry_on_select);
+            if let Some(reveal) = reveal.clone() {
+                let notify = on_reveal_change.clone();
+                let hovered_id = entry_id.clone();
+                tab = tab
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                    .on_hover(move |hover, window, cx| {
+                        let changed = if *hover {
+                            reveal.hover_group(Some(hovered_id.clone()))
+                        } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
+                            reveal.hover_group(None)
+                        } else {
+                            false
+                        };
+                        if changed && let Some(notify) = &notify {
+                            notify(window, cx);
+                        }
+                    });
+            }
+            if selected {
+                tab = attach_focus(tab, sheet_focus.clone());
+                tab = tab.child(hover_probe(active_ear_hover.clone()));
+                tab = shared_pressure
+                    .track_where(tab, false, |_, _, cx| {
+                        !cx.default_global::<ButtonLightFocus>().control_down
+                    })
+                    .child(label);
+                if let Some(on_close) = entry_on_close {
+                    tab = tab.child(build_close(on_close, close_id, entry_close_label));
+                }
+                strip_tabs.push(tab.into_any_element());
+            } else {
+                let local_pressure = Pressure::projective(tokens);
+                let local_press = Rc::new(Cell::new(PressVisual::default()));
+                let pose_progress = local_press.clone();
+                tab = local_pressure
+                    .track_where(tab, false, |_, _, cx| {
+                        !cx.default_global::<ButtonLightFocus>().control_down
+                    })
+                    .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
+                    .child(label);
+                if let Some(on_close) = entry_on_close {
+                    tab = tab.child(build_close(on_close, close_id, entry_close_label));
+                }
+                let depth = tokens.controls.lighting.panel_press_offset;
+                let padding = px(depth + 2.);
+                let wrapped = projected_content(
+                    tab_focus_ring(tab, ear_radius, tokens),
+                    (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
+                        pose: Box::new(move || pose_progress.get()),
+                        depth,
+                        tilt: FOLDER_TAB_TILT,
+                        padding,
+                        face: None,
+                        tab_ear: true,
+                    }),
+                );
+                strip_tabs.push(wrapped.into_any_element());
+            }
+            continue;
+        }
+
+        let active_pane = active_pane.min(panes.len().saturating_sub(1));
+        let pane_count = panes.len();
+        let group_focus = Rc::new(Cell::new(false));
+        let close_reveal = reveal.as_ref().and_then(|reveal| {
+            entry_on_close
+                .is_some()
+                .then(|| reveal.width(&entry_id, style.close_size + style.gap * 2.))
+        });
+        let reveal_ratio = reveal
+            .as_ref()
+            .map_or(0., |reveal| reveal.width(&entry_id, 1.0));
+        let hovered_pane = reveal.as_ref().and_then(GroupedTabReveal::hovered_pane);
+        let hover_started = reveal.as_ref().and_then(GroupedTabReveal::hover_started);
+        let mut group = div()
+            .id(ElementId::from(entry_id.clone()))
+            .role(Role::TabList)
+            .aria_label(entry_label)
             .relative()
             .flex()
             .items_center()
-            .min_w_0()
-            .overflow_hidden()
-            .gap_2()
+            .min_h(tab_height)
             .rounded_t(px(ear_radius))
-            .min_h(px(tokens.controls.target))
-            .px_3()
-            .focusable()
-            .tab_index(0)
-            .when(selected, |tab| {
-                tab.text_color(to_rgba(tokens.accent_ink))
-                    .font_weight(FontWeight::SEMIBOLD)
+            .flex_none()
+            .overflow_hidden()
+            .when(!selected, |group| {
+                group
+                    .h(px(style.height + panel_radius))
+                    .pb(px(panel_radius))
+                    .mb(px(-panel_radius))
             })
-            .when(!selected, |tab| tab.hover(|s| s.text_bg(HOVER_MARK)))
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
-            })
-            .on_click(entry.on_select);
-
-        let build_close =
-            |on_close: TabCloseHandler, close_id: SharedString, label: SharedString| {
-                let close = block_panel_press(
-                    div()
-                        .id(ElementId::from(close_id))
-                        .role(Role::Button)
-                        .aria_label(label)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .min_w(px(close_size))
-                        .min_h(px(close_size))
-                        .rounded(px(ear_radius))
-                        .hover(move |style| style.bg(close_hover_bg))
-                        .focusable()
-                        .tab_index(0)
-                        .child("×")
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.default_global::<ButtonLightFocus>().control_down = true;
-                            cx.stop_propagation();
-                        })
-                        .on_click(move |event, window, cx| {
-                            cx.stop_propagation();
-                            on_close(event, window, cx);
-                        }),
-                );
-                focus_ring(close, ear_radius, tokens)
-            };
-
-        if selected {
-            tab = shared_pressure
-                .track_where(tab, false, |_, _, cx| {
-                    !cx.default_global::<ButtonLightFocus>().control_down
-                })
-                .child(entry.content);
-            if let Some(on_close) = entry.on_close {
-                tab = tab.child(build_close(on_close, close_id, entry.close_label));
-            }
-            strip_tabs.push(focus_ring(tab, ear_radius, tokens).into_any_element());
-        } else {
-            let local_pressure = Pressure::projective(tokens);
-            let local_press = Rc::new(Cell::new(PressVisual::default()));
-            let pose_progress = local_press.clone();
-            let visual_progress = local_press.clone();
-            let hover_face = face(ControlState::Hovered, accent);
-            let press_face = face(ControlState::Pressed, accent);
-            let bg_layer = canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let mark = window.text_style().background_color;
-                    let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
-                    let active = visual_progress.get().amount.clamp(0., 1.);
-                    let amount =
-                        window.with_global_id("tab-folder-idle-hover".into(), |id, window| {
-                            window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                                let now = Instant::now();
-                                let target = if hovered { 1. } else { 0. };
-                                let mut fade =
-                                    previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                                if fade.target() != target {
-                                    fade = HoverFade::new(fade.amount(now, duration), target, now);
-                                }
-                                let amount = fade.amount(now, duration);
-                                if amount != target {
-                                    window.request_animation_frame();
-                                }
-                                (amount, fade)
-                            })
-                        });
-                    let rest = [0.30, 0.10];
-                    let pos = if prefs.reduced_motion || prefs.high_contrast {
-                        rest
-                    } else if active > 0. {
-                        press_position(bounds, visual_progress.get().position)
-                    } else if mark == Some(HOVER_MARK) {
-                        press_position(bounds, window.mouse_position())
+            });
+        if let Some(reveal) = reveal.clone() {
+            let notify = on_reveal_change.clone();
+            let hovered_id = entry_id.clone();
+            group = group
+                .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                .on_hover(move |hover, window, cx| {
+                    let changed = if *hover {
+                        reveal.hover_group(Some(hovered_id.clone()))
+                    } else if reveal.hovered_group().as_ref() == Some(&hovered_id) {
+                        reveal.hover_group(None)
                     } else {
-                        rest
+                        false
                     };
-                    if prefs.high_contrast {
-                        if hovered || active > 0. {
-                            window.paint_quad(
-                                outline(bounds, edge_color, BorderStyle::Solid)
-                                    .corner_radii(px(ear_radius)),
-                            );
+                    if changed && let Some(notify) = &notify {
+                        notify(window, cx);
+                    }
+                });
+        }
+        if selected {
+            group = group.hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK));
+        } else {
+            group = group.hover(move |style| {
+                style
+                    .bg(inactive_hover_bg)
+                    .text_bg(crate::theme::pebble::HOVER_MARK)
+            });
+        }
+        if !selected {
+            group = group
+                .bg(inactive_face)
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(inactive_edge)
+                .when(!prefs.high_contrast, |group| {
+                    group.shadow(vec![tuck_shadow.clone()])
+                });
+        }
+        let selected_sibling_bg = to_rgba(style.selected_face.mix(inactive_face_color, 0.45));
+        let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
+        for (pane_index, pane) in panes.into_iter().enumerate() {
+            let pane_selected = selected && pane_index == active_pane;
+            let pane_id = pane.id.clone();
+            let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane_id));
+            let has_close = pane.on_close.is_some();
+            let text_width = crate::theme::tab_group::pane_text_width(
+                pane.label.as_ref(),
+                pane_selected,
+                cx,
+                window,
+            );
+            let base_label_width = crate::theme::tab_group::pane_label_width(
+                style.pane_width,
+                &style,
+                pane.icon.is_some(),
+                has_close,
+            );
+            let needed = (text_width - base_label_width).clamp(0., TAB_REVEAL_EXTENSION);
+            let pane_expanded =
+                reveal_ratio > 0. && hovered_pane.as_ref().is_some_and(|id| id == &pane_id);
+            let pane_extra = if pane_expanded {
+                needed * reveal_ratio
+            } else {
+                0.
+            };
+            let pane_width = style.pane_width + pane_extra;
+            let label_width = crate::theme::tab_group::pane_label_width(
+                pane_width,
+                &style,
+                pane.icon.is_some(),
+                has_close,
+            );
+            let raw_overflow = text_width - label_width;
+            let overflow = if raw_overflow > 0. {
+                raw_overflow + 8.
+            } else {
+                0.
+            };
+            let scrolling =
+                pane_expanded && !prefs.reduced_motion && hover_started.is_some() && overflow > 0.;
+            if pane_index > 0 {
+                let separator = if selected {
+                    selected_edge
+                } else {
+                    inactive_edge
+                };
+                pane_elements.push(
+                    div()
+                        .flex_none()
+                        .mx(px(1.))
+                        .w(px(1.))
+                        .h(px(16.))
+                        .bg(separator)
+                        .into_any_element(),
+                );
+            }
+            let mut pane_content = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .gap(px(5.));
+            if let Some(icon) = pane.icon {
+                let ink = if selected { selected_ink } else { inactive_ink };
+                pane_content =
+                    pane_content.child(div().flex_none().child(crate::icons::icon(icon, ink)));
+            }
+            let label_content: AnyElement = if scrolling {
+                window.request_animation_frame();
+                let elapsed = hover_started
+                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
+                    .unwrap_or(0.);
+                let offset = crate::theme::tab_group::title_scroll_offset(
+                    elapsed,
+                    overflow,
+                    TAB_SCROLL_SPEED,
+                    TAB_SCROLL_PAUSE,
+                );
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .left(px(offset))
+                            .whitespace_nowrap()
+                            .child(pane.label.clone()),
+                    )
+                    .into_any_element()
+            } else {
+                tab_label(pane.label.clone()).into_any_element()
+            };
+            pane_content = pane_content.child(label_content);
+            let mut pane_button = div()
+                .id(ElementId::from(SharedString::from(format!(
+                    "{}-{}",
+                    entry_id, pane_id
+                ))))
+                .role(Role::Tab)
+                .aria_label(pane.label.clone())
+                .aria_toggled(if pane_selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .relative()
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(tab_gap)
+                .w(px(pane_width))
+                .min_w_0()
+                .min_h(tab_height)
+                .px(padding_x)
+                .text_color(if pane_selected {
+                    selected_ink
+                } else {
+                    inactive_ink
+                })
+                .when(pane_selected, |button| {
+                    button
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |style| {
+                            style
+                                .bg(active_pane_hover_bg)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
+                })
+                .when(!pane_selected, |button| {
+                    button
+                        .when(selected, |button| button.bg(selected_sibling_bg))
+                        .hover(move |style| {
+                            style
+                                .bg(inactive_hover_bg)
+                                .text_color(selected_ink)
+                                .text_bg(crate::theme::pebble::HOVER_MARK)
+                        })
+                })
+                .focusable()
+                .tab_index(0)
+                .capture_any_mouse_down(|_, _, cx| {
+                    cx.default_global::<ButtonLightFocus>().control_down = false;
+                })
+                .on_click(pane.on_select)
+                .child(pane_content);
+            if pane_selected {
+                pane_button = pane_button.child(hover_probe(active_ear_hover.clone()));
+            }
+            if let Some(on_close) = pane.on_close {
+                pane_button = pane_button.child(build_close(on_close, close_id, pane.close_label));
+            }
+            if let Some(reveal) = reveal.clone() {
+                let notify = on_reveal_change.clone();
+                let pane_hover_id = pane_id.clone();
+                pane_button = pane_button
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                    .on_hover(move |hover, window, cx| {
+                        // Keep the hovered pane sticky while the pointer stays
+                        // inside the parent group so moving toward the revealed
+                        // close-all button cannot collapse it mid-hover.
+                        let changed = *hover && reveal.hover_pane(Some(pane_hover_id.clone()));
+                        if changed && let Some(notify) = &notify {
+                            notify(window, cx);
                         }
+                    });
+            }
+            if selected {
+                pane_button = attach_focus(pane_button, sheet_focus.clone());
+            } else {
+                pane_button = attach_focus(pane_button, group_focus.clone());
+            }
+            pane_elements.push(pane_button.into_any_element());
+        }
+        if let (Some(on_close), Some(width)) = (entry_on_close, close_reveal)
+            && width > 0.5
+        {
+            let (close_rest_bg, close_hover_bg, close_edge, close_ink) = if prefs.high_contrast {
+                (
+                    to_rgba(tokens.selection.fill),
+                    to_rgba(tokens.selection.fill),
+                    to_rgba(tokens.accent_ink),
+                    to_rgba(tokens.selection.text),
+                )
+            } else {
+                (
+                    to_rgba(Color::white().mix(tokens.accent, 0.16)),
+                    to_rgba(Color::white().mix(tokens.accent, 0.28)),
+                    Rgba {
+                        a: accent.a * 0.30,
+                        ..accent
+                    },
+                    to_rgba(tokens.accent_ink),
+                )
+            };
+            let close_glyph = close_glyph.clone();
+            let close_id = SharedString::from(format!("{entry_id}-close-group"));
+            let close_button = block_panel_press(
+                div()
+                    .id(ElementId::from(close_id))
+                    .role(Role::Button)
+                    .aria_label(entry_close_label)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(close_size))
+                    .min_h(px(close_size))
+                    .rounded(px(close_radius))
+                    .bg(close_rest_bg)
+                    .border_1()
+                    .border_color(close_edge)
+                    .text_color(close_ink)
+                    .text_bg(gpui::transparent_black())
+                    .hover(move |style| style.bg(close_hover_bg).text_color(close_ink))
+                    .focusable()
+                    .tab_index(0)
+                    .child(close_glyph)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.default_global::<ButtonLightFocus>().control_down = true;
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_close(event, window, cx);
+                    }),
+            );
+            let close_button = focus_ring(close_button, close_radius, tokens);
+            let close_group = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(width))
+                .h_full()
+                .overflow_hidden()
+                .child(close_button);
+            pane_elements.push(close_group.into_any_element());
+        }
+        if selected {
+            group = shared_pressure.track_where(group, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            });
+            for pane in pane_elements {
+                group = group.child(pane);
+            }
+            strip_tabs.push(group.into_any_element());
+        } else {
+            let focus_color = to_rgba(tokens.focus.ring);
+            let focus_width = tokens.focus.width;
+            let ring_radius = ear_radius;
+            let group_ring = canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let focused = group_focus.get();
+                    group_focus.set(false);
+                    if !focused {
                         return;
                     }
-                    if prefs.reduced_transparency {
-                        if hovered || active > 0. {
-                            window.paint_quad(
-                                gpui::fill(bounds, solid_fill).corner_radii(px(ear_radius)),
-                            );
-                        }
-                        return;
-                    }
-                    for (layer, opacity) in
-                        [(&hover_face, amount * (1. - active)), (&press_face, active)]
-                    {
-                        if opacity > 0.
-                            && let Some(layer) = layer
-                        {
-                            layer.paint(bounds, pos, opacity, ear_radius, window);
-                        }
-                    }
+                    let corners = Corners {
+                        top_left: px(ring_radius).min(bounds.size.width / 2.),
+                        top_right: px(ring_radius).min(bounds.size.width / 2.),
+                        bottom_right: px(0.),
+                        bottom_left: px(0.),
+                    };
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        corners,
+                        gpui::transparent_black(),
+                        px(focus_width),
+                        focus_color,
+                        BorderStyle::default(),
+                    ));
                 },
             )
             .absolute()
             .inset_0();
-            tab = local_pressure
-                .track_where(tab, false, |_, _, cx| {
-                    !cx.default_global::<ButtonLightFocus>().control_down
-                })
-                .child(bg_layer)
-                .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
-                .child(entry.content);
-            if let Some(on_close) = entry.on_close {
-                tab = tab.child(build_close(on_close, close_id, entry.close_label));
+            let local_pressure = Pressure::projective(tokens);
+            let local_press = Rc::new(Cell::new(PressVisual::default()));
+            let pose_progress = local_press.clone();
+            group = local_pressure.track_where(group, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            });
+            for pane in pane_elements {
+                group = group.child(pane);
             }
-            let (depth, tilt) = panel_press_params(tokens);
-            let padding = px(tokens.controls.lighting.press_offset + 2.);
+            let group = group.child(group_ring).child(local_pressure.shade(
+                ear_radius,
+                tokens,
+                Some(local_press),
+                None,
+            ));
+            let depth = tokens.controls.lighting.panel_press_offset;
+            let padding = px(depth + 2.);
             let wrapped = projected_content(
-                focus_ring(tab, ear_radius, tokens),
+                group,
                 (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                     pose: Box::new(move || pose_progress.get()),
                     depth,
-                    tilt,
+                    tilt: FOLDER_TAB_TILT,
                     padding,
                     face: None,
+                    tab_ear: true,
                 }),
             );
             strip_tabs.push(wrapped.into_any_element());
@@ -552,59 +1282,225 @@ pub fn tab_folder(
         inset: false,
     };
 
+    let fade_color = Rgba {
+        a: accent.a * 0.38,
+        ..accent
+    };
+    let active_hover_fill = hover_bg;
     FolderTabsElement {
         id: ElementId::from(folder_id),
         active: active_index,
+        active_ear_hover,
+        active_hover_fill,
         strip_tabs,
         drag_spacer,
         trailing,
         panel,
         shade,
         press: shared_press,
-        tokens_depth: tokens.controls.lighting.press_offset,
+        sheet_focus,
+        tokens_depth: tokens.controls.lighting.panel_press_offset,
         padding: project_panel_padding(tokens),
+        scroll_duration: tokens.motion.durations.small,
+        scroll_curve: tokens.motion.ease_out,
         ear_radius,
         panel_radius,
-        paper_bg,
+        foot_radius,
+        paper_top,
+        paper_bottom,
+        top_bevel,
         paper_edge,
-        key_shadow: shadow_layer(paper.shadow.key),
-        contact_shadow: shadow_layer(paper.shadow.contact),
+        key_shadow: style.shadow.map(|shadow| shadow_layer(shadow.key)),
+        contact_shadow: style.shadow.map(|shadow| shadow_layer(shadow.contact)),
         ear_shadow,
         high_contrast: prefs.high_contrast,
         reduced_motion: prefs.reduced_motion,
+        preferences: prefs,
+        surface_tag: if style.selected_face.alpha == 255 {
+            SurfaceTag::Paper
+        } else {
+            SurfaceTag::Frost
+        },
+        focus_width: tokens.focus.width,
+        focus_color: to_rgba(tokens.focus.ring),
+        fade_color,
     }
+}
+
+fn tab_focus_ring(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
+    let width = tokens.focus.width;
+    let color = to_rgba(tokens.focus.ring);
+    control
+        .focus_visible(|style| style.text_bg(FOCUS_MARK))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    if window.text_style().background_color != Some(FOCUS_MARK) {
+                        return;
+                    }
+                    let corners = Corners {
+                        top_left: px(radius).min(bounds.size.width / 2.),
+                        top_right: px(radius).min(bounds.size.width / 2.),
+                        bottom_right: px(0.),
+                        bottom_left: px(0.),
+                    };
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        corners,
+                        gpui::transparent_black(),
+                        px(width),
+                        color,
+                        BorderStyle::default(),
+                    ));
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
+fn attach_focus(control: Stateful<Div>, flag: Rc<Cell<bool>>) -> Stateful<Div> {
+    control
+        .focus_visible(|style| style.text_bg(FOCUS_MARK))
+        .child(focus_probe(flag))
+}
+
+fn focus_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            if window.text_style().background_color == Some(FOCUS_MARK) {
+                flag.set(true);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn hover_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            if window.text_style().background_color == Some(crate::theme::pebble::HOVER_MARK) {
+                flag.set(true);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn ear_fillet_polygons(
+    panel: Bounds<Pixels>,
+    ear: Bounds<Pixels>,
+    panel_radius: f32,
+    foot_radius: f32,
+) -> [Option<Vec<[f32; 2]>>; 2] {
+    const STEPS: usize = 6;
+    let pl = f32::from(panel.left());
+    let pt = f32::from(panel.top());
+    let pr = f32::from(panel.right());
+    let pb = f32::from(panel.bottom());
+    let pw = (pr - pl).max(0.);
+    let ph = (pb - pt).max(0.);
+    let pr_clamped = panel_radius.max(0.).min(pw / 2.).min(ph / 2.);
+    let el = f32::from(ear.left()).clamp(pl, pr);
+    let er = f32::from(ear.right()).clamp(el, pr);
+    let et = f32::from(ear.top()).min(pt);
+    let eh = (pt - et).max(0.);
+    let left_gap = (el - pl).max(0.);
+    let right_gap = (pr - er).max(0.);
+    let r_fl = if left_gap <= 1. {
+        0.
+    } else {
+        foot_radius
+            .max(0.)
+            .min(left_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
+    };
+    let r_fr = if right_gap <= 1. {
+        0.
+    } else {
+        foot_radius
+            .max(0.)
+            .min(right_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
+    };
+    let left = (r_fl > 0.).then(|| {
+        let mut pts = vec![[el, pt], [el, pt - r_fl]];
+        push_arc(&mut pts, el - r_fl, pt - r_fl, r_fl, 0., FRAC_PI_2, STEPS);
+        pts
+    });
+    let right = (r_fr > 0.).then(|| {
+        let mut pts = vec![[er, pt], [er, pt - r_fr]];
+        push_arc(&mut pts, er + r_fr, pt - r_fr, r_fr, PI, FRAC_PI_2, STEPS);
+        pts
+    });
+    [left, right]
 }
 
 struct FolderTabsElement {
     id: ElementId,
     active: usize,
+    active_ear_hover: Rc<Cell<bool>>,
+    active_hover_fill: Rgba,
     strip_tabs: Vec<AnyElement>,
     drag_spacer: AnyElement,
     trailing: Option<AnyElement>,
     panel: AnyElement,
     shade: AnyElement,
     press: Rc<Cell<PressVisual>>,
+    sheet_focus: Rc<Cell<bool>>,
     tokens_depth: f32,
     padding: Pixels,
+    scroll_duration: Duration,
+    scroll_curve: crate::theme::CubicBezier,
     ear_radius: f32,
     panel_radius: f32,
-    paper_bg: Rgba,
+    foot_radius: f32,
+    paper_top: Rgba,
+    paper_bottom: Rgba,
+    top_bevel: Rgba,
     paper_edge: Rgba,
-    key_shadow: BoxShadow,
-    contact_shadow: BoxShadow,
+    key_shadow: Option<BoxShadow>,
+    contact_shadow: Option<BoxShadow>,
     ear_shadow: BoxShadow,
     high_contrast: bool,
     reduced_motion: bool,
+    preferences: Preferences,
+    surface_tag: SurfaceTag,
+    focus_width: f32,
+    focus_color: Rgba,
+    fade_color: Rgba,
 }
 
 struct FolderTabsLayout {
     tab_ids: Vec<LayoutId>,
+    tabs_row_id: LayoutId,
+    viewport_id: LayoutId,
     panel_id: LayoutId,
+}
+
+#[derive(Default)]
+struct FolderScrollState {
+    offset: Pixels,
+    target: Pixels,
+    from: Pixels,
+    started: Option<Instant>,
+    last_active: Option<usize>,
 }
 
 struct FolderTabsPrepaint {
     active_ear_bounds: Option<Bounds<Pixels>>,
     panel_bounds: Bounds<Pixels>,
+    tabs_viewport: Bounds<Pixels>,
+    scroll: Rc<std::cell::RefCell<FolderScrollState>>,
+    scroll_offset: Pixels,
+    max_scroll: Pixels,
 }
 
 impl Element for FolderTabsElement {
@@ -636,15 +1532,26 @@ impl Element for FolderTabsElement {
             align_items: Some(AlignItems::FlexEnd),
             gap: size(px(4.).into(), px(0.).into()),
             min_size: size(px(0.).into(), gpui::auto()),
-            flex_shrink: 1.,
+            flex_shrink: 0.,
             ..Default::default()
         };
         let tabs_row_id = window.request_layout(tabs_row_style, tab_ids.iter().copied(), cx);
 
         let spacer_id = self.drag_spacer.request_layout(window, cx);
-        let trailing_id = self.trailing.as_mut().map(|t| t.request_layout(window, cx));
+        let viewport_style = Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            align_items: Some(AlignItems::FlexEnd),
+            flex_grow: 1.,
+            flex_shrink: 1.,
+            flex_basis: relative(0.).into(),
+            min_size: size(px(0.).into(), gpui::auto()),
+            ..Default::default()
+        };
+        let viewport_id = window.request_layout(viewport_style, [tabs_row_id, spacer_id], cx);
 
-        let mut strip_children = vec![tabs_row_id, spacer_id];
+        let trailing_id = self.trailing.as_mut().map(|t| t.request_layout(window, cx));
+        let mut strip_children = vec![viewport_id];
         if let Some(id) = trailing_id {
             strip_children.push(id);
         }
@@ -671,12 +1578,20 @@ impl Element for FolderTabsElement {
         };
         let outer_id = window.request_layout(outer_style, [strip_id, panel_id, shade_id], cx);
 
-        (outer_id, FolderTabsLayout { tab_ids, panel_id })
+        (
+            outer_id,
+            FolderTabsLayout {
+                tab_ids,
+                tabs_row_id,
+                viewport_id,
+                panel_id,
+            },
+        )
     }
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         layout: &mut Self::RequestLayoutState,
@@ -684,14 +1599,95 @@ impl Element for FolderTabsElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let panel_bounds = window.layout_bounds(layout.panel_id);
-        let mut active_ear_bounds = None;
-        for (index, (tab, &tab_id)) in self.strip_tabs.iter_mut().zip(&layout.tab_ids).enumerate() {
-            let tab_bounds = window.layout_bounds(tab_id);
-            if index == self.active {
-                active_ear_bounds = Some(tab_bounds);
+        let tabs_viewport = window.layout_bounds(layout.viewport_id);
+        let tabs_row_bounds = window.layout_bounds(layout.tabs_row_id);
+        let tab_bounds: Vec<Bounds<Pixels>> = layout
+            .tab_ids
+            .iter()
+            .map(|&tab_id| window.layout_bounds(tab_id))
+            .collect();
+        let scroll = window
+            .with_optional_element_state::<Rc<std::cell::RefCell<FolderScrollState>>, _>(
+                global_id,
+                |state, _| {
+                    let scroll = state.flatten().unwrap_or_else(|| {
+                        Rc::new(std::cell::RefCell::new(FolderScrollState::default()))
+                    });
+                    (scroll.clone(), Some(scroll))
+                },
+            );
+        let max_scroll = (tabs_row_bounds.size.width - tabs_viewport.size.width).max(px(0.));
+        let mut scroll_animating = false;
+        let scroll_offset = {
+            let mut state = scroll.borrow_mut();
+            state.offset = state.offset.clamp(px(0.), max_scroll);
+            state.target = state.target.clamp(px(0.), max_scroll);
+            if state.last_active != Some(self.active) {
+                let initial = state.last_active.is_none();
+                if let Some(active) = tab_bounds.get(self.active) {
+                    let left = active.left() - tabs_viewport.left();
+                    let right = active.right() - tabs_viewport.left();
+                    let mut desired = state.target;
+                    if left < desired {
+                        desired = left;
+                    } else if right > desired + tabs_viewport.size.width {
+                        desired = right - tabs_viewport.size.width;
+                    }
+                    let desired = desired.clamp(px(0.), max_scroll);
+                    state.target = desired;
+                    if initial {
+                        state.offset = desired;
+                        state.started = None;
+                    } else if state.offset != desired {
+                        state.from = state.offset;
+                        state.started = Some(Instant::now());
+                    }
+                }
+                state.last_active = Some(self.active);
             }
-            tab.prepaint(window, cx);
+            if self.reduced_motion || self.scroll_duration.is_zero() {
+                state.offset = state.target;
+                state.started = None;
+            } else if let Some(started) = state.started {
+                let elapsed = Instant::now().duration_since(started).as_secs_f32();
+                let duration = self.scroll_duration.as_secs_f32().max(0.001);
+                let progress = (elapsed / duration).clamp(0., 1.);
+                state.offset =
+                    state.from + (state.target - state.from) * self.scroll_curve.ease(progress);
+                if progress >= 1. {
+                    state.offset = state.target;
+                    state.started = None;
+                } else {
+                    scroll_animating = true;
+                }
+            }
+            state.offset
+        };
+        if scroll_animating {
+            window.request_animation_frame();
         }
+        let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
+            let shifted = Bounds::new(bounds.origin - point(scroll_offset, px(0.)), bounds.size);
+            let left = shifted.left().max(tabs_viewport.left());
+            let right = shifted.right().min(tabs_viewport.right());
+            (right > left).then(|| {
+                Bounds::new(
+                    point(left, shifted.top()),
+                    size(right - left, shifted.size.height),
+                )
+            })
+        });
+        self.active_ear_hover.set(false);
+        let clip = ContentMask {
+            bounds: tabs_viewport,
+        };
+        window.with_content_mask(Some(clip), |window| {
+            window.with_element_offset(point(px(0.) - scroll_offset, px(0.)), |window| {
+                for tab in &mut self.strip_tabs {
+                    tab.prepaint(window, cx);
+                }
+            });
+        });
         self.drag_spacer.prepaint(window, cx);
         if let Some(trailing) = &mut self.trailing {
             trailing.prepaint(window, cx);
@@ -702,6 +1698,10 @@ impl Element for FolderTabsElement {
         FolderTabsPrepaint {
             active_ear_bounds,
             panel_bounds,
+            tabs_viewport,
+            scroll,
+            scroll_offset,
+            max_scroll,
         }
     }
 
@@ -715,11 +1715,69 @@ impl Element for FolderTabsElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        for (index, tab) in self.strip_tabs.iter_mut().enumerate() {
-            if index != self.active {
-                tab.paint(window, cx);
-            }
+        let tabs_viewport = prepaint.tabs_viewport;
+        let scroll = prepaint.scroll.clone();
+        let max_scroll = prepaint.max_scroll;
+        let reduced_motion = self.reduced_motion;
+        let scroll_duration = self.scroll_duration;
+        if max_scroll > px(0.) {
+            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble || !tabs_viewport.contains(&event.position)
+                {
+                    return;
+                }
+                let pixel = event.delta.pixel_delta(window.line_height());
+                let delta = if pixel.x.abs() >= pixel.y.abs() {
+                    pixel.x
+                } else {
+                    pixel.y
+                };
+                if delta == px(0.) {
+                    return;
+                }
+                let smooth = !event.delta.precise() && event.source != gpui::ScrollSource::Touch;
+                let changed = {
+                    let mut state = scroll.borrow_mut();
+                    if smooth && !reduced_motion && !scroll_duration.is_zero() {
+                        let next = (state.target - delta).clamp(px(0.), max_scroll);
+                        let changed = next != state.target;
+                        if changed {
+                            state.target = next;
+                            state.from = state.offset;
+                            state.started = Some(Instant::now());
+                        }
+                        changed
+                    } else {
+                        let next = (state.target - delta).clamp(px(0.), max_scroll);
+                        let changed = next != state.target || state.offset != next;
+                        state.target = next;
+                        state.offset = next;
+                        state.started = None;
+                        changed
+                    }
+                };
+                if changed {
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
         }
+        let inactive_tab_clip = ContentMask {
+            bounds: Bounds::from_corners(
+                tabs_viewport.origin,
+                point(
+                    tabs_viewport.right(),
+                    tabs_viewport.bottom() + px(self.panel_radius),
+                ),
+            ),
+        };
+        window.with_content_mask(Some(inactive_tab_clip), |window| {
+            for (index, tab) in self.strip_tabs.iter_mut().enumerate() {
+                if index != self.active {
+                    tab.paint(window, cx);
+                }
+            }
+        });
         self.drag_spacer.paint(window, cx);
         if let Some(trailing) = &mut self.trailing {
             trailing.paint(window, cx);
@@ -733,34 +1791,56 @@ impl Element for FolderTabsElement {
         let high_contrast = self.high_contrast;
         let padding_px = self.padding;
         let tokens_depth = self.tokens_depth;
+        let preferences = self.preferences;
+        let surface_tag = self.surface_tag;
+        let focus_width = self.focus_width;
+        let focus_color = self.focus_color;
+        let top_bevel = self.top_bevel;
+        let active_tab_clip = (prepaint.max_scroll > px(0.)).then(|| {
+            let bleed = if visual.amount > 0. {
+                padding_px
+            } else {
+                px(0.)
+            };
+            ContentMask {
+                bounds: Bounds::from_corners(
+                    point(tabs_viewport.left(), tabs_viewport.top() - bleed),
+                    point(
+                        tabs_viewport.right(),
+                        panel_bounds.top() + px(self.panel_radius) + bleed,
+                    ),
+                ),
+            }
+        });
+        self.sheet_focus.set(false);
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
-            if !self.high_contrast {
-                let top_left = if ear_bounds
-                    .is_some_and(|ear| f32::from(ear.left() - panel_bounds.left()) <= 1.)
-                {
-                    px(0.)
-                } else {
-                    px(self.panel_radius)
-                };
-                let top_right = if ear_bounds
-                    .is_some_and(|ear| f32::from(panel_bounds.right() - ear.right()) <= 1.)
-                {
-                    px(0.)
-                } else {
-                    px(self.panel_radius)
-                };
-                let panel_corners = Corners {
-                    top_left,
-                    top_right,
-                    bottom_right: px(self.panel_radius),
-                    bottom_left: px(self.panel_radius),
-                };
-                window.paint_drop_shadows(
-                    panel_bounds,
-                    panel_corners,
-                    &[self.key_shadow.clone(), self.contact_shadow.clone()],
+            super::compositor::record_bounds(
+                window,
+                panel_bounds,
+                self.panel_radius,
+                surface_tag,
+                preferences,
+            );
+            if let Some(ear) = ear_bounds {
+                super::compositor::record_bounds(
+                    window,
+                    ear,
+                    self.ear_radius,
+                    surface_tag,
+                    preferences,
                 );
+            }
+            if !self.high_contrast {
+                let panel_corners = Corners::all(px(self.panel_radius));
+                let shadows: Vec<BoxShadow> =
+                    [self.key_shadow.clone(), self.contact_shadow.clone()]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                if !shadows.is_empty() {
+                    window.paint_drop_shadows(panel_bounds, panel_corners, &shadows);
+                }
                 if let Some(ear) = ear_bounds {
                     let ear_corners = Corners {
                         top_left: px(self.ear_radius),
@@ -776,8 +1856,13 @@ impl Element for FolderTabsElement {
                 }
             }
 
-            let outline_pts =
-                folder_outline(panel_bounds, ear_bounds, self.ear_radius, self.panel_radius);
+            let outline_pts = folder_outline(
+                panel_bounds,
+                ear_bounds,
+                self.ear_radius,
+                self.panel_radius,
+                self.foot_radius,
+            );
             let fill_pts: Vec<_> = outline_pts
                 .iter()
                 .map(|&[x, y]| point(px(x), px(y)))
@@ -785,7 +1870,16 @@ impl Element for FolderTabsElement {
             let mut fill_path = PathBuilder::fill();
             fill_path.add_polygon(&fill_pts, true);
             if let Ok(path) = fill_path.build() {
-                window.paint_path(path, self.paper_bg);
+                let fill_background: gpui::Background = if self.high_contrast {
+                    self.paper_top.into()
+                } else {
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(self.paper_top, 0.),
+                        gpui::linear_color_stop(self.paper_bottom, 1.),
+                    )
+                };
+                window.paint_path(path, fill_background);
             }
 
             let inset_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, 0.5)
@@ -797,27 +1891,166 @@ impl Element for FolderTabsElement {
             if let Ok(path) = stroke_path.build() {
                 window.paint_path(path, self.paper_edge);
             }
+            paint_sheet_top_bevel(
+                window,
+                panel_bounds,
+                ear_bounds,
+                self.ear_radius,
+                self.panel_radius,
+                top_bevel,
+                self.high_contrast,
+            );
 
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
-                active_tab.paint(window, cx);
+                if let Some(clip) = active_tab_clip {
+                    window.with_content_mask(Some(clip), |window| {
+                        active_tab.paint(window, cx);
+                    });
+                } else {
+                    active_tab.paint(window, cx);
+                }
+            }
+            if self.active_ear_hover.get()
+                && let Some(ear) = ear_bounds
+            {
+                for points in
+                    ear_fillet_polygons(panel_bounds, ear, self.panel_radius, self.foot_radius)
+                        .into_iter()
+                        .flatten()
+                {
+                    let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
+                    let mut path = PathBuilder::fill();
+                    path.add_polygon(&pts, true);
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, self.active_hover_fill);
+                    }
+                }
             }
             self.panel.paint(window, cx);
             self.shade.paint(window, cx);
+
+            if self.sheet_focus.get() {
+                let offset = focus_width * 0.5;
+                let ring_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, offset)
+                    .into_iter()
+                    .map(|[x, y]| point(px(x), px(y)))
+                    .collect();
+                let mut ring_path = PathBuilder::stroke(px(focus_width));
+                ring_path.add_polygon(&ring_pts, true);
+                if let Ok(path) = ring_path.build() {
+                    window.paint_path(path, focus_color);
+                }
+            }
         };
 
         if !reduced_motion && !high_contrast && visual.amount > 0. {
-            let padding = point(padding_px, padding_px);
+            let padding = padding_px + px(self.panel_radius + 8.);
+            let padding = point(padding, padding);
             let source = Bounds::from_corners(
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let transform = visual.transform(sheet_bounds, tokens_depth, 1.0);
-            window.paint_projective_layer(source, sheet_bounds.center(), transform, |window| {
+            let contact = if ear_bounds.is_some_and(|ear| ear.contains(&visual.origin)) {
+                ear_bounds.unwrap_or(panel_bounds)
+            } else {
+                panel_bounds
+            };
+            let transform =
+                visual.transform_with_contact(panel_bounds, contact, tokens_depth, FOLDER_TAB_TILT);
+            window.paint_projective_layer(source, panel_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
         } else {
             paint_sheet(window, cx);
         }
+        paint_scroll_fades(
+            window,
+            tabs_viewport,
+            prepaint.scroll_offset,
+            prepaint.max_scroll,
+            self.fade_color,
+        );
+    }
+}
+
+fn paint_sheet_top_bevel(
+    window: &mut Window,
+    panel: Bounds<Pixels>,
+    ear: Option<Bounds<Pixels>>,
+    ear_radius: f32,
+    panel_radius: f32,
+    color: Rgba,
+    high_contrast: bool,
+) {
+    if high_contrast || color.a <= 0. {
+        return;
+    }
+    let mut path = PathBuilder::stroke(px(1.));
+    let mut drew = false;
+    let mut add_line = |x1: Pixels, x2: Pixels, y: Pixels| {
+        if x2 > x1 {
+            path.move_to(point(x1, y));
+            path.line_to(point(x2, y));
+            drew = true;
+        }
+    };
+    if let Some(ear) = ear {
+        let top = ear.top() + px(1.5);
+        let inset = px(ear_radius).min(ear.size.width / 2.);
+        add_line(ear.left() + inset, ear.right() - inset, top);
+        let panel_top = panel.top() + px(1.5);
+        let panel_inset = px(panel_radius).min(panel.size.width / 2.);
+        let left_end = ear.left() - px(6.);
+        if left_end > panel.left() + panel_inset {
+            add_line(panel.left() + panel_inset, left_end, panel_top);
+        }
+        let right_start = ear.right() + px(6.);
+        if panel.right() - panel_inset > right_start {
+            add_line(right_start, panel.right() - panel_inset, panel_top);
+        }
+    } else {
+        let top = panel.top() + px(1.5);
+        let inset = px(panel_radius).min(panel.size.width / 2.);
+        add_line(panel.left() + inset, panel.right() - inset, top);
+    }
+    if drew && let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_scroll_fades(
+    window: &mut Window,
+    viewport: Bounds<Pixels>,
+    offset: Pixels,
+    max_scroll: Pixels,
+    color: Rgba,
+) {
+    const FADE_WIDTH: f32 = 30.;
+    let width = px(FADE_WIDTH).min(viewport.size.width / 2.);
+    if width <= px(0.) {
+        return;
+    }
+    let transparent = Rgba { a: 0., ..color };
+    if offset > px(0.5) {
+        let rect = Bounds::new(viewport.origin, size(width, viewport.size.height));
+        let fill = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(color, 0.),
+            gpui::linear_color_stop(transparent, 1.),
+        );
+        window.paint_quad(gpui::fill(rect, fill));
+    }
+    if offset < max_scroll - px(0.5) {
+        let rect = Bounds::new(
+            point(viewport.right() - width, viewport.top()),
+            size(width, viewport.size.height),
+        );
+        let fill = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(transparent, 0.),
+            gpui::linear_color_stop(color, 1.),
+        );
+        window.paint_quad(gpui::fill(rect, fill));
     }
 }
 
@@ -839,6 +2072,7 @@ pub(super) fn folder_outline(
     ear: Option<Bounds<Pixels>>,
     ear_radius: f32,
     panel_radius: f32,
+    foot_radius: f32,
 ) -> Vec<[f32; 2]> {
     const STEPS: usize = 6;
     let pl = f32::from(panel.left());
@@ -901,12 +2135,20 @@ pub(super) fn folder_outline(
     let r_fl = if left_gap <= 1. {
         0.
     } else {
-        6.0_f32.min(left_gap / 2.).min(eh / 2.).min(pr_clamped)
+        foot_radius
+            .max(0.)
+            .min(left_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
     };
     let r_fr = if right_gap <= 1. {
         0.
     } else {
-        6.0_f32.min(right_gap / 2.).min(eh / 2.).min(pr_clamped)
+        foot_radius
+            .max(0.)
+            .min(right_gap / 2.)
+            .min(eh / 2.)
+            .min(pr_clamped)
     };
     let r_tl = if left_gap <= 1. {
         0.
@@ -1028,9 +2270,63 @@ pub fn tab_strip(
     row
 }
 
+pub use super::tab_group::*;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tab_style_from_tokens_and_dark_terminal_customization() {
+        let tokens = Tokens::default();
+        let default_style = TabStyle::from_tokens(&tokens);
+        assert_eq!(default_style.selected_face, tokens.river_slate.face);
+        assert_eq!(default_style.selected_ink, tokens.accent_ink);
+        assert_eq!(
+            default_style.inactive_face,
+            tokens.river_slate.inactive_face
+        );
+        assert_eq!(default_style.inactive_ink, tokens.river_slate.inactive_ink);
+        assert_eq!(
+            default_style.inactive_edge,
+            tokens.river_slate.inactive_border
+        );
+        assert_ne!(default_style.inactive_edge, default_style.selected_edge);
+        assert_eq!(default_style.ear_radius, tokens.radii.button);
+        assert_eq!(default_style.panel_radius, tokens.radii.container);
+        assert_eq!(default_style.pane_width, 112.);
+        assert_eq!(default_style.close_glyph.as_ref(), "×");
+
+        let dark = default_style
+            .clone()
+            .with_selected_face(tokens.colors.terminal)
+            .with_selected_ink(tokens.colors.terminal_text)
+            .with_inactive_face(tokens.colors.terminal)
+            .with_inactive_ink(tokens.colors.terminal_text)
+            .with_selected_edge(tokens.colors.terminal)
+            .with_panel_edge(tokens.colors.terminal)
+            .with_radii(8., 8., 10.)
+            .with_padding(6.)
+            .with_close("✕", 20., 6., Color::new(0, 0, 0, 40));
+        assert_eq!(dark.selected_face, Color::from_rgb(0x24, 0x24, 0x24));
+        assert_eq!(dark.selected_ink, Color::from_rgb(0xE4, 0xE4, 0xE0));
+        assert_eq!(dark.padding, 6.);
+        assert_eq!(dark.foot_radius, 10.);
+        assert_eq!(dark.close_glyph.as_ref(), "✕");
+        assert!(dark.selected_face.contrast_ratio(dark.selected_ink) >= 4.5);
+    }
+
+    #[test]
+    fn test_tab_close_group_accent_wash_keeps_accent_ink_readable() {
+        let tokens = Tokens::default();
+        for amount in [0.16, 0.28] {
+            let wash = Color::white().mix(tokens.accent, amount);
+            assert!(
+                tokens.accent_ink.contrast_ratio(wash) >= crate::core::theme::MIN_TEXT_CONTRAST,
+                "accent wash {amount} must keep accent ink readable"
+            );
+        }
+    }
 
     #[test]
     fn test_tab_press_default_is_idle() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -1063,6 +2359,110 @@ mod tests {
     }
 
     #[test]
+    fn test_tab_folder_grouped_pane_keeps_hover_when_strip_overflows()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        struct OverflowView {
+            reveal: GroupedTabReveal,
+        }
+        impl gpui::Render for OverflowView {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let tokens = Tokens::default();
+                let single = |id: &str| TabFolderEntry {
+                    id: id.into(),
+                    label: id.into(),
+                    content: div()
+                        .w(px(60.))
+                        .h(px(20.))
+                        .bg(gpui::rgb(0x3366cc))
+                        .into_any_element(),
+                    on_select: Box::new(|_, _, _| {}),
+                    on_close: Some(Box::new(|_, _, _| {})),
+                    close_label: format!("Close {id}").into(),
+                    panes: Vec::new(),
+                    active_pane: 0,
+                    reveal: None,
+                    on_reveal_change: None,
+                };
+                let group = TabFolderEntry {
+                    id: "group".into(),
+                    label: "group".into(),
+                    content: tab_label("g").into_any_element(),
+                    on_select: Box::new(|_, _, _| {}),
+                    on_close: Some(Box::new(|_, _, _| {})),
+                    close_label: "Close group".into(),
+                    panes: vec![
+                        TabPane {
+                            id: "zsh".into(),
+                            label: "Terminal".into(),
+                            icon: None,
+                            on_select: Box::new(|_, _, _| {}),
+                            on_close: Some(Box::new(|_, _, _| {})),
+                            close_label: "Close Terminal".into(),
+                        },
+                        TabPane {
+                            id: "build".into(),
+                            label: "Build output".into(),
+                            icon: None,
+                            on_select: Box::new(|_, _, _| {}),
+                            on_close: Some(Box::new(|_, _, _| {})),
+                            close_label: "Close Build".into(),
+                        },
+                    ],
+                    active_pane: 0,
+                    reveal: Some(self.reveal.clone()),
+                    on_reveal_change: None,
+                };
+                let entries = vec![group, single("a"), single("b"), single("c"), single("d")];
+                let mut style = TabStyle::from_tokens(&tokens);
+                style.pane_width = 100.;
+                div()
+                    .size_full()
+                    .bg(gpui::rgb(0x808080))
+                    .p(px(20.))
+                    .child(tab_folder_styled(
+                        "overflow-test",
+                        entries,
+                        0,
+                        None,
+                        |_, _, _| {},
+                        div().p_4().child("Panel"),
+                        style,
+                        &tokens,
+                        window,
+                        cx,
+                    ))
+            }
+        }
+        let reveal = GroupedTabReveal::default();
+        let view_reveal = reveal.clone();
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            std::sync::Arc::new(gpui::NoopTextSystem::new()),
+            std::sync::Arc::new(crate::icons::Assets),
+            || {
+                gpui_wgpu::WgpuHeadlessRenderer::new()
+                    .map(|r| Some(Box::new(r) as Box<dyn gpui::PlatformHeadlessRenderer>))
+            },
+        );
+        let window = cx.open_window(gpui::size(px(500.), px(200.)), |_, cx| {
+            cx.new(|_| OverflowView {
+                reveal: view_reveal,
+            })
+        })?;
+        let any: gpui::AnyWindowHandle = window.into();
+        cx.update_window(any, |_, window, cx| window.simulate_next_frame(cx))?;
+        cx.update_window(any, |_, window, cx| {
+            window.simulate_mouse_move(gpui::point(px(160.), px(35.)), cx);
+        })?;
+        assert_eq!(reveal.hovered_group().as_deref(), Some("group"));
+        assert_eq!(reveal.hovered_pane().as_deref(), Some("build"));
+        Ok(())
+    }
+
+    #[test]
     fn test_tab_folder_outline_leftmost_middle_and_rightmost_stay_within_bounds()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let panel = Bounds::new(point(px(0.), px(30.)), size(px(592.), px(120.)));
@@ -1079,7 +2479,7 @@ mod tests {
             )),
             Some(Bounds::new(point(px(8.), px(0.)), size(px(18.), px(30.)))),
         ] {
-            let pts = folder_outline(panel, ear, 10., 16.);
+            let pts = folder_outline(panel, ear, 10., 16., 6.);
             assert!(!pts.is_empty());
             let min_x = f32::from(panel.left());
             let max_x = f32::from(panel.right());

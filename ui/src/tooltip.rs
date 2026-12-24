@@ -15,7 +15,7 @@ use gpui::{
     TextRun, Window, WindowTextSystem, canvas, div, prelude::*, px, size,
 };
 
-use crate::theme::{CubicBezier, Tokens, materials};
+use crate::theme::{CubicBezier, SeaGlassMaterial, Tokens, materials};
 
 /// A trigger's identity on its host surface.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -431,19 +431,28 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
         tokens.colors.ink_inverse,
         tokens,
     );
+    let sea_glass = (!tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast)
+        .then_some(SeaGlassMaterial::dark());
     materials::rimmed(
         tint,
         corner_radius(tokens),
         rim,
         light,
         None,
+        sea_glass,
         None,
         div()
             .id("tooltip")
             .role(Role::Tooltip)
             .aria_label(label.clone())
             .debug_selector(|| "tooltip".to_owned())
+            .relative()
             .size_full()
+            .child(crate::theme::compositor::surface_hint(
+                corner_radius(tokens),
+                crate::theme::SurfaceTag::DarkFrost,
+                tokens.preferences(),
+            ))
             .px(px(tokens.meniscus().tooltip.padding - 1.))
             .flex()
             .items_center()

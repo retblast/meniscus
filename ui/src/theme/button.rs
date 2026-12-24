@@ -98,24 +98,19 @@ pub fn button_state(enabled: bool, selected: bool) -> ControlState {
 }
 
 /// Shared sea-glass button with consistent Meniscus focus, lighting, and press physics.
+///
+/// `selected` is `Some(true)` or `Some(false)` for a toggle, and `None` for a
+/// momentary action that reports no toggled state to assistive technology.
 pub fn button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
     content: impl IntoElement,
-    selected: bool,
+    selected: Option<bool>,
     enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    pebble::button(
-        id,
-        aria_label,
-        content,
-        Some(selected),
-        enabled,
-        tokens,
-        on_click,
-    )
+    pebble::button(id, aria_label, content, selected, enabled, tokens, on_click)
 }
 
 /// Square icon button sharing the same Meniscus sea-glass styling and physics as [`button`].
@@ -123,7 +118,7 @@ pub fn icon_button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
     icon: impl IntoElement,
-    selected: bool,
+    selected: Option<bool>,
     enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -137,15 +132,7 @@ pub fn icon_button(
         .justify_center()
         .overflow_hidden()
         .child(icon);
-    pebble::button(
-        id,
-        aria_label,
-        content,
-        Some(selected),
-        enabled,
-        tokens,
-        on_click,
-    )
+    pebble::button(id, aria_label, content, selected, enabled, tokens, on_click)
 }
 
 /// A pebble button with a custom fill and ink.
@@ -158,20 +145,13 @@ pub fn styled(
     aria_label: impl Into<SharedString>,
     content: impl IntoElement,
     style: Style,
-    selected: bool,
+    selected: Option<bool>,
     enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     pebble::button_with_style(
-        id,
-        aria_label,
-        content,
-        Some(selected),
-        enabled,
-        style,
-        tokens,
-        on_click,
+        id, aria_label, content, selected, enabled, style, tokens, on_click,
     )
 }
 
@@ -192,7 +172,7 @@ pub fn droplet(
         aria_label,
         content,
         tone.style(tokens),
-        false,
+        None,
         true,
         tokens,
         on_click,
@@ -229,5 +209,39 @@ mod tests {
         assert_eq!(button_state(false, false), ControlState::Disabled);
         assert_eq!(button_state(true, true), ControlState::Selected);
         assert_eq!(button_state(true, false), ControlState::Resting);
+    }
+
+    #[test]
+    fn test_button_wrappers_accept_momentary_and_toggle_selection() {
+        let tokens = Tokens::default();
+        let _ = button(
+            "momentary",
+            "Momentary",
+            "Go",
+            None,
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
+        let _ = button(
+            "toggle",
+            "Toggle",
+            "Pin",
+            Some(true),
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
+        let _ = icon_button("close", "Close", "x", None, true, &tokens, |_, _, _| {});
+        let _ = styled(
+            "styled",
+            "Styled",
+            "Go",
+            Style::default(),
+            None,
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
     }
 }

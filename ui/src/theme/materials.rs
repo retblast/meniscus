@@ -18,15 +18,20 @@ use std::{
 };
 
 use gpui::{
-    Background, Bounds, Corners, Div, IntoElement, PathBuilder, Pixels, Point, RenderImage, Rgba,
-    Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, rgba,
+    AnyElement, Background, Bounds, BoxShadow, Corners, Div, IntoElement, PathBuilder, Pixels,
+    Point, RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
+use crate::theme::optics::{
+    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for,
+};
 use crate::theme::tokens::{SelectionToken, Shape};
-use crate::theme::{Color, ControlState, MaterialType, Opacity, Tokens, controls};
+use crate::theme::{
+    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls,
+};
 
 /// Use the installed suite roles, or the system UI font before initialization.
 pub fn ui_font(cx: &gpui::App) -> gpui::Font {
@@ -125,31 +130,69 @@ pub fn radius(kind: MaterialType, tokens: &Tokens) -> f32 {
     }
 }
 
-/// Opaque paper for sustained reading or typing. Meniscus §2.2.
+/// Gentle top-to-bottom stone tonal gradient for River Slate faces: slightly
+/// lighter at the top edge, slightly deeper at the bottom.
+pub(crate) fn stone_gradient(face: Color) -> (Rgba, Rgba) {
+    (
+        to_rgba(face.mix(Color::white(), 0.05)),
+        to_rgba(face.mix(Color::black(), 0.04)),
+    )
+}
+
+/// Opaque River Slate card for sustained reading or typing. Meniscus §2.2.
 pub fn paper_card(tokens: &Tokens) -> Div {
     let paper = tokens.meniscus().paper;
+    let prefs = tokens.preferences();
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Paper, tokens);
+    let (top, bottom) = stone_gradient(tokens.river_slate.face);
+    let mut shadows = vec![
+        controls::shadow_layer(paper.shadow.key),
+        controls::shadow_layer(paper.shadow.contact),
+    ];
+    if !prefs.high_contrast {
+        shadows.push(BoxShadow {
+            color: to_rgba(tokens.river_slate.bevel).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+            inset: true,
+        });
+    }
     div()
-        .bg(fill)
+        .when(prefs.high_contrast, |card| card.bg(fill))
+        .when(!prefs.high_contrast, |card| {
+            card.bg(linear_gradient(
+                180.,
+                linear_color_stop(top, 0.),
+                linear_color_stop(bottom, 1.),
+            ))
+        })
         .border_1()
-        .border_color(edge.unwrap_or_else(|| to_rgba(paper.edge)))
+        .border_color(edge.unwrap_or_else(|| to_rgba(tokens.river_slate.border)))
         .rounded(px(radius(MaterialType::Paper, tokens)))
-        .shadow(vec![
-            controls::shadow_layer(paper.shadow.key),
-            controls::shadow_layer(paper.shadow.contact),
-        ])
+        .shadow(shadows)
         .text_color(ink)
 }
 
-/// Build a Utility control whose complete subtree is pressed by the shared
-/// projective surface wrapper.
+/// Build the Utility control face without press tracking.
+///
+/// This returns a plain [`gpui::Stateful<gpui::Div>`] so callers can add their
+/// own children. It deliberately does **not** install projective press
+/// physics. Finish the composed control with
+/// [`finish_projective_control`] (or prefer [`projective_control_pressed`])
+/// so the complete subtree receives the shared press wrapper:
+///
+/// ```ignore
+/// let control = materials::projective_control("volume", tokens, ControlState::Resting)
+///     .child("Volume");
+/// let control = materials::finish_projective_control(control, tokens);
+/// ```
 pub fn projective_control(
     id: impl Into<gpui::ElementId>,
     tokens: &Tokens,
     state: ControlState,
 ) -> gpui::Stateful<gpui::Div> {
-    let prefs = tokens.preferences();
-    let plain_fallback = prefs.high_contrast || prefs.reduced_transparency;
+    let plain_fallback = tokens.uses_solid_fallbacks();
     let kind = MaterialType::Utility;
     let (background, edge, ink) = resolve_style(state, kind, tokens);
     let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
@@ -162,9 +205,7 @@ pub fn projective_control(
     };
     let background = if plain_fallback {
         background
-    } else if selected {
-        rgba(0xf0f6fad6)
-    } else if tokens.draws_on_bar() {
+    } else if tokens.draws_on_bar() && !selected {
         Rgba {
             a: 0.,
             ..background
@@ -175,13 +216,9 @@ pub fn projective_control(
     let (hovered, pressed, border_color) = if plain_fallback {
         (hovered, pressed, edge.unwrap_or(background))
     } else if selected {
-        (background, background, rgba(0xffffff8c))
+        (background, background, edge.unwrap_or(background))
     } else {
-        (
-            rgba(0xf7fafc78),
-            rgba(0xe5eff6c8),
-            gpui::transparent_black().into(),
-        )
+        (hovered, pressed, gpui::transparent_black().into())
     };
     let control = div()
         .id(id)
@@ -213,7 +250,128 @@ pub fn projective_control(
         };
         controls::control_face_projective(control, radius, tokens, faces)
     });
+    let control = control.child(super::compositor::surface_hint(
+        radius,
+        super::SurfaceTag::Frost,
+        tokens.preferences(),
+    ));
     controls::focus_ring(control, radius, tokens)
+}
+
+/// Finish a composed [`projective_control`] with the shared projective press
+/// wrapper. The returned element preserves layout, focus and hit testing.
+pub fn finish_projective_control(
+    control: gpui::Stateful<gpui::Div>,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    controls::projective_press(control, tokens)
+}
+
+/// Build one complete pressed Utility control with `content` already placed
+/// inside the subtree.
+///
+/// This is the preferred composed helper: it returns an element that already
+/// carries the shared projective press wrapper, so callers cannot forget the
+/// second step.
+pub fn projective_control_pressed(
+    id: impl Into<gpui::ElementId>,
+    tokens: &Tokens,
+    state: ControlState,
+    content: impl IntoElement + 'static,
+) -> AnyElement {
+    finish_projective_control(projective_control(id, tokens, state).child(content), tokens)
+        .into_any_element()
+}
+
+/// Ambient glass chrome wrapper for a bar or persistent surface.
+///
+/// The wrapper paints the resolved ambient fill, edge and ink and records its
+/// compositor glass region automatically. The host still owns the window or
+/// layer surface lifecycle.
+pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -> gpui::Div {
+    let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Ambient, tokens);
+    let border = if tokens.preferences().high_contrast {
+        to_rgba(tokens.fallbacks.edge)
+    } else {
+        edge.unwrap_or_else(|| to_rgba(tokens.hairline))
+    };
+    div()
+        .relative()
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .text_color(ink)
+        .child(sea_glass_surface_layer(fill, radius, tokens))
+        .child(super::compositor::surface_hint(
+            radius,
+            super::SurfaceTag::Glass,
+            tokens.preferences(),
+        ))
+        .child(content)
+}
+
+/// Paint a rounded sea-glass interior with soft inset edge absorption and a
+/// dark-aware frosted veil.
+fn paint_sea_glass_rounded(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    material: &SeaGlassMaterial,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    let center = sea_glass_fill(fill, 0.0, material);
+    window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &super::pebble::soft_edge_shadows(center, material, w.min(h)),
+    );
+    let veil = sea_glass_veil_for(fill, material);
+    if veil > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            [0.5, 0.4],
+            [w * 0.72, h * 0.85],
+            Rgba {
+                a: veil,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+}
+
+/// Paint a rounded sea-glass surface: interior density from transmittance,
+/// inset Beer-Lambert edge absorption, backlight lift and a subtle frosted
+/// veil. Solid fallbacks and high contrast keep the plain flattened fill.
+pub(crate) fn sea_glass_surface_layer(
+    fill: Rgba,
+    radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let material = tokens.sea_glass;
+    let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if !translucent {
+                let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+                return;
+            }
+            paint_sea_glass_rounded(window, bounds, radius, fill, &material);
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 /// The bar's chrome background: ambient glass, with preference fallbacks.
@@ -599,14 +757,16 @@ pub(super) fn raised_rim(row: Stateful<Div>, radius: f32, tokens: &Tokens) -> St
         .background
         .with_opacity(tokens.controls.lighting.level_well);
     let (dark, light_edge) = soften_rim((dark, light));
-    let row = row.bg(to_rgba(well)).child(surface_rim(
-        radius,
-        Rgba {
-            a: light_edge.a * 0.3,
-            ..light_edge
-        },
-        dark,
-    ));
+    let row = row
+        .child(sea_glass_surface_layer(to_rgba(well), radius, tokens))
+        .child(surface_rim(
+            radius,
+            Rgba {
+                a: light_edge.a * 0.3,
+                ..light_edge
+            },
+            dark,
+        ));
     let lighting = tokens.controls.lighting;
     let gain = f32::from(lighting.nested_rim.percent()) / 100.;
     lit_edge(
@@ -910,33 +1070,97 @@ fn paint_tint(
     outline: &[[f32; 2]],
     tint: Rgba,
     band: Option<f32>,
+    material: Option<&SeaGlassMaterial>,
 ) {
-    if let Some(band) = band {
-        // Overlap the tints so the antialiasing at an inset cannot leave a seam.
-        let mut previous_alpha = 0.;
-        for step in 0..=3 {
-            let inset = depth::inset(outline, band * 0.5 * step as f32);
-            if let Ok(path) = outline_path(origin, &inset, PathBuilder::fill()) {
-                let target_alpha = tint.a * (step as f32 + 16.) / 19.;
-                let alpha = (target_alpha - previous_alpha) / (1. - previous_alpha);
-                window.paint_path(path, Rgba { a: alpha, ..tint });
-                previous_alpha = target_alpha;
+    let Some(material) = material else {
+        if let Some(band) = band {
+            // Overlap the tints so the antialiasing at an inset cannot leave a seam.
+            let mut previous_alpha = 0.;
+            for step in 0..=3 {
+                let inset = depth::inset(outline, band * 0.5 * step as f32);
+                if let Ok(path) = outline_path(origin, &inset, PathBuilder::fill()) {
+                    let target_alpha = tint.a * (step as f32 + 16.) / 19.;
+                    let alpha = (target_alpha - previous_alpha) / (1. - previous_alpha);
+                    window.paint_path(path, Rgba { a: alpha, ..tint });
+                    previous_alpha = target_alpha;
+                }
+            }
+        } else if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
+            window.paint_path(path, tint);
+        }
+        return;
+    };
+    let center = sea_glass_fill(tint, 0.0, material);
+    if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
+        window.paint_path(path, center);
+    }
+    let veil = sea_glass_veil_for(tint, material);
+    if veil > 0.
+        && let Ok(path) = outline_path(origin, outline, PathBuilder::fill())
+    {
+        window.paint_path(
+            path,
+            Rgba {
+                a: veil,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+    let geometry = {
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        );
+        for &[x, y] in outline {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        (max_x - min_x).min(max_y - min_y)
+    };
+    let band = band.unwrap_or_else(|| sea_glass_rim_band(material, geometry));
+    let edge = sea_glass_edge(center, material);
+    let overlay = if edge.a > center.a && center.a < 1.0 {
+        ((edge.a - center.a) / (1.0 - center.a)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if band > 0. && overlay > 0. {
+        const STEPS: usize = 4;
+        const ALPHA: [f32; STEPS] = [0.90, 0.62, 0.38, 0.16];
+        let stroke = band / STEPS as f32 * 1.08;
+        for (step, alpha) in ALPHA.into_iter().enumerate() {
+            let inset = depth::inset(outline, band * (step as f32 + 0.5) / STEPS as f32);
+            if let Ok(path) = outline_path(origin, &inset, PathBuilder::stroke(px(stroke))) {
+                window.paint_path(
+                    path,
+                    Rgba {
+                        a: overlay * alpha,
+                        ..edge
+                    },
+                );
             }
         }
-    } else if let Ok(path) = outline_path(origin, outline, PathBuilder::fill()) {
-        window.paint_path(path, tint);
     }
 }
 
 /// A rounded box of `fill` with a rim along its edge, for a surface that
 /// casts no shadow of its own. The box fills its parent, and `content` sits
 /// inside the rim.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fill, rim, light, edge band, sea-glass material, refraction and content are explicit surface inputs"
+)]
 pub fn rimmed(
     fill: Rgba,
     radius: f32,
     (dark, light): (Rgba, Option<Rgba>),
     direction: SurfaceLight,
     edge_band: Option<f32>,
+    material: Option<SeaGlassMaterial>,
     refraction: Option<Arc<RenderImage>>,
     content: impl IntoElement,
 ) -> gpui::Div {
@@ -947,7 +1171,7 @@ pub fn rimmed(
         }
         _ => (dark, light),
     };
-    let painted = edge_band.is_some() || refraction.is_some();
+    let painted = edge_band.is_some() || refraction.is_some() || material.is_some();
     div()
         .size_full()
         .relative()
@@ -960,15 +1184,26 @@ pub fn rimmed(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    let card = Card {
-                        left: 0.,
-                        top: 0.,
-                        width: f32::from(bounds.size.width),
-                        height: f32::from(bounds.size.height),
-                        radius,
-                        pointer: None,
-                    };
-                    paint_tint(window, bounds.origin, &card.outline(), fill, edge_band);
+                    if let Some(material) = material {
+                        paint_sea_glass_rounded(window, bounds, radius, fill, &material);
+                    } else {
+                        let card = Card {
+                            left: 0.,
+                            top: 0.,
+                            width: f32::from(bounds.size.width),
+                            height: f32::from(bounds.size.height),
+                            radius,
+                            pointer: None,
+                        };
+                        paint_tint(
+                            window,
+                            bounds.origin,
+                            &card.outline(),
+                            fill,
+                            edge_band,
+                            None,
+                        );
+                    }
                 },
             )
             .absolute()
@@ -1005,8 +1240,7 @@ impl CursorHalo {
         let lighting = tokens.controls.lighting;
         (preferences.cursor_halo
             && !preferences.reduced_motion
-            && !preferences.high_contrast
-            && !preferences.reduced_transparency
+            && !tokens.uses_solid_fallbacks()
             && lighting.cursor_halo_radius > 0.)
             .then_some(Self {
                 opacity: lighting.cursor_halo,
@@ -1125,14 +1359,19 @@ impl FrostDepth {
         let shadow = self.shadow(card, surface, frost.shadow, window, cx);
         let (tint, _, _) = frost_palette(tokens);
         let high_contrast = tokens.preferences().high_contrast;
-        let feather_edge =
-            !high_contrast && !tokens.preferences().reduced_transparency && tint.a < 1.;
+        let feather_edge = !high_contrast && !tokens.uses_solid_fallbacks() && tint.a < 1.;
+        let sea_glass = feather_edge.then_some(tokens.sea_glass);
         let band = tokens
             .meniscus()
             .droplet
             .rim_light
             .width
             .min(card.radius / 4.);
+        let paint_band = if sea_glass.is_some() {
+            None
+        } else {
+            feather_edge.then_some(band)
+        };
         let edge = to_rgba(tokens.fallbacks.edge);
         let light = to_rgba(frost.rim.light);
         let direction = self.light.clone();
@@ -1151,11 +1390,22 @@ impl FrostDepth {
         };
 
         let lighting = tokens.controls.lighting;
+        let preferences = tokens.preferences();
         let light_travel = f32::from(lighting.press_light_travel.percent()) / 100.
             * (sink / lighting.press_offset.max(sink).max(1.));
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
+                super::compositor::record_bounds(
+                    window,
+                    Bounds::new(
+                        bounds.origin + point(px(card.left), px(card.top)),
+                        gpui::size(px(card.width), px(card.height)),
+                    ),
+                    card.radius,
+                    super::SurfaceTag::Frost,
+                    preferences,
+                );
                 let visual = press
                     .as_ref()
                     .map_or_else(controls::PressVisual::default, |press| press.get());
@@ -1172,7 +1422,8 @@ impl FrostDepth {
                     bounds.origin,
                     outline,
                     tint,
-                    feather_edge.then_some(band),
+                    paint_band,
+                    sea_glass.as_ref(),
                 );
                 if high_contrast {
                     if let Ok(path) = outline_path(
@@ -1322,12 +1573,14 @@ pub fn set_frost_backdrop(window: &mut gpui::Window, tokens: &Tokens) {
 }
 
 /// The compositor background treatment for a glass surface.
+///
+/// Only a supported, enabled blur keeps a translucent window background.
+/// Unknown or unsupported capabilities, reduced transparency, high contrast,
+/// power saver and forced opaque fallbacks all request an opaque window so no
+/// translucent surface is exposed over an unknown backdrop.
 pub fn glass_window_background(tokens: &Tokens) -> WindowBackgroundAppearance {
-    if tokens.preferences().power_saver
-        || tokens.preferences().reduced_transparency
-        || tokens.preferences().high_contrast
-    {
-        WindowBackgroundAppearance::Transparent
+    if tokens.uses_solid_fallbacks() {
+        WindowBackgroundAppearance::Opaque
     } else {
         WindowBackgroundAppearance::Blurred
     }
@@ -1343,6 +1596,28 @@ mod tests {
     use crate::theme::Backdrop;
     use crate::theme::Preferences;
     use crate::theme::color::MIN_TEXT_CONTRAST;
+
+    fn translucent_tokens() -> Tokens {
+        let mut tokens = Tokens::default();
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
+        tokens
+    }
+
+    #[test]
+    fn test_theme_materials_projective_control_requires_finalizer() -> Result<()> {
+        let tokens = Tokens::default();
+        let raw = projective_control("raw-control", &tokens, ControlState::Resting).child("Raw");
+        let finished = finish_projective_control(raw, &tokens);
+        let _ = finished;
+        let composed = projective_control_pressed(
+            "composed-control",
+            &tokens,
+            ControlState::Resting,
+            "Composed",
+        );
+        let _ = composed;
+        Ok(())
+    }
 
     #[test]
     fn test_theme_materials_thumb_aim_follows_the_moving_thumb() -> Result<()> {
@@ -1372,7 +1647,7 @@ mod tests {
     fn test_theme_materials_frost_palette_secondary_ink_falls_back_where_it_would_not_read()
     -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
         let over_white = tokens.over(Backdrop::solid(Color::white()));
 
         // -- Exec
@@ -1559,7 +1834,7 @@ mod tests {
     fn test_theme_materials_resolve_style_power_saver_keeps_tint_and_asks_for_no_blur() -> Result<()>
     {
         // -- Setup & Fixtures
-        let mut tokens = Tokens::default();
+        let mut tokens = translucent_tokens();
         tokens.set_preferences(Preferences {
             power_saver: true,
             ..Preferences::default()
@@ -1576,22 +1851,57 @@ mod tests {
         );
         assert_eq!(
             glass_window_background(&tokens),
-            WindowBackgroundAppearance::Transparent
+            WindowBackgroundAppearance::Opaque
         );
 
         Ok(())
     }
 
     #[test]
-    fn test_theme_materials_glass_window_background_default_asks_for_blur() -> Result<()> {
+    fn test_theme_materials_glass_window_background_requires_supported_blur() -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
+        let mut unsupported = Tokens::default();
+        unsupported.set_compositor_blur(crate::theme::BlurCapability::Unsupported);
 
         // -- Exec & Check
         assert_eq!(
             glass_window_background(&tokens),
             WindowBackgroundAppearance::Blurred
         );
+        // Unknown, unsupported and forced opaque use the opaque window path.
+        assert_eq!(
+            glass_window_background(&Tokens::default()),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            glass_window_background(&unsupported),
+            WindowBackgroundAppearance::Opaque
+        );
+        for preferences in [
+            Preferences {
+                reduced_transparency: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                high_contrast: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                power_saver: true,
+                ..tokens.preferences()
+            },
+            Preferences {
+                force_opaque: true,
+                ..tokens.preferences()
+            },
+        ] {
+            let tokens = Tokens::new(crate::theme::Meniscus::default(), preferences);
+            assert_eq!(
+                glass_window_background(&tokens),
+                WindowBackgroundAppearance::Opaque
+            );
+        }
 
         Ok(())
     }
@@ -1661,7 +1971,7 @@ mod tests {
     fn test_theme_materials_bar_inks_fall_back_to_the_darkest_ink_where_glass_ink_would_not_read()
     -> Result<()> {
         // -- Setup & Fixtures
-        let tokens = Tokens::default();
+        let tokens = translucent_tokens();
         let over_white = tokens.over(Backdrop::solid(Color::white()));
         let tint = bar_background(&tokens);
         assert!(tint.a < 0.7);

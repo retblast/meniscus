@@ -5,17 +5,17 @@
 <style>
 /* Reference viewport 1280 × 720 at 1x. Use the same local sans-serif font as GPUI. */
 * { box-sizing:border-box }
-body { margin:0; padding:32px; background:#c8dce6; color:#183247; font:14px/21px sans-serif; --a:#3584e4 }
+body { margin:0; padding:32px; background:#070b18 url("kit/galaxy.png") center/cover no-repeat fixed; color:#2e3436; font:14px/21px sans-serif; --a:#3584e4 }
 main,section,.options { display:flex; flex-direction:column }
-main { margin:auto; max-width:640px; padding:24px; gap:20px; border-radius:12px; background:#e0ecf2 }
+main { margin:auto; max-width:640px; padding:24px; gap:20px; border-radius:12px; background:rgba(237,245,251,.631373) }
 h1,h2 { margin:0; font-weight:600 }
 h1 { font-size:26px; line-height:39px }
 h2 { font-size:14px }
 .tools,.actions,button { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
-.tools { padding:12px; border-radius:8px; background:#e5eff5 }
+.tools { padding:12px; border-radius:8px; background:rgba(234,241,247,.65098) }
 button { position:relative; justify-content:center; color:inherit; border:1px solid transparent; border-radius:10px; font:inherit; min-height:30px; padding:0 8px; background:transparent; cursor:pointer; transition:background 180ms ease,box-shadow 180ms ease,border-color 180ms ease }
 button:disabled { opacity:.5; cursor:default }
-button:focus-visible { outline:2px solid #1769b2; outline-offset:3px }
+button:focus-visible { outline:2px solid #1769b2; outline-offset:-2px }
 output { margin-left:auto }
 section { padding:16px; border:1px solid #e7e4e0; border-radius:16px; gap:12px; background:#f7f5f0; box-shadow:0 8px 32px #0003,0 2px 8px #0002 }
 .options { gap:8px }
@@ -32,20 +32,20 @@ body.reduced * { transition:none!important; transform:none!important }
   border-radius:999px;
   font-weight:600
 }
-:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):hover {
+:is(.tools,#ghost,#accent-row) button:not(:disabled):not(.tab-close):hover {
   background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%);
   border-color:rgba(255,255,255,.40);
   box-shadow:0 2px 6px rgba(24,42,56,.07)
 }
-:is(.tools,#ghost,#accent-row,.tab-strip) button:not(:disabled):not(.tab-close):active {
+:is(.tools,#ghost,#accent-row) button:not(:disabled):not(.tab-close):active {
   background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%);
   border-color:rgba(255,255,255,.60);
   box-shadow:0 1px 3px rgba(24,42,56,.09)
 }
 :is(.tools,#ghost,#accent-row) button[aria-pressed="true"] {
-  background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%);
-  border-color:rgba(255,255,255,.55);
-  box-shadow:0 2px 6px rgba(24,42,56,.09);
+  background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%);
+  border-color:transparent;
+  box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24);
   color:#1a5fb4;
   font-weight:600
 }
@@ -63,17 +63,20 @@ body.reduced * { transition:none!important; transform:none!important }
 }
 .options button:hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 nav,.sample,.line { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
-nav { background:#c8dae5; border-radius:14px; padding:4px; gap:2px }
-nav button { flex:1; border-radius:9px }
-nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.47) 0%,rgba(247,250,252,.20) 100%); border-color:rgba(255,255,255,.40); box-shadow:0 2px 6px rgba(24,42,56,.07) }
-nav [aria-pressed=true] { background:radial-gradient(ellipse at center,rgba(255,254,253,.96) 0%,rgba(244,248,250,.82) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 4px rgba(24,42,56,.10); color:#1a5fb4; font-weight:600 }
+nav { background:rgba(35,59,76,.08235); border-radius:999px; padding:4px; gap:2px }
+nav button { flex:1; border-radius:999px; padding:0 14px; font-weight:600 }
+nav button:hover:not([aria-pressed=true]) { background:radial-gradient(ellipse at center,rgba(247,250,252,.20) 0%,rgba(247,250,252,.08) 100%); border-color:transparent; box-shadow:0 2px 6px rgba(24,42,56,.078) }
+nav [aria-pressed=true] { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%); border-color:transparent; box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24); color:#1a5fb4; font-weight:600 }
 [hidden] { display:none!important }
 .page { display:flex; flex-direction:column; gap:12px }
-.sample { padding:12px; border-radius:10px; background:#ffffff60 }
-.field { height:34px; border:1px solid rgba(255,255,255,.55); border-radius:11px; background:linear-gradient(0deg,rgba(226,236,242,.42),rgba(247,245,240,.96)); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 1px 3px rgba(24,42,56,.14) }
-.field:focus-within { border-color:var(--a); box-shadow:inset 0 1px 3px rgba(24,42,56,.12),0 0 0 2px rgba(58,124,165,.25) }
+.sample { padding:12px; border-radius:10px; background:rgba(234,241,247,.65098) }
+#frost-sample { background:rgba(237,245,251,.631373) }
+.field { height:34px; border:1px solid transparent; border-radius:11px; background:rgba(228,234,239,.55); display:flex; align-items:center; padding:0 12px; box-shadow:inset 0 0 2px rgba(182,187,191,.35),inset 0 1px 5px rgba(182,187,191,.18),inset 0 1px 3px rgba(24,42,56,.14); position:relative }
+.field::before { content:""; position:absolute; inset:3px; border-radius:8px; background:rgba(228,234,239,.82); pointer-events:none }
+.field input { position:relative; z-index:1 }
+.field:focus-within { border-color:transparent; box-shadow:inset 0 0 0 1px var(--a),inset 0 0 0 3px rgba(58,124,165,.22),inset 0 1px 3px rgba(24,42,56,.12) }
 .field input { flex:1; min-width:0; height:30px; border:0; background:transparent; padding:0; font:inherit; outline:none }
-.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:#f4f1ea; box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
+.well { min-height:58px; padding:7px 12px 0; border-radius:10px; background:rgba(234,241,247,.24); box-shadow:0 1px 4px #233b4c26,inset 0 1px 0 #ffffff; display:flex; flex-direction:column }
 .well-line { display:flex; justify-content:space-between; height:21px; line-height:21px; font-weight:600 }
 .well input[type=range] { width:100%; height:30px; margin:0 }
 .level { height:12px; border-radius:6px; background:rgba(26,36,44,.08); box-shadow:inset 0 1px 3px rgba(20,38,52,.16); overflow:hidden }
@@ -103,36 +106,59 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .tab-folder { display:flex; flex-direction:column; gap:0 }
 .tab-strip { display:flex; align-items:flex-end; gap:4px; min-height:30px }
 .tab-list { display:flex; align-items:flex-end; gap:4px; flex:1; min-width:0; overflow:hidden }
-.tab-item { gap:8px; padding:0 12px; min-width:0; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0 }
+.tab-item { gap:8px; padding:0 12px; min-width:0; flex:none; flex-wrap:nowrap; white-space:nowrap; border-radius:10px 10px 0 0; background:rgba(53,132,228,.045) }
 .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:8px; border:0; background:transparent }
 .tab-close:hover { background:rgba(255,255,255,.45) }
 .tab-panel-title { font-weight:600 }
 .tab-panel-note { color:#656769 }
 .tab-panel { gap:8px; position:relative; z-index:1 }
 .tab-panel.first-tab { border-top-left-radius:0 }
+.tab-group { display:flex; align-items:center; gap:0; padding:0 !important; overflow:visible; background:rgba(53,132,228,.075) !important }
+.tab-pane { display:flex; align-items:center; gap:8px; flex:none; height:30px; min-width:0; padding:0 12px; border:0; border-radius:0; background:transparent; color:inherit; font:inherit; white-space:nowrap; overflow:hidden; font-weight:400 }
+.tab-pane[aria-selected="true"] { color:#1a5fb4; font-weight:600 }
+.tab-pane .gp-icon { width:15px; height:15px; flex:none; border:1.5px solid currentColor; border-radius:4px }
+.tab-pane .tab-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis }
+.tab-pane .tab-close { min-width:24px; min-height:24px; padding:0; border:0; border-radius:10px; background:transparent }
+.tab-sep { width:1px; height:16px; margin:0 1px; background:rgba(0,0,0,.08); flex:none }
+
+#tab-folder { display:flex; flex-direction:column; gap:12px }
+.grouped-tabs { display:flex; align-items:flex-end; gap:4px; height:32px; width:532px; max-width:100%; overflow:hidden }
+.grouped-tab { display:flex; align-items:center; height:32px; min-width:0; overflow:hidden; box-sizing:border-box; flex:none; border-radius:10px 10px 0 0; border:1px solid transparent; border-bottom:0; background:transparent; color:#2e3436 }
+.grouped-tab.active { background:#f7f5f0; border-color:rgba(0,0,0,.08); color:#1a5fb4 }
+.grouped-pane { display:flex; align-items:center; gap:8px; height:100%; min-width:0; padding:0 12px; min-height:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:inherit; font-size:13px; white-space:nowrap; overflow:hidden; flex:none }
+.grouped-pane.active { font-weight:600 }
+.grouped-pane .gp-icon { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; flex:none }
+.grouped-pane .gp-label { overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
+.grouped-pane .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:10px; flex:none; font-size:13px }
+.grouped-sep { width:1px; height:16px; margin:0 1px; background:rgba(46,52,54,.18); flex:none }
+.shortcut-row { display:flex; gap:12px }
+.shortcut-tile { min-height:30px; padding:0 14px; border:0; border-radius:999px; gap:6px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px; font-weight:400 }
+.shortcut-tile .row-icon { width:15px; height:15px; flex:none }
+.shortcut-copy { display:flex; flex-direction:column; gap:2px; text-align:left }
+.shortcut-copy small { font-size:11px; line-height:12px; color:#656769 }
 #panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
-.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
+.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
 .panel-rows { display:grid; grid-template-columns:repeat(3,1fr); gap:4px }
 .panel-rows button { width:100%; justify-content:flex-start; gap:8px; padding:0 8px; border-radius:10px; min-height:30px }
 .panel-rows .row-icon { width:15px; height:15px; flex:none }
 .panel-rows button[aria-pressed="true"] { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border-color:rgba(255,255,255,.55); box-shadow:0 2px 6px rgba(24,42,56,.09); color:#1a5fb4; font-weight:600 }
 .panel-rows .state-hover { background:linear-gradient(180deg,rgba(232,241,246,.55),rgba(232,241,246,.23)); border-color:rgba(24,50,71,.08); box-shadow:inset 0 1px 0 rgba(255,255,255,.45) }
 .panel-rows .state-pressed { background:radial-gradient(ellipse at center,rgba(229,239,246,.92) 0%,rgba(229,239,246,.39) 100%); border-color:rgba(255,255,255,.60); box-shadow:0 1px 3px rgba(24,42,56,.09) }
-.panel-rows .state-focused { outline:2px solid rgba(53,132,228,.6); outline-offset:3px }
+.panel-rows .state-focused { outline:2px solid rgba(53,132,228,.6); outline-offset:-2px }
 .panel-rows .state-disabled { opacity:.55 }
 .panel-rows .row-tag { margin-left:auto; font-size:11px; color:#656769 }
 /* Overlays page */
-.icon-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-radius:8px; background:rgba(224,236,242,.88); color:#2e3436 }
+.icon-strip { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-radius:8px; background:rgba(237,245,251,.631373); color:#2e3436 }
 .icon-strip .icon-dot { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; flex:none }
 .osd-row .osd-surface { position:relative }
-.osd-row .osd-pill { position:absolute; display:flex; align-items:center; gap:8px; padding:0 18px; border-radius:999px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 24px rgba(0,0,0,.2); font-size:13px; white-space:nowrap; overflow:hidden }
+.osd-row .osd-pill { position:absolute; display:flex; align-items:center; gap:8px; padding:0 18px; border-radius:999px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 24px rgba(0,0,0,.2); font-size:13px; white-space:nowrap; overflow:hidden }
 .osd-row .osd-pill.accent { color:#1a5fb4 }
 .osd-row .osd-pill.danger { color:#c01c28 }
 .osd-row .osd-meter { flex:1; height:12px; border-radius:6px; background:rgba(26,36,44,.08); overflow:hidden }
 .osd-row .osd-meter span { display:block; height:100%; background:#3584e4; border-radius:6px }
 .tooltip-wrap { padding:12px; border-radius:8px; background:#a8c0ce }
 .tooltip-card { display:flex; align-items:center; justify-content:center; height:30px; border-radius:8px; background:rgba(46,52,54,.9); color:white; font-size:13px; border:1px solid rgba(255,255,255,.18); white-space:nowrap; overflow:hidden }
-.toast-wrap { border-radius:16px; background:rgba(224,236,242,.88) }
+.toast-wrap { border-radius:16px; background:rgba(237,245,251,.631373); transition:transform 160ms cubic-bezier(0.33,1,0.68,1),opacity 160ms cubic-bezier(0.33,1,0.68,1) }
 .toast-card { display:flex; align-items:flex-start; gap:8px; padding:12px; font-size:13px; height:100%; box-sizing:border-box }
 .toast-card .toast-icon { width:15px; height:15px; border:1.5px solid currentColor; border-radius:4px; flex:none; margin-top:3px }
 .toast-card .toast-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px }
@@ -142,13 +168,14 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .toast-card .toast-actions { display:flex; gap:4px }
 .toast-card .toast-actions button { min-height:30px; flex:1; border-radius:10px }
 .toast-card .toast-close { padding:0 8px; border-radius:10px; min-height:30px }
-.dock-row { padding:8px; border-radius:16px; background:rgba(224,236,242,.88); display:flex; gap:8px; align-items:center }
+.dock-row { padding:8px; border-radius:16px; background:rgba(221,230,241,.721569); display:flex; gap:8px; align-items:center }
 .dock-tile { width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; flex:none }
-.dock-tile.active { background:radial-gradient(ellipse at center,rgba(240,246,250,.84) 0%,rgba(240,246,250,.35) 100%); border:1px solid rgba(255,255,255,.55) }
+.dock-tile.active { background:linear-gradient(180deg,rgba(197,220,245,.871) 0%,rgba(197,220,245,.366) 100%); border:1px solid transparent; box-shadow:0 2px 6px rgba(24,42,56,.094),inset 0 0 2px rgba(158,176,196,.48),inset 0 1px 5px rgba(158,176,196,.24) }
+.dock-tile svg { width:22px; height:22px; flex:none }
 .dock-tile .dock-dot { position:absolute; bottom:3px; left:20px; width:4px; height:4px; border-radius:50%; background:#2e3436 }
 .anchored-stage { position:relative; border-radius:16px; background:#a8c0ce }
-.anchored-card { position:absolute; border-radius:16px; background:rgba(224,236,242,.88); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
-.anchored-card .nub { position:absolute; top:-6px; width:22px; height:12px; background:rgba(224,236,242,.88); clip-path:polygon(0 100%,50% 0,100% 100%); }
+.anchored-card { position:absolute; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 12px 32px rgba(0,0,0,.2); padding:16px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; font-size:13px }
+.anchored-card .nub { position:absolute; top:-6px; width:22px; height:12px; background:rgba(237,245,251,.631373); clip-path:polygon(0 100%,50% 0,100% 100%); }
 </style>
 <body>
 <main id="frame">
@@ -173,16 +200,25 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </div>
 <div class="page" data-page hidden>
 <div class="sample" id="ambient-glass">Ambient glass</div><div class="sample" id="frost-sample">Frost</div>
-<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:#203640;color:white">Dark frost</div>
+<section id="paper-sample">Paper</section><div class="sample" id="dark-frost" style="background:rgba(47,60,71,.721569);color:white">Dark frost</div>
 <div class="line" id="accent-row">Accent<button id="accent-ocean" aria-pressed="true"><span class="swatch" style="background:#3584e4"></span>Ocean</button><button id="accent-forest" aria-pressed="false"><span class="swatch" style="background:#218455"></span>Forest</button><button id="accent-berry" aria-pressed="false"><span class="swatch" style="background:#ac376b"></span>Berry</button></div>
 </div>
 <div class="page" data-page hidden><section>
 <div id="type-interface">Interface</div><div id="type-serif" style="font-family:serif">Serif</div><div id="type-monospace" style="font-family:monospace">Monospace</div><div id="type-emoji" style="font-family:emoji">Emoji</div>
 </section></div>
 <div class="page" data-page data-tabs hidden>
-<div class="tab-folder" id="tab-folder">
+<div id="tab-folder">
+<div class="tab-folder">
 <div class="tab-strip">
-<div class="tab-list" role="tablist" aria-label="Demo tabs"></div>
+<div class="tab-list" role="tablist" aria-label="Demo tabs">
+<button type="button" class="tab-item" role="tab" aria-selected="true" aria-label="Overview"><span>Overview</span><button type="button" class="tab-close" aria-label="Close Overview">×</button></button>
+<div class="tab-item tab-group" role="tablist" aria-label="Terminal — zsh" style="padding:0; border:0">
+<button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Terminal — zsh" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Terminal</span><span class="tab-close">×</span></button>
+<span class="tab-sep"></span>
+<button type="button" class="tab-pane" role="tab" aria-selected="false" aria-label="Build output" style="width:156px"><span class="gp-icon"></span><span class="tab-label">Build output</span><span class="tab-close">×</span></button>
+</div>
+<button type="button" class="tab-item" role="tab" aria-selected="false" aria-label="Notes"><span>Notes</span><button type="button" class="tab-close" aria-label="Close Notes">×</button></button>
+</div>
 <button type="button" class="tab-add pill" aria-label="Add tab">+</button>
 </div>
 <section class="tab-panel first-tab">
@@ -191,17 +227,14 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 </section>
 </div>
 </div>
-<div class="page" data-page hidden>
-<div class="line" id="overlay-controls"><button class="pill">Show OSD (0)</button><span>Overlay ready</span></div>
-<div class="icon-strip" id="overlay-icons"><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span></div>
-<div class="line" id="overlay-osd">
-<div class="osd-surface" style="width:266px;height:92px"><div class="osd-pill" style="left:32px;top:8px;width:202px;height:40px"><span>Volume</span><span class="osd-meter"><span style="width:65%"></span></span><span>65%</span></div></div>
-<div class="osd-surface" style="width:156px;height:92px"><div class="osd-pill accent" style="left:32px;top:8px;width:92px;height:40px">Saved · 0</div></div>
-<div class="osd-surface" style="width:252px;height:92px"><div class="osd-pill danger" style="left:32px;top:8px;width:188px;height:40px">Couldn't save the document</div></div>
 </div>
+<div class="page" data-page hidden>
+<div class="line" id="overlay-controls"><button class="pill">Show OSD (0)</button><button class="pill">Show toast</button><span>Overlay ready</span></div>
+<div class="icon-strip" id="overlay-icons"><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span><span class="icon-dot"></span></div>
+<div id="overlay-osd" style="width:560px;height:92px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#2e3436">Press Show OSD to preview</div>
 <div class="tooltip-wrap" id="overlay-tooltip"><div class="tooltip-card" style="width:157px">Tooltip on dark frost</div></div>
 <div class="toast-wrap" id="overlay-toast" style="width:352px;height:170px"><div class="toast-card"><span class="toast-icon"></span><div class="toast-body"><span class="toast-app">Editor</span><span class="toast-summary">Saved</span><span class="toast-text">All changes were written to disk. The previous revision remains available.</span><div class="toast-actions"><button>Later</button></div></div><button class="toast-close">×</button></div></div>
-<div class="dock-row" id="overlay-dock"><div class="dock-tile active"><span class="dock-dot"></span></div><div class="dock-tile"></div></div>
+<div class="dock-row" id="overlay-dock"><div class="dock-tile active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span class="dock-dot"></span></div><div class="dock-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg></div></div>
 <div class="anchored-stage" id="overlay-panel" style="width:560px;height:160px"><div class="anchored-card" style="left:110px;top:48px;width:340px;height:96px"><div class="nub" style="left:159px"></div><strong>Anchored frost panel</strong><span style="color:#656769;font-size:11px">surface 404×124 · blur 340×105 · input 340×96</span></div></div>
 <div id="overlay-calendar" style="height:420px"></div>
 </div>
@@ -216,6 +249,10 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 <button type="button" class="state-focused"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Focused</span></button>
 <button type="button" class="state-pressed"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Pressed</span></button>
 <button type="button" class="state-disabled" disabled><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4z"/></svg><span>Disabled</span></button>
+</div>
+<div class="shortcut-row">
+<button type="button" class="shortcut-tile"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="shortcut-copy"><span>Terminal</span><small>Ctrl+Alt+T</small></span></button>
+<button type="button" class="shortcut-tile"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span class="shortcut-copy"><span>Browser</span><small>Ctrl+Alt+B</small></span></button>
 </div>
 <div class="line"><span class="tab-panel-note">Isolated inner control</span><button type="button" class="pill panel-ping">Ping</button></div>
 </div></div>
@@ -282,55 +319,7 @@ const sample = document.querySelector("input[type=text]");
 const roles = [...pages[3].querySelectorAll("section div")].map(el=>[el,el.textContent]);
 sample.oninput=()=>roles.forEach(([el,name])=>el.textContent=name+"   "+(name==="Emoji"?"🌊  🌙  🌿  🎨":sample.value||"The quick brown fox 0123"));
 sample.oninput();
-const demoTabs = ["Overview", "Terminal — zsh", "Notes"];
-let activeTab = 0;
-let nextTabId = demoTabs.length;
-const tabList = document.querySelector(".tab-list");
-const tabPanelTitle = document.querySelector(".tab-panel-title");
-function renderDemoTabs() {
-    tabList.innerHTML = "";
-    const canClose = demoTabs.length > 1;
-    demoTabs.forEach((title, index) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "tab-item";
-        btn.setAttribute("role", "tab");
-        btn.setAttribute("aria-selected", String(index === activeTab));
-        btn.setAttribute("aria-label", title);
-        const label = document.createElement("span");
-        label.textContent = title;
-        btn.appendChild(label);
-        btn.onclick = () => {
-            activeTab = index;
-            renderDemoTabs();
-        };
-        if (canClose) {
-            const close = document.createElement("button");
-            close.type = "button";
-            close.className = "tab-close";
-            close.setAttribute("aria-label", "Close " + title);
-            close.textContent = "×";
-            close.onclick = event => {
-                event.stopPropagation();
-                if (demoTabs.length <= 1) return;
-                demoTabs.splice(index, 1);
-                activeTab = Math.min(index < activeTab ? activeTab - 1 : activeTab, demoTabs.length - 1);
-                renderDemoTabs();
-            };
-            btn.appendChild(close);
-        }
-        tabList.appendChild(btn);
-    });
-    tabPanelTitle.textContent = demoTabs[activeTab] || "No tabs";
-    document.querySelector(".tab-panel").classList.toggle("first-tab", activeTab === 0);
-}
-document.querySelector(".tab-add").onclick = () => {
-    nextTabId += 1;
-    demoTabs.push("Tab " + nextTabId);
-    activeTab = demoTabs.length - 1;
-    renderDemoTabs();
-};
-renderDemoTabs();
+document.querySelector(".tab-add").onclick = () => {};
 let emerge = 100;
 let pings = 0;
 const emergeBtn = document.querySelector(".panel-emerge");
@@ -341,6 +330,17 @@ emergeBtn.onclick = () => {
     emergeBtn.textContent = "Emerge " + emerge + "%";
     emergeBtn.setAttribute("aria-pressed", String(emerge < 100));
     frostDemo.style.background = `rgba(224,236,242,${(0.88 * emerge / 100).toFixed(3)})`;
+};
+const toastWrap = document.getElementById("overlay-toast");
+document.querySelectorAll("#overlay-controls button")[1].onclick = () => {
+    toastWrap.style.transition = "none";
+    toastWrap.style.transform = "translateX(12px)";
+    toastWrap.style.opacity = "0";
+    requestAnimationFrame(() => {
+        toastWrap.style.transition = "";
+        toastWrap.style.transform = "translateX(0)";
+        toastWrap.style.opacity = "1";
+    });
 };
 document.querySelector(".panel-ping").onclick = () => {
     pings += 1;

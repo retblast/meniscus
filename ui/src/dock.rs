@@ -2,8 +2,8 @@
 //!
 //! Meniscus owns the dock tile's visual and interaction skin: the 44 px tile
 //! face, app icon or theme fallback, hover/press physics through the shared
-//! projective ghost, active state, running dot and tooltip trigger. The
-//! application owns the dock list, launch and activation, pinning, edge
+//! sea-glass pebble control, active state, running dot and tooltip trigger.
+//! The application owns the dock list, launch and activation, pinning, edge
 //! reveal and compositor integration.
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::icons::{IconName, sized_icon};
-use crate::theme::{ControlState, MaterialType, Tokens, controls, materials};
+use crate::theme::{ControlState, MaterialType, Tokens, materials, pebble};
 use crate::tooltip;
 
 /// Width of one dock tile in logical pixels.
@@ -146,61 +146,63 @@ impl DockTile {
     fn icon_element(&self, tokens: &Tokens) -> AnyElement {
         let (_, ink, _) = dock_palette(DockSurface::Persistent, tokens);
         match &self.icon {
-            DockIcon::Image(path) => controls::press_content(
-                img(gpui::ImageSource::from(path.clone()))
-                    .size(gpui::px(APP_ICON_SIZE))
-                    .object_fit(gpui::ObjectFit::Contain),
-                tokens,
-            )
-            .into_any_element(),
-            DockIcon::Icon(name) => {
-                controls::press_content(sized_icon(*name, SYMBOL_SIZE, ink), tokens)
-                    .into_any_element()
-            }
+            DockIcon::Image(path) => img(gpui::ImageSource::from(path.clone()))
+                .size(gpui::px(APP_ICON_SIZE))
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            DockIcon::Icon(name) => sized_icon(*name, SYMBOL_SIZE, ink).into_any_element(),
         }
     }
 
     fn base(self, tokens: &Tokens) -> Stateful<gpui::Div> {
-        let state = if self.active {
-            ControlState::Selected
-        } else {
-            ControlState::Resting
-        };
-        let tile = controls::projective_ghost(self.id.clone(), tokens, state)
-            .size(gpui::px(TILE_WIDTH))
+        let icon = self.icon_element(tokens);
+        let running = self.running;
+        let content = div()
             .relative()
+            .flex()
+            .items_center()
             .justify_center()
-            .role(Role::Button)
-            .aria_label(self.label.clone())
-            .aria_toggled(controls::toggled(self.running))
-            .child(self.icon_element(tokens))
-            .when_some(self.on_click, |tile, handler| {
-                tile.on_click(move |event, window, cx| handler(event, window, cx))
+            .size_full()
+            .child(icon)
+            .when(running, |content| {
+                content.child(
+                    div()
+                        .absolute()
+                        .bottom(gpui::px(3.))
+                        .left(gpui::px(TILE_WIDTH / 2. - 2.))
+                        .size(gpui::px(4.))
+                        .rounded_full()
+                        .bg(materials::to_rgba(tokens.accent_mark)),
+                )
             })
-            .when_some(self.on_right_click, |tile, handler| {
-                tile.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                    handler(event, window, cx)
-                })
-            });
-        if self.running {
-            tile.child(controls::press_content(
-                div()
-                    .absolute()
-                    .bottom(gpui::px(3.))
-                    .left(gpui::px(TILE_WIDTH / 2. - 2.))
-                    .size(gpui::px(4.))
-                    .rounded_full()
-                    .bg(materials::to_rgba(tokens.accent_mark)),
-                tokens,
-            ))
-        } else {
-            tile
-        }
+            .into_any_element();
+        let tile = pebble::control_with_face(
+            self.id.clone(),
+            self.label.clone(),
+            content,
+            Some(running),
+            Some(self.active),
+            true,
+            pebble::Style::default(),
+            Role::Button,
+            tokens.radii.button,
+            gpui::px(0.),
+            tokens,
+        )
+        .size(gpui::px(TILE_WIDTH));
+        tile.when_some(self.on_click, |tile, handler| {
+            tile.on_click(move |event, window, cx| handler(event, window, cx))
+        })
+        .when_some(self.on_right_click, |tile, handler| {
+            tile.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                handler(event, window, cx)
+            })
+        })
     }
 
     /// Render the tile surface without a tooltip host.
     pub fn render(self, tokens: &Tokens) -> AnyElement {
-        controls::projective_press(self.base(tokens), tokens).into_any_element()
+        self.base(tokens).into_any_element()
     }
 
     /// Render the tile surface and attach its tooltip trigger.
@@ -211,8 +213,7 @@ impl DockTile {
     ) -> AnyElement {
         let id = self.id.clone();
         let tooltip_text = self.tooltip.clone();
-        let tile = tooltip::attach(self.base(tokens), id, tooltip_text, cx);
-        controls::projective_press(tile, tokens).into_any_element()
+        tooltip::attach(self.base(tokens), id, tooltip_text, cx).into_any_element()
     }
 }
 
@@ -226,7 +227,8 @@ mod tests {
     #[test]
     fn test_ui_dock_running_dot_stands_out_at_three_to_one_on_its_tile() -> Result<()> {
         let white = Backdrop::solid(Color::white());
-        let unknown = Tokens::default();
+        let mut unknown = Tokens::default();
+        unknown.set_compositor_blur(crate::theme::BlurCapability::Supported);
         let over_white = unknown.over(white);
         assert_eq!(unknown.accent_mark, unknown.colors.ink);
         assert_eq!(over_white.accent_mark, over_white.accent);

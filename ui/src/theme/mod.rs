@@ -7,3 +7,4 @@ pub mod optics;
 pub mod panel;
 pub mod pebble;
 pub mod tab;
+pub mod tab_group;

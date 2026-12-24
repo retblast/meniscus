@@ -6,16 +6,18 @@ use super::controls::{
     projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
-use super::optics::sea_glass_fill;
-use super::{Color, ControlState, Tokens};
+use super::optics::{
+    sea_glass_edge, sea_glass_fill, sea_glass_veil_for, soft_light_alpha, soft_light_reach,
+};
+use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, ElementId, FontWeight,
-    Hsla, Pixels, Rgba, Role, SharedString, Window, canvas, div, linear_color_stop,
-    linear_gradient, outline, point, prelude::*, px, rgb, rgba,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
+    FontWeight, Hsla, Pixels, Rgba, Role, SharedString, Stateful, Window, canvas, div,
+    linear_color_stop, linear_gradient, outline, point, prelude::*, px, rgb, rgba,
 };
 use std::time::{Duration, Instant};
 
-const HOVER_MARK: Hsla = Hsla {
+pub(crate) const HOVER_MARK: Hsla = Hsla {
     h: 0.2,
     s: 1.,
     l: 0.5,
@@ -80,15 +82,200 @@ fn shadow(color: Rgba, x: f32, y: f32, blur: f32, spread: f32, inset: bool) -> B
     }
 }
 
+/// The absorbed edge of a sea-glass fill: keep the hue, raise saturation and
+/// deepen the tone instead of uniformly darkening toward gray.
+pub(super) fn edge_fill(fill: Rgba, material: &SeaGlassMaterial) -> Rgba {
+    sea_glass_edge(fill, material)
+}
+
+/// Soft inset edge shadows for a sea-glass fill. Blur and spread scale with
+/// the material's rim thickness and surface geometry.
+pub(super) fn soft_edge_shadows(
+    base: Rgba,
+    material: &SeaGlassMaterial,
+    geometry: f32,
+) -> Vec<BoxShadow> {
+    let dark = edge_fill(base, material);
+    let scale = (geometry.max(1.0) * material.rim_thickness).max(0.1);
+    let near = (material.edge_absorption * 5.5).clamp(0.08, 0.85);
+    let far = (material.edge_absorption * 2.8).clamp(0.04, 0.55);
+    vec![
+        shadow(
+            Rgba {
+                a: dark.a * near,
+                ..dark
+            },
+            0.,
+            0.,
+            (scale * 0.4).clamp(0.75, 6.0),
+            (scale * 0.06).clamp(0.0, 1.5),
+            true,
+        ),
+        shadow(
+            Rgba {
+                a: dark.a * far,
+                ..dark
+            },
+            0.,
+            1.,
+            (scale * 1.0).clamp(1.5, 12.0),
+            (scale * 0.18).clamp(0.0, 3.0),
+            true,
+        ),
+    ]
+}
+
+/// Paint the shared pebble fill texture: a sea-glass gradient fill, soft inset
+/// edge shadows and the soft top-left highlight. Callers draw their own drop
+/// shadow first when the surface needs one.
+pub(crate) fn paint_fill_texture(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    light: [f32; 2],
+    material: &SeaGlassMaterial,
+    solid_fallback: bool,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    let (top, bottom) = if solid_fallback {
+        (fill, fill)
+    } else {
+        (
+            sea_glass_fill(fill, 0., material),
+            sea_glass_fill(fill, 1., material),
+        )
+    };
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(bottom, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    if solid_fallback {
+        return;
+    }
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let geometry = w.min(h);
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &soft_edge_shadows(top, material, geometry),
+    );
+    let veil = sea_glass_veil_for(fill, material);
+    if veil > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            [0.5, 0.4],
+            [w * 0.72, h * 0.85],
+            Rgba {
+                a: veil,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+    let highlight = soft_light_alpha(material);
+    if highlight > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+}
+
+/// Paint a bright sea-glass bead for a knob or thumb. Keeps a high-opacity
+/// body so the track cannot bleed through, then adds the shared soft inset
+/// edge absorption and specular sheen.
+pub(crate) fn paint_bead_texture(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    light: [f32; 2],
+    material: &SeaGlassMaterial,
+    solid_fallback: bool,
+) {
+    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+    if solid_fallback {
+        window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
+        return;
+    }
+    let body = Rgba {
+        a: fill.a.max(0.94),
+        ..fill
+    };
+    let top = blend_toward(
+        body,
+        Rgba {
+            a: body.a,
+            ..rgb(0xffffff)
+        },
+        0.04,
+    );
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(body, 0.),
+        linear_color_stop(top, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let geometry = w.min(h);
+    let edge_base = Rgba {
+        a: material.edge_absorption.clamp(0., 1.),
+        ..body
+    };
+    window.paint_inset_shadows(
+        bounds,
+        Corners::all(corner),
+        &soft_edge_shadows(edge_base, material, geometry),
+    );
+    let highlight = soft_light_alpha(material);
+    if highlight > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..rgb(0xffffff)
+            },
+        );
+    }
+}
+
 pub(super) struct Face {
     pub(super) top: Rgba,
     pub(super) bottom: Rgba,
     pub(super) shadows: Vec<BoxShadow>,
     pub(super) highlight: f32,
+    material: SeaGlassMaterial,
+    edge_tint: Rgba,
 }
 
-pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
+pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
     use ControlState::*;
+    let accent = to_rgba(tokens.accent);
+    let material = tokens.sea_glass;
+    let edge_tint = tint(to_rgba(tokens.utility.background), accent, 0.14);
     let (base, shadows, highlight) = match state {
         Resting | Disabled => return None,
         Hovered | Focused => (
@@ -97,7 +284,7 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
             0.22,
         ),
         Selected => (
-            tint(rgba(0xf0f6fad6), a, 0.20),
+            tint(to_rgba(tokens.utility.background), accent, 0.20),
             vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
         ),
@@ -110,10 +297,12 @@ pub(super) fn face(state: ControlState, a: Rgba) -> Option<Face> {
         ),
     };
     Some(Face {
-        top: sea_glass_fill(base, 0.0),
-        bottom: sea_glass_fill(base, 1.0),
+        top: sea_glass_fill(base, 0.0, &material),
+        bottom: sea_glass_fill(base, 1.0, &material),
         shadows,
         highlight,
+        material,
+        edge_tint,
     })
 }
 
@@ -135,27 +324,45 @@ impl Face {
         for shadow in &mut shadows {
             shadow.color.a *= opacity;
         }
-        window.paint_drop_shadows(bounds, corner, &shadows);
-        if self.top.a > 0. || self.bottom.a > 0. {
+        let has_fill = self.top.a > 0. || self.bottom.a > 0.;
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        let geometry = w.min(h);
+        if has_fill {
+            window.paint_drop_shadows(bounds, corner, &shadows);
             let fill = linear_gradient(
                 180.,
                 linear_color_stop(fade(self.top), 0.),
                 linear_color_stop(fade(self.bottom), 1.),
             );
             window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+            shadows.extend(soft_edge_shadows(fade(self.top), &self.material, geometry));
+        } else if self.material.edge_absorption > 0. && self.material.rim_thickness > 0. {
+            // Keep the center optically clear while a faint absorbed rim still
+            // reveals the tumbled-glass edge on hover and press.
+            let edge_base = Rgba {
+                a: (self.material.edge_absorption * 2.5).clamp(0.18, 0.55),
+                ..self.edge_tint
+            };
+            let mut edge_shadows = soft_edge_shadows(edge_base, &self.material, geometry);
+            for shadow in &mut edge_shadows {
+                shadow.color.a *= opacity;
+            }
+            shadows.extend(edge_shadows);
         }
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
+            let highlight = self.highlight
+                * (soft_light_alpha(&self.material) / soft_light_alpha(&SeaGlassMaterial::light()))
+                    .clamp(0.0, 4.0);
             paint_soft_light(
                 window,
                 bounds,
                 radius,
                 light,
-                [w * 0.90, h * 1.10],
+                soft_light_reach(&self.material, w, h),
                 fade(Rgba {
-                    a: self.highlight,
+                    a: highlight,
                     ..rgb(0xffffff)
                 }),
             );
@@ -202,84 +409,220 @@ pub fn button_with_style(
     tokens: &Tokens,
     activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let fill = style.fill.map(to_rgba);
+    button_with_role(
+        id,
+        label,
+        content,
+        selected,
+        selected,
+        enabled,
+        style,
+        Role::Button,
+        tokens,
+        activate,
+    )
+}
+
+/// Build one pebble control with an explicit accessibility role.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "role-aware pebble controls share the same id, state, style, tokens and callback inputs"
+)]
+pub(crate) fn button_with_role(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    aria_selected: Option<bool>,
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    role: Role,
+    tokens: &Tokens,
+    activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let radius = tokens.controls.target / 2.;
+    let control = control_with_face(
+        id,
+        label,
+        content,
+        aria_selected,
+        selected,
+        enabled,
+        style,
+        role,
+        radius,
+        px(tokens.spacing.scale[5]),
+        tokens,
+    );
+    if enabled {
+        control.on_click(activate).into_any_element()
+    } else {
+        control.into_any_element()
+    }
+}
+
+/// Low-level pebble face controller shared by buttons, segmented choices and
+/// dock tiles. The outer control keeps the pointer and keyboard hit target;
+/// the inner face and its contents move together under projective press.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "low-level face builder exposes id, state, role, geometry, tokens and content"
+)]
+pub(crate) fn control_with_face(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    aria_toggled: Option<bool>,
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    role: Role,
+    radius: f32,
+    padding: Pixels,
+    tokens: &Tokens,
+) -> Stateful<Div> {
     let ink = style.ink.map(to_rgba);
-    let accent = to_rgba(tokens.accent);
+    let layer = face_layer(selected, enabled, style, radius, tokens);
+    let pressure = Pressure::projective(tokens);
+    let inner_face = div()
+        .relative()
+        .w_full()
+        .h_full()
+        .px(padding)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when_some(ink, |face, ink| face.text_color(ink))
+        .when(selected == Some(true) && ink.is_none(), |face| {
+            face.text_color(to_rgba(tokens.accent_ink))
+        })
+        .child(layer)
+        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
+        .child(content);
+    let control = div()
+        .id(ElementId::from(id.into()))
+        .role(role)
+        .aria_label(label)
+        .when_some(aria_toggled, |d, v| d.aria_toggled(toggled(v)))
+        .relative()
+        .flex()
+        .items_stretch()
+        .rounded(px(radius))
+        .h(px(tokens.controls.target))
+        .min_w(px(tokens.controls.target));
+    if enabled {
+        let padding = px(tokens.controls.lighting.press_offset + 2.);
+        let effect = pressure.projection(tokens, padding);
+        let control = control
+            .focusable()
+            .tab_index(0)
+            .hover(|s| s.text_bg(HOVER_MARK));
+        let control = pressure
+            .track(control)
+            .child(projected_content(inner_face, effect));
+        focus_ring(control, radius, tokens)
+    } else {
+        block_panel_press(control.opacity(0.5).child(inner_face))
+    }
+}
+
+/// The painted face layer of a pebble control.
+pub(crate) fn face_layer(
+    selected: Option<bool>,
+    enabled: bool,
+    style: Style,
+    radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let fill = style.fill.map(to_rgba);
     let motion = tokens.motion;
+    let material = tokens.sea_glass;
     let prefs = tokens.preferences();
     let duration = if prefs.reduced_motion {
         Duration::ZERO
     } else {
         motion.durations.small
     };
-    let selected_face = face(ControlState::Selected, accent);
-    let hover_face = face(ControlState::Hovered, accent);
-    let press_face = face(ControlState::Pressed, accent);
+    let selected_face = face(ControlState::Selected, tokens);
+    let hover_face = face(ControlState::Hovered, tokens);
+    let press_face = face(ControlState::Pressed, tokens);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let edge_color = to_rgba(tokens.fallbacks.edge);
-    let radius = tokens.controls.target / 2.;
-    let layer = canvas(
+    let solid_fallback = tokens.uses_solid_fallbacks();
+    canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
+            crate::theme::compositor::record_bounds(
+                window,
+                bounds,
+                radius,
+                crate::theme::SurfaceTag::Frost,
+                prefs,
+            );
             if !enabled {
                 return;
             }
             let mark = window.text_style().background_color;
             let hovered = mark == Some(HOVER_MARK) || mark == Some(FOCUS_MARK);
             let press = button_press(window, cx, bounds, &motion);
-            let amount = window.with_global_id("pebble-hover".into(), |id, window| {
-                window.with_element_state(id, |previous: Option<HoverFade>, window| {
-                    let now = Instant::now();
-                    let target = if hovered { 1. } else { 0. };
-                    let mut fade = previous.unwrap_or_else(|| HoverFade::new(0., target, now));
-                    if fade.target() != target {
-                        fade = HoverFade::new(fade.amount(now, duration), target, now);
-                    }
-                    let amount = fade.amount(now, duration);
-                    if amount != target {
-                        window.request_animation_frame();
-                    }
-                    (amount, fade)
-                })
-            });
             let rest = [0.30, 0.10];
+            let (amount, last_light) =
+                window.with_global_id("pebble-hover".into(), |id, window| {
+                    window.with_element_state(
+                        id,
+                        |previous: Option<(HoverFade, [f32; 2])>, window| {
+                            let now = Instant::now();
+                            let target = if hovered { 1. } else { 0. };
+                            let (mut fade, previous_light) =
+                                previous.unwrap_or_else(|| (HoverFade::new(0., target, now), rest));
+                            if fade.target() != target {
+                                fade = HoverFade::new(fade.amount(now, duration), target, now);
+                            }
+                            let last_light = if mark == Some(HOVER_MARK) {
+                                press_position(bounds, window.mouse_position())
+                            } else if press.amount > 0. {
+                                press_position(bounds, press.position)
+                            } else {
+                                previous_light
+                            };
+                            let amount = fade.amount(now, duration);
+                            if amount != target {
+                                window.request_animation_frame();
+                            }
+                            ((amount, last_light), (fade, last_light))
+                        },
+                    )
+                });
             let pos = if prefs.reduced_motion || prefs.high_contrast {
                 rest
             } else if press.amount > 0. {
                 press_position(bounds, press.position)
-            } else if mark == Some(HOVER_MARK) {
-                press_position(bounds, window.mouse_position())
+            } else if amount > 0. {
+                last_light
             } else {
                 rest
             };
             let active = press.amount.clamp(0., 1.);
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
             if let Some(fill) = fill {
-                if !prefs.high_contrast && !prefs.reduced_transparency {
+                if !solid_fallback {
                     window.paint_drop_shadows(
                         bounds,
                         Corners::all(corner),
                         &[shadow(rgba(0x182a3818), 0., 1., 3., 0., false)],
                     );
                 }
-                window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
-                if !prefs.high_contrast && !prefs.reduced_transparency {
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    if w > 0. && h > 0. {
-                        paint_soft_light(
-                            window,
-                            bounds,
-                            f32::from(corner),
-                            [0.30, 0.10],
-                            [w * 0.90, h * 1.10],
-                            Rgba {
-                                a: 0.10,
-                                ..rgb(0xffffff)
-                            },
-                        );
-                    }
-                }
+                paint_fill_texture(
+                    window,
+                    bounds,
+                    radius,
+                    fill,
+                    [0.30, 0.10],
+                    &material,
+                    solid_fallback,
+                );
             }
             if prefs.high_contrast {
                 if fill.is_some() || selected == Some(true) || hovered || active > 0. {
@@ -289,7 +632,7 @@ pub fn button_with_style(
                 }
                 return;
             }
-            if prefs.reduced_transparency {
+            if solid_fallback {
                 if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
                     window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
                 }
@@ -323,48 +666,7 @@ pub fn button_with_style(
         },
     )
     .absolute()
-    .inset_0();
-    let pressure = Pressure::projective(tokens);
-    let inner_face = div()
-        .relative()
-        .w_full()
-        .h_full()
-        .px(px(tokens.spacing.scale[5]))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .font_weight(FontWeight::SEMIBOLD)
-        .when_some(ink, |face, ink| face.text_color(ink))
-        .child(layer)
-        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
-        .child(content);
-    let control = div()
-        .id(ElementId::from(id.into()))
-        .role(Role::Button)
-        .aria_label(label)
-        .when_some(selected, |d, v| d.aria_toggled(toggled(v)))
-        .relative()
-        .flex()
-        .items_stretch()
-        .rounded_full()
-        .h(px(tokens.controls.target))
-        .min_w(px(tokens.controls.target));
-    if enabled {
-        let padding = px(tokens.controls.lighting.press_offset + 2.);
-        let effect = pressure.projection(tokens, padding);
-        let control = control
-            .focusable()
-            .tab_index(0)
-            .hover(|s| s.text_bg(HOVER_MARK))
-            .on_click(activate);
-        let control = pressure
-            .track(control)
-            .child(projected_content(inner_face, effect));
-        focus_ring(control, radius, tokens).into_any_element()
-    } else {
-        block_panel_press(control.opacity(0.5).child(inner_face)).into_any_element()
-    }
+    .inset_0()
 }
 
 #[cfg(test)]
@@ -372,13 +674,14 @@ mod tests {
     use super::*;
     #[test]
     fn test_pebble_face_states() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let accent = rgb(0x3584e4);
+        let tokens = Tokens::default();
+        let material = tokens.sea_glass;
         for state in [ControlState::Disabled, ControlState::Resting] {
-            assert!(face(state, accent).is_none());
+            assert!(face(state, &tokens).is_none());
         }
-        let raised = face(ControlState::Hovered, accent).ok_or("Missing hover")?;
-        let pressed = face(ControlState::Pressed, accent).ok_or("Missing press")?;
-        let selected = face(ControlState::Selected, accent).ok_or("Missing selection")?;
+        let raised = face(ControlState::Hovered, &tokens).ok_or("Missing hover")?;
+        let pressed = face(ControlState::Pressed, &tokens).ok_or("Missing press")?;
+        let selected = face(ControlState::Selected, &tokens).ok_or("Missing selection")?;
         assert!(raised.shadows.iter().any(|s| !s.inset));
         assert!(selected.shadows.iter().all(|s| !s.inset));
         assert!(pressed.shadows.iter().all(|s| !s.inset));
@@ -386,17 +689,64 @@ mod tests {
         // Hover and press stay optically clear: no theme-coloured fill.
         assert_eq!((raised.top.a, raised.bottom.a), (0., 0.));
         assert_eq!((pressed.top.a, pressed.bottom.a), (0., 0.));
-        assert!(selected.top.a > selected.bottom.a);
+        // The interior follows 1 - transmittance and the rim absorbs more.
+        assert!(selected.bottom.a > selected.top.a);
         assert!(selected.top.a > 0.);
+        assert_eq!(
+            selected.top.a,
+            crate::theme::optics::sea_glass_alpha(
+                tint(
+                    to_rgba(tokens.utility.background),
+                    to_rgba(tokens.accent),
+                    0.20
+                )
+                .a,
+                0.0,
+                &material,
+            )
+        );
         assert!(raised.shadows[0].blur_radius > pressed.shadows[0].blur_radius);
         assert!(raised.highlight < 0.35);
         assert!(pressed.highlight < 0.25);
         assert_eq!(
-            face(ControlState::Focused, accent)
+            face(ControlState::Focused, &tokens)
                 .ok_or("Missing focus")?
                 .top,
             raised.top
         );
+        let edge = edge_fill(selected.top, &material);
+        let before = selected.top.r.min(selected.top.g).min(selected.top.b)
+            / selected.top.r.max(selected.top.g).max(selected.top.b);
+        let after = edge.r.min(edge.g).min(edge.b) / edge.r.max(edge.g).max(edge.b);
+        assert!(after < before, "edge saturation should rise");
+        assert!(edge.a > selected.top.a);
+        assert!(edge.r < selected.top.r);
+        assert!(edge.g < selected.top.g);
+        assert!(edge.b < selected.top.b);
+        Ok(())
+    }
+
+    #[test]
+    fn test_pebble_soft_edge_shadows_follow_material()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let light_material = SeaGlassMaterial::light();
+        let dark_material = SeaGlassMaterial::dark();
+        let clear = |material: &SeaGlassMaterial| Rgba {
+            a: material.edge_absorption,
+            ..rgb(0xffffff)
+        };
+        let light = soft_edge_shadows(clear(&light_material), &light_material, 32.);
+        let dark = soft_edge_shadows(clear(&dark_material), &dark_material, 32.);
+        assert_eq!(light.len(), 2);
+        assert!(light.iter().all(|shadow| shadow.inset));
+        assert!(dark[0].color.a > light[0].color.a);
+        let thick_material = SeaGlassMaterial {
+            rim_thickness: 0.30,
+            ..light_material
+        };
+        let thick = soft_edge_shadows(clear(&thick_material), &thick_material, 32.);
+        assert!(thick[0].blur_radius > light[0].blur_radius);
+        assert!(thick[1].spread_radius > light[1].spread_radius);
         Ok(())
     }
 }

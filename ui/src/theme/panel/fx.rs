@@ -147,11 +147,8 @@ impl RefractionBackdrop {
 
 /// Whether refraction is allowed under the current preferences and tokens.
 pub fn refraction_enabled(tokens: &Tokens) -> bool {
-    let preferences = tokens.preferences();
     let lighting = tokens.controls.lighting;
-    !preferences.reduced_transparency
-        && !preferences.high_contrast
-        && !preferences.power_saver
+    tokens.blur_available()
         && tokens.meniscus().contrast.measure_wallpaper
         && lighting.refraction_width > 0.
         && lighting.refraction_shift > 0.
@@ -277,6 +274,8 @@ mod tests {
     #[test]
     fn test_ui_panel_refraction_follows_preferences() {
         let mut tokens = Tokens::default();
+        assert!(!refraction_enabled(&tokens));
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
         assert!(refraction_enabled(&tokens));
         let mut prefs = tokens.preferences();
         prefs.reduced_transparency = true;

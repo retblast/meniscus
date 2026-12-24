@@ -26,10 +26,10 @@
 //! closes the surface after retraction. Creating `wlr-layer-shell` surfaces,
 //! Hyprland output routing and popup worker threads stay in the host.
 use super::controls::{
-    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, project_panel_padding,
-    projected_content, shadow_layer,
+    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, outer_drop_shadows,
+    project_panel_padding, projected_content, shadow_layer,
 };
-use super::{Tokens, controls, materials};
+use super::{SurfaceTag, Tokens, controls, materials};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, IntoElement, PathBuilder, Rgba, SharedString, Size,
     Window, canvas, div, point, prelude::*, px, size,
@@ -78,14 +78,28 @@ pub fn frost_panel(
     let (frost, ink, _secondary) = materials::frost_palette(tokens);
     let reduced = tokens.preferences().reduced_motion;
     let fill = emerge_frost_fill(frost, progress, reduced);
-    let radius = px(tokens.radii.container);
+    let radius_f32 = tokens.radii.container;
+    let radius = px(radius_f32);
+    let rim = tokens.meniscus().frost.rim;
+    let (dark, light) = (materials::to_rgba(rim.dark), materials::to_rgba(rim.light));
+    let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
 
     div()
         .id(ElementId::from(id.into()))
-        .bg(fill)
+        .relative()
+        .when(!translucent, |panel| panel.bg(fill))
         .text_color(ink)
         .rounded(radius)
         .overflow_hidden()
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
+        .child(super::compositor::surface_hint(
+            tokens.radii.container,
+            SurfaceTag::Frost,
+            tokens.preferences(),
+        ))
+        .child(materials::surface_rim(radius_f32, light, dark))
         .child(content)
 }
 
@@ -107,6 +121,17 @@ pub fn pressable_frost_panel(
     let (border_dark, _border_light) =
         materials::panel_rim_lines(frost_tokens.rim, tokens.fallbacks.edge, tokens);
     let radius_f32 = tokens.radii.container;
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let shadows = if prefs.high_contrast {
+        Vec::new()
+    } else {
+        let t = emerge_progress(progress, prefs.reduced_motion);
+        let mut key = shadow_layer(frost_tokens.shadow.key);
+        let mut contact = shadow_layer(frost_tokens.shadow.contact);
+        key.color.a *= t;
+        contact.color.a *= t;
+        vec![key, contact]
+    };
     let pressure = Pressure::projective(tokens);
     let press = Rc::new(Cell::new(PressVisual::default()));
     let pose_progress = press.clone();
@@ -116,7 +141,7 @@ pub fn pressable_frost_panel(
     let panel = div()
         .id(ElementId::from(id.into()))
         .relative()
-        .bg(fill)
+        .when(!translucent, |panel| panel.bg(fill))
         .text_color(ink)
         .rounded(px(radius_f32))
         .border_1()
@@ -133,14 +158,6 @@ pub fn pressable_frost_panel(
             }
             rim
         }))
-        .when(!prefs.high_contrast, |panel| {
-            let t = emerge_progress(progress, prefs.reduced_motion);
-            let mut key = shadow_layer(frost_tokens.shadow.key);
-            let mut contact = shadow_layer(frost_tokens.shadow.contact);
-            key.color.a *= t;
-            contact.color.a *= t;
-            panel.shadow(vec![key, contact])
-        })
         .overflow_hidden()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -149,8 +166,22 @@ pub fn pressable_frost_panel(
         .track_where(panel, false, |_, _, cx| {
             !cx.default_global::<ButtonLightFocus>().control_down
         })
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
         .child(pressure.shade(radius_f32, tokens, Some(press), None))
+        .child(super::compositor::surface_hint(
+            radius_f32,
+            SurfaceTag::Frost,
+            tokens.preferences(),
+        ))
+        .child(materials::surface_rim(
+            radius_f32,
+            materials::to_rgba(frost_tokens.rim.light),
+            materials::to_rgba(frost_tokens.rim.dark),
+        ))
         .child(content);
+    let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
         panel,
         (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
@@ -159,6 +190,7 @@ pub fn pressable_frost_panel(
             tilt,
             padding,
             face: None,
+            tab_ear: false,
         }),
     )
 }

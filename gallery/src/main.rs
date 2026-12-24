@@ -5,12 +5,12 @@ mod pages;
 use meniscus_ui::{
     button, calendar, controls, dock, fonts, icons, level, materials, osd, panel, pebble,
     row as row_component, slider, tab, text_input,
-    theme::{Preferences, Tokens},
+    theme::{BlurCapability, Meniscus, Preferences, Tokens},
     toast, toggle, tooltip,
 };
 use pages::{Demo, Page};
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::SyncSender};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::SyncSender, time::Instant};
 
 type Boxes = BTreeMap<&'static str, [f32; 4]>;
 
@@ -46,6 +46,25 @@ impl Probe {
     }
 }
 
+// Focus stays on the last widget the keyboard reached. When that widget is
+// removed by a page switch or a layout change, modifier events fall back to the
+// view root, so restore the gallery's persistent focus handle after the new
+// frame has been published.
+fn restore_focus_after_render(window: &Window, focus: &FocusHandle) {
+    let focus = focus.clone();
+    window.on_next_frame(move |window, _| {
+        let focus = focus.clone();
+        window.on_next_frame(move |window, cx| {
+            if window
+                .focused(cx)
+                .is_some_and(|focused| !focused.is_rendered(window))
+            {
+                window.focus(&focus, cx);
+            }
+        });
+    });
+}
+
 // Only emit fixture values. The bounded channel keeps output off the render thread.
 fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
     if !std::env::args().any(|arg| arg == "--dump") {
@@ -66,6 +85,159 @@ fn dump_channel() -> Option<SyncSender<serde_json::Value>> {
     Some(tx)
 }
 
+fn demo_toast_data() -> toast::ToastData {
+    toast::ToastData {
+        app: "Editor".into(),
+        summary: "Saved".into(),
+        body: "All changes were written to disk. The previous revision remains available.".into(),
+        actions: vec![
+            toast::ToastAction {
+                key: "default".into(),
+                label: "Open".into(),
+            },
+            toast::ToastAction {
+                key: "later".into(),
+                label: "Later".into(),
+            },
+        ],
+    }
+}
+
+fn gallery_preferences() -> Preferences {
+    Preferences {
+        compositor_blur: BlurCapability::Supported,
+        ..Preferences::default()
+    }
+}
+
+fn gallery_tokens() -> Tokens {
+    Tokens::new(Meniscus::default(), gallery_preferences())
+}
+
+struct ToastDemo {
+    presenter: toast::ToastPresenter,
+    presence: toast::ToastPresence,
+    data: toast::ToastData,
+    version: u64,
+}
+
+impl Default for ToastDemo {
+    fn default() -> Self {
+        let now = Instant::now();
+        let data = demo_toast_data();
+        let mut presenter = toast::ToastPresenter::default();
+        presenter.present(data.clone(), 1, now);
+        Self {
+            presenter,
+            presence: toast::ToastPresence::visible(now),
+            data,
+            version: 1,
+        }
+    }
+}
+
+struct OsdDemo {
+    presenter: osd::OsdPresenter,
+    presence: osd::Presence,
+    notice: Option<osd::OsdNotice>,
+    cycle: usize,
+}
+
+impl Default for OsdDemo {
+    fn default() -> Self {
+        Self {
+            presenter: osd::OsdPresenter::default(),
+            presence: osd::Presence::entering(Instant::now()),
+            notice: None,
+            cycle: 0,
+        }
+    }
+}
+
+const GALAXY_PNG: &[u8] = include_bytes!("../../docs/mocks/kit/galaxy.png");
+
+fn galaxy_background() -> std::sync::Arc<RenderImage> {
+    let decoded = image::load_from_memory(GALAXY_PNG).unwrap_or_else(|_| {
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            1280,
+            720,
+            image::Rgba([7, 11, 24, 255]),
+        ))
+    });
+    let rgba = decoded.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut pixels = rgba.into_raw();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let bgra = image::RgbaImage::from_raw(width, height, pixels)
+        .unwrap_or_else(|| image::RgbaImage::new(width, height));
+    std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]))
+}
+
+fn galaxy_backdrop(
+    image: std::sync::Arc<RenderImage>,
+    start: Instant,
+    animated: bool,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
+            if !animated {
+                return;
+            }
+            let elapsed = Instant::now().duration_since(start).as_secs_f32();
+            let glows = [
+                (
+                    [
+                        0.5 + 0.34 * (elapsed * 0.23).sin(),
+                        0.46 + 0.26 * (elapsed * 0.17).cos(),
+                    ],
+                    [0.42, 0.42],
+                    rgba(0x6f72e866),
+                ),
+                (
+                    [
+                        0.5 + 0.30 * (elapsed * 0.19 + 2.1).sin(),
+                        0.52 + 0.28 * (elapsed * 0.13 + 1.3).cos(),
+                    ],
+                    [0.36, 0.36],
+                    rgba(0x3cc6c866),
+                ),
+                (
+                    [
+                        0.5 + 0.26 * (elapsed * 0.29 + 4.0).sin(),
+                        0.44 + 0.24 * (elapsed * 0.21 + 3.2).cos(),
+                    ],
+                    [0.30, 0.30],
+                    rgba(0xe06cc060),
+                ),
+            ];
+            for (center, radius, color) in glows {
+                let light = Background::radial_light(color, center, radius);
+                window.paint_quad(gpui::fill(bounds, light));
+            }
+            window.request_animation_frame();
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+struct GalleryPane {
+    id: String,
+    label: String,
+    icon: icons::IconName,
+}
+
+struct GalleryTab {
+    id: usize,
+    title: String,
+    panes: Vec<GalleryPane>,
+}
+
 struct Gallery {
     demo: Demo,
     sample_input: Entity<text_input::InputState>,
@@ -76,11 +248,18 @@ struct Gallery {
     tokens: Tokens,
     pinned: bool,
     count: usize,
-    tabs: Vec<(usize, String, tab::TabPress)>,
+    tabs: Vec<GalleryTab>,
     active_tab: usize,
+    tab_active_pane: usize,
+    grouped_reveal: tab::GroupedTabReveal,
     next_tab_id: usize,
     panel_renderer: Rc<RefCell<panel::PanelRenderer>>,
     osd_renderers: RefCell<Vec<osd::PillRenderer>>,
+    toast_renderer: Rc<RefCell<toast::ToastRenderer>>,
+    toast_demo: RefCell<ToastDemo>,
+    osd_demo: RefCell<OsdDemo>,
+    galaxy: std::sync::Arc<RenderImage>,
+    animation_start: Instant,
     calendar: calendar::CalendarState,
     wallpaper: std::sync::Arc<RenderImage>,
 }
@@ -101,12 +280,97 @@ fn synthetic_wallpaper() -> std::sync::Arc<RenderImage> {
     std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
 }
 
-fn default_tabs() -> Vec<(usize, String, tab::TabPress)> {
+fn default_tabs() -> Vec<GalleryTab> {
     vec![
-        (0, "Overview".into(), tab::TabPress::default()),
-        (1, "Terminal — zsh".into(), tab::TabPress::default()),
-        (2, "Notes".into(), tab::TabPress::default()),
+        GalleryTab {
+            id: 0,
+            title: "Overview".into(),
+            panes: Vec::new(),
+        },
+        GalleryTab {
+            id: 1,
+            title: "Terminal — zsh".into(),
+            panes: vec![
+                GalleryPane {
+                    id: "zsh".into(),
+                    label: "Terminal".into(),
+                    icon: icons::IconName::Monitor,
+                },
+                GalleryPane {
+                    id: "build".into(),
+                    label: "Build output".into(),
+                    icon: icons::IconName::Activity,
+                },
+            ],
+        },
+        GalleryTab {
+            id: 2,
+            title: "Notes".into(),
+            panes: Vec::new(),
+        },
     ]
+}
+
+fn close_gallery_tab(
+    tabs: &mut Vec<GalleryTab>,
+    active_tab: &mut usize,
+    tab_active_pane: &mut usize,
+    tab_id: usize,
+) -> bool {
+    let current_len = tabs.len();
+    let Some(index) = tabs.iter().position(|tab| tab.id == tab_id) else {
+        return false;
+    };
+    if current_len <= 1 {
+        return false;
+    }
+    tabs.remove(index);
+    *active_tab =
+        meniscus_ui::core::patterns::neighbor_after_close(current_len, index).unwrap_or(0);
+    *tab_active_pane = 0;
+    true
+}
+
+fn close_gallery_pane(
+    tabs: &mut Vec<GalleryTab>,
+    active_tab: &mut usize,
+    tab_active_pane: &mut usize,
+    tab_id: usize,
+    pane_id: &str,
+) -> bool {
+    let Some(tab_index) = tabs.iter().position(|tab| tab.id == tab_id) else {
+        return false;
+    };
+    let Some(pane_index) = tabs[tab_index]
+        .panes
+        .iter()
+        .position(|pane| pane.id == pane_id)
+    else {
+        return false;
+    };
+    if tabs[tab_index].panes.len() <= 1 && tabs.len() <= 1 {
+        return false;
+    }
+    tabs[tab_index].panes.remove(pane_index);
+    if tabs[tab_index].panes.len() == 1 {
+        let remaining = tabs[tab_index].panes.remove(0);
+        tabs[tab_index].title = remaining.label;
+    } else if tabs[tab_index].panes.is_empty() {
+        let current_len = tabs.len();
+        if current_len <= 1 {
+            return false;
+        }
+        tabs.remove(tab_index);
+        *active_tab =
+            meniscus_ui::core::patterns::neighbor_after_close(current_len, tab_index).unwrap_or(0);
+        *tab_active_pane = 0;
+        return true;
+    }
+    let max_pane = tabs
+        .get(*active_tab)
+        .map_or(0, |tab| tab.panes.len().saturating_sub(1));
+    *tab_active_pane = (*tab_active_pane).min(max_pane);
+    true
 }
 
 fn row() -> Div {
@@ -124,8 +388,9 @@ impl Render for Gallery {
                 page.label(),
                 page.label(),
                 self.demo.page == page,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     this.demo.page = page;
+                    restore_focus_after_render(window, &this.focus);
                     cx.notify();
                 }),
             );
@@ -135,7 +400,7 @@ impl Render for Gallery {
             Page::Inputs => self.inputs(&probe, tokens, window, cx),
             Page::Materials => self.materials(&probe, tokens, cx),
             Page::Type => self.typography(&probe, tokens, cx),
-            Page::Tabs => self.tabs_page(&probe, tokens, cx),
+            Page::Tabs => self.tabs_page(&probe, tokens, window, cx),
             Page::Overlays => self.overlays_page(&probe, tokens, window, cx),
             Page::Panels => self.panels_page(&probe, tokens, cx),
         };
@@ -185,8 +450,13 @@ impl Render for Gallery {
                 this.active_tab = 0;
                 this.next_tab_id = 3;
                 this.calendar = calendar::CalendarState::default();
-                this.preferences = Preferences::default();
+                this.preferences = gallery_preferences();
                 this.tokens.set_preferences(this.preferences);
+                this.toast_demo = RefCell::new(ToastDemo::default());
+                this.osd_demo = RefCell::new(OsdDemo::default());
+                this.tab_active_pane = 0;
+                this.grouped_reveal = tab::GroupedTabReveal::default();
+                restore_focus_after_render(window, &this.focus);
                 cx.notify();
             }),
         );
@@ -211,7 +481,7 @@ impl Render for Gallery {
         } else {
             div().w_full()
         };
-        controls::reveal_focus(
+        let page = controls::reveal_focus(
             div()
                 .id("gallery")
                 .track_focus(&self.focus)
@@ -225,12 +495,12 @@ impl Render for Gallery {
                         cx.stop_propagation();
                     }
                 })
+                .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
                 .size_full()
                 .overflow_y_scroll(),
             &self.scroll,
             tokens,
         )
-        .bg(rgb(0xc8dce6))
         .font(materials::ui_font(cx))
         .text_size(px(14.))
         .line_height(px(21.))
@@ -285,7 +555,17 @@ impl Render for Gallery {
                             .child(action),
                     ),
             ),
-        )
+        );
+        let animated = self.dump.is_none() && !self.preferences.reduced_motion;
+        div()
+            .relative()
+            .size_full()
+            .child(galaxy_backdrop(
+                self.galaxy.clone(),
+                self.animation_start,
+                animated,
+            ))
+            .child(page)
     }
 }
 
@@ -318,8 +598,8 @@ fn main() {
                         focus,
                         scroll: controls::PageScroll::default(),
                         dump: dump_channel(),
-                        preferences: Preferences::default(),
-                        tokens: Tokens::default(),
+                        preferences: gallery_preferences(),
+                        tokens: gallery_tokens(),
                         pinned: false,
                         count: 0,
                         tabs: default_tabs(),
@@ -331,6 +611,13 @@ fn main() {
                             osd::PillRenderer::new(),
                             osd::PillRenderer::new(),
                         ]),
+                        toast_renderer: Rc::new(RefCell::new(toast::ToastRenderer::new())),
+                        toast_demo: RefCell::new(ToastDemo::default()),
+                        osd_demo: RefCell::new(OsdDemo::default()),
+                        galaxy: galaxy_background(),
+                        animation_start: Instant::now(),
+                        tab_active_pane: 0,
+                        grouped_reveal: tab::GroupedTabReveal::default(),
                         calendar: calendar::CalendarState::default(),
                         wallpaper: synthetic_wallpaper(),
                     }
@@ -345,4 +632,62 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{close_gallery_pane, close_gallery_tab, default_tabs};
+
+    #[test]
+    fn test_gallery_closing_overview_removes_only_overview() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (0, 0);
+        assert!(close_gallery_tab(&mut tabs, &mut active, &mut pane, 0));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!((active, pane), (0, 0));
+        assert!(!tabs[0].panes.is_empty(), "the group must keep its panes");
+    }
+
+    #[test]
+    fn test_gallery_closing_pane_keeps_group_and_converts_last_pane() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (1, 1);
+        assert!(close_gallery_pane(
+            &mut tabs,
+            &mut active,
+            &mut pane,
+            1,
+            "build"
+        ));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert!(tabs[1].panes.is_empty());
+        assert_eq!(tabs[1].title, "Terminal");
+        assert_eq!((active, pane), (1, 0));
+        assert!(!close_gallery_pane(
+            &mut tabs,
+            &mut active,
+            &mut pane,
+            1,
+            "missing"
+        ));
+    }
+
+    #[test]
+    fn test_gallery_closing_group_removes_only_group() {
+        let mut tabs = default_tabs();
+        let (mut active, mut pane) = (1, 0);
+        assert!(close_gallery_tab(&mut tabs, &mut active, &mut pane, 1));
+        assert_eq!(
+            tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        assert_eq!((active, pane), (1, 0));
+        assert_eq!(tabs[1].title, "Notes");
+    }
 }
