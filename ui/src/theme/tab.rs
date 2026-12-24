@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 const TAB_REVEAL_EXTENSION: f32 = 30.;
 const TAB_SCROLL_SPEED: f32 = 40.;
 const TAB_SCROLL_PAUSE: f32 = 0.6;
+const FOLDER_TAB_TILT: f32 = 0.35;
 
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
@@ -680,9 +681,6 @@ pub fn tab_folder_styled(
 
     let mut strip_tabs = Vec::with_capacity(entries.len());
     let active_ear_hover = Rc::new(Cell::new(false));
-    let left_edge_hover = Rc::new(Cell::new(false));
-    let right_edge_hover = Rc::new(Cell::new(false));
-    let entry_count = entries.len();
     let mut active_group_ear: Option<(Pixels, Pixels)> = None;
     for (index, entry) in entries.into_iter().enumerate() {
         let selected = index == active_index;
@@ -770,6 +768,11 @@ pub fn tab_folder_styled(
                 .gap(tab_gap)
                 .rounded_t(px(ear_radius))
                 .min_h(tab_height)
+                .when(!selected, |tab| {
+                    tab.h(px(style.height + panel_radius))
+                        .pb(px(panel_radius))
+                        .mb(px(-panel_radius))
+                })
                 .px(padding_x)
                 .focusable()
                 .tab_index(0)
@@ -822,12 +825,6 @@ pub fn tab_folder_styled(
             if selected {
                 tab = attach_focus(tab, sheet_focus.clone());
                 tab = tab.child(hover_probe(active_ear_hover.clone()));
-                if index == 0 {
-                    tab = tab.child(hover_probe(left_edge_hover.clone()));
-                }
-                if index + 1 == entry_count {
-                    tab = tab.child(hover_probe(right_edge_hover.clone()));
-                }
                 tab = shared_pressure
                     .track_where(tab, false, |_, _, cx| {
                         !cx.default_global::<ButtonLightFocus>().control_down
@@ -841,12 +838,6 @@ pub fn tab_folder_styled(
                 let local_pressure = Pressure::projective(tokens);
                 let local_press = Rc::new(Cell::new(PressVisual::default()));
                 let pose_progress = local_press.clone();
-                if index == 0 {
-                    tab = tab.child(hover_probe(left_edge_hover.clone()));
-                }
-                if index + 1 == entry_count {
-                    tab = tab.child(hover_probe(right_edge_hover.clone()));
-                }
                 tab = local_pressure
                     .track_where(tab, false, |_, _, cx| {
                         !cx.default_global::<ButtonLightFocus>().control_down
@@ -856,14 +847,14 @@ pub fn tab_folder_styled(
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
                 }
-                let (_, tilt) = panel_press_params(tokens);
-                let padding = px(tokens.controls.lighting.press_offset + 2.);
+                let depth = tokens.controls.lighting.panel_press_offset;
+                let padding = px(depth + 2.);
                 let wrapped = projected_content(
                     tab_focus_ring(tab, ear_radius, tokens),
                     (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                         pose: Box::new(move || pose_progress.get()),
-                        depth: tokens.controls.lighting.press_offset,
-                        tilt,
+                        depth,
+                        tilt: FOLDER_TAB_TILT,
                         padding,
                         face: None,
                         tab_ear: true,
@@ -898,6 +889,12 @@ pub fn tab_folder_styled(
             .rounded_t(px(ear_radius))
             .flex_none()
             .overflow_hidden()
+            .when(!selected, |group| {
+                group
+                    .h(px(style.height + panel_radius))
+                    .pb(px(panel_radius))
+                    .mb(px(-panel_radius))
+            })
             .capture_any_mouse_down(|_, _, cx| {
                 cx.default_global::<ButtonLightFocus>().control_down = false;
             });
@@ -927,12 +924,6 @@ pub fn tab_folder_styled(
                     .bg(inactive_hover_bg)
                     .text_bg(crate::theme::pebble::HOVER_MARK)
             });
-        }
-        if index == 0 {
-            group = group.child(hover_probe(left_edge_hover.clone()));
-        }
-        if index + 1 == entry_count {
-            group = group.child(hover_probe(right_edge_hover.clone()));
         }
         if !selected {
             group = group
@@ -1214,14 +1205,14 @@ pub fn tab_folder_styled(
                 Some(local_press),
                 None,
             ));
-            let (_, tilt) = panel_press_params(tokens);
-            let padding = px(tokens.controls.lighting.press_offset + 2.);
+            let depth = tokens.controls.lighting.panel_press_offset;
+            let padding = px(depth + 2.);
             let wrapped = projected_content(
                 group,
                 (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                     pose: Box::new(move || pose_progress.get()),
-                    depth: tokens.controls.lighting.press_offset,
-                    tilt,
+                    depth,
+                    tilt: FOLDER_TAB_TILT,
                     padding,
                     face: None,
                     tab_ear: true,
@@ -1278,10 +1269,7 @@ pub fn tab_folder_styled(
         active: active_index,
         active_ear_inset: active_group_ear,
         active_ear_hover,
-        left_edge_hover,
-        right_edge_hover,
         active_hover_fill,
-        tab_hover_fill: hover_bg,
         strip_tabs,
         drag_spacer,
         trailing,
@@ -1289,7 +1277,7 @@ pub fn tab_folder_styled(
         shade,
         press: shared_press,
         sheet_focus,
-        tokens_depth: tokens.controls.lighting.press_offset,
+        tokens_depth: tokens.controls.lighting.panel_press_offset,
         padding: project_panel_padding(tokens),
         scroll_duration: tokens.motion.durations.small,
         scroll_curve: tokens.motion.ease_out,
@@ -1433,97 +1421,12 @@ fn ear_fillet_polygons(
     [left, right]
 }
 
-fn panel_corner_wedges(
-    panel: Bounds<Pixels>,
-    ear: Option<Bounds<Pixels>>,
-    panel_radius: f32,
-    foot_radius: f32,
-) -> [Option<Vec<[f32; 2]>>; 2] {
-    const STEPS: usize = 6;
-    let pl = f32::from(panel.left());
-    let pt = f32::from(panel.top());
-    let pr = f32::from(panel.right());
-    let pb = f32::from(panel.bottom());
-    let pw = (pr - pl).max(0.);
-    let ph = (pb - pt).max(0.);
-    let pr_clamped = panel_radius.max(0.).min(pw / 2.).min(ph / 2.);
-    let (r_left, r_right) = if let Some(ear) = ear {
-        let el = f32::from(ear.left()).clamp(pl, pr);
-        let er = f32::from(ear.right()).clamp(el, pr);
-        let et = f32::from(ear.top()).min(pt);
-        let eh = (pt - et).max(0.);
-        let left_gap = (el - pl).max(0.);
-        let right_gap = (pr - er).max(0.);
-        let r_fl = if left_gap <= 1. {
-            0.
-        } else {
-            foot_radius
-                .max(0.)
-                .min(left_gap / 2.)
-                .min(eh / 2.)
-                .min(pr_clamped)
-        };
-        let r_fr = if right_gap <= 1. {
-            0.
-        } else {
-            foot_radius
-                .max(0.)
-                .min(right_gap / 2.)
-                .min(eh / 2.)
-                .min(pr_clamped)
-        };
-        let left = if left_gap <= 1. {
-            0.
-        } else {
-            pr_clamped.min((left_gap - r_fl).max(0.))
-        };
-        let right = if right_gap <= 1. {
-            0.
-        } else {
-            pr_clamped.min((right_gap - r_fr).max(0.))
-        };
-        (left, right)
-    } else {
-        (pr_clamped, pr_clamped)
-    };
-    let left = (r_left > 0.).then(|| {
-        let mut pts = vec![[pl, pt], [pl + r_left, pt]];
-        push_arc(
-            &mut pts,
-            pl + r_left,
-            pt + r_left,
-            r_left,
-            1.5 * PI,
-            PI,
-            STEPS,
-        );
-        pts
-    });
-    let right = (r_right > 0.).then(|| {
-        let mut pts = vec![[pr, pt], [pr - r_right, pt]];
-        push_arc(
-            &mut pts,
-            pr - r_right,
-            pt + r_right,
-            r_right,
-            1.5 * PI,
-            2. * PI,
-            STEPS,
-        );
-        pts
-    });
-    [left, right]
-}
-
 struct FolderTabsElement {
     id: ElementId,
     active: usize,
     active_ear_inset: Option<(Pixels, Pixels)>,
     active_ear_hover: Rc<Cell<bool>>,
-    left_edge_hover: Rc<Cell<bool>>,
-    right_edge_hover: Rc<Cell<bool>>,
     active_hover_fill: Rgba,
-    tab_hover_fill: Rgba,
     strip_tabs: Vec<AnyElement>,
     drag_spacer: AnyElement,
     trailing: Option<AnyElement>,
@@ -1762,8 +1665,6 @@ impl Element for FolderTabsElement {
             })
         });
         self.active_ear_hover.set(false);
-        self.left_edge_hover.set(false);
-        self.right_edge_hover.set(false);
         let clip = ContentMask {
             bounds: tabs_viewport,
         };
@@ -1848,10 +1749,16 @@ impl Element for FolderTabsElement {
                 }
             });
         }
-        let tab_clip = ContentMask {
-            bounds: tabs_viewport,
+        let inactive_tab_clip = ContentMask {
+            bounds: Bounds::from_corners(
+                tabs_viewport.origin,
+                point(
+                    tabs_viewport.right(),
+                    tabs_viewport.bottom() + px(self.panel_radius),
+                ),
+            ),
         };
-        window.with_content_mask(Some(tab_clip), |window| {
+        window.with_content_mask(Some(inactive_tab_clip), |window| {
             for (index, tab) in self.strip_tabs.iter_mut().enumerate() {
                 if index != self.active {
                     tab.paint(window, cx);
@@ -1876,6 +1783,22 @@ impl Element for FolderTabsElement {
         let focus_width = self.focus_width;
         let focus_color = self.focus_color;
         let top_bevel = self.top_bevel;
+        let active_tab_clip = (prepaint.max_scroll > px(0.)).then(|| {
+            let bleed = if visual.amount > 0. {
+                padding_px
+            } else {
+                px(0.)
+            };
+            ContentMask {
+                bounds: Bounds::from_corners(
+                    point(tabs_viewport.left(), tabs_viewport.top() - bleed),
+                    point(
+                        tabs_viewport.right(),
+                        panel_bounds.top() + px(self.panel_radius) + bleed,
+                    ),
+                ),
+            }
+        });
         self.sheet_focus.set(false);
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
@@ -1896,26 +1819,7 @@ impl Element for FolderTabsElement {
                 );
             }
             if !self.high_contrast {
-                let top_left = if ear_bounds
-                    .is_some_and(|ear| f32::from(ear.left() - panel_bounds.left()) <= 1.)
-                {
-                    px(0.)
-                } else {
-                    px(self.panel_radius)
-                };
-                let top_right = if ear_bounds
-                    .is_some_and(|ear| f32::from(panel_bounds.right() - ear.right()) <= 1.)
-                {
-                    px(0.)
-                } else {
-                    px(self.panel_radius)
-                };
-                let panel_corners = Corners {
-                    top_left,
-                    top_right,
-                    bottom_right: px(self.panel_radius),
-                    bottom_left: px(self.panel_radius),
-                };
+                let panel_corners = Corners::all(px(self.panel_radius));
                 let shadows: Vec<BoxShadow> =
                     [self.key_shadow.clone(), self.contact_shadow.clone()]
                         .into_iter()
@@ -1984,29 +1888,14 @@ impl Element for FolderTabsElement {
                 self.high_contrast,
             );
 
-            let wedges = panel_corner_wedges(
-                panel_bounds,
-                ear_bounds,
-                self.panel_radius,
-                self.foot_radius,
-            );
-            for (hovered, wedge) in [
-                (self.left_edge_hover.get(), wedges[0].clone()),
-                (self.right_edge_hover.get(), wedges[1].clone()),
-            ] {
-                if hovered && let Some(points) = wedge {
-                    let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
-                    let mut path = PathBuilder::fill();
-                    path.add_polygon(&pts, true);
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, self.tab_hover_fill);
-                    }
-                }
-            }
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
-                window.with_content_mask(Some(tab_clip), |window| {
+                if let Some(clip) = active_tab_clip {
+                    window.with_content_mask(Some(clip), |window| {
+                        active_tab.paint(window, cx);
+                    });
+                } else {
                     active_tab.paint(window, cx);
-                });
+                }
             }
             if self.active_ear_hover.get()
                 && let Some(ear) = ear_bounds
@@ -2042,12 +1931,13 @@ impl Element for FolderTabsElement {
         };
 
         if !reduced_motion && !high_contrast && visual.amount > 0. {
-            let padding = point(padding_px, padding_px);
+            let padding = padding_px + px(self.panel_radius + 8.);
+            let padding = point(padding, padding);
             let source = Bounds::from_corners(
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let transform = visual.transform(panel_bounds, tokens_depth, 0.75);
+            let transform = visual.transform(panel_bounds, tokens_depth, FOLDER_TAB_TILT);
             window.paint_projective_layer(source, panel_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });

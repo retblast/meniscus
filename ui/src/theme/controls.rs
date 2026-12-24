@@ -1455,20 +1455,22 @@ impl PressVisual {
     }
 
     /// Tilt a folder tab ear by a fixed angular range regardless of the ear's
-    /// width, so single tabs and grouped ears feel the same as groups grow.
+    /// width, scaled by `tilt` so inactive ears can move more gently.
     pub(super) fn transform_tab_ear(
         self,
         face: Bounds<Pixels>,
         depth: f32,
+        tilt: f32,
     ) -> gpui::ProjectiveTransform {
         let [x, y] = press_position(face, self.position);
+        let tilt = tilt.clamp(0.0, 4.0) * self.amount;
         let max_tilt_x = 14_f32;
         let max_tilt_y = 2.4_f32;
         gpui::ProjectiveTransform {
             perspective: px(180.),
             recession: px(depth * 0.35 * self.amount),
-            rotate_x: gpui::Radians(((0.5 - y) * max_tilt_x * self.amount).to_radians()),
-            rotate_y: gpui::Radians(((x - 0.5) * max_tilt_y * self.amount).to_radians()),
+            rotate_x: gpui::Radians(((0.5 - y) * max_tilt_x * tilt).to_radians()),
+            rotate_y: gpui::Radians(((x - 0.5) * max_tilt_y * tilt).to_radians()),
         }
     }
 
@@ -2053,7 +2055,7 @@ where
             if amount > 0. {
                 let face = projection.face.unwrap_or(bounds);
                 let transform = if projection.tab_ear {
-                    visual.transform_tab_ear(face, projection.depth)
+                    visual.transform_tab_ear(face, projection.depth, projection.tilt)
                 } else {
                     visual.transform(face, projection.depth, projection.tilt)
                 };
@@ -3883,8 +3885,8 @@ mod tests {
             position: bounds.origin + point(bounds.size.width * 0.35, bounds.size.height * 0.2),
             pressed_at: None,
         };
-        let narrow_t = press_at(narrow).transform_tab_ear(narrow, 4.);
-        let wide_t = press_at(wide).transform_tab_ear(wide, 4.);
+        let narrow_t = press_at(narrow).transform_tab_ear(narrow, 4., 1.);
+        let wide_t = press_at(wide).transform_tab_ear(wide, 4., 1.);
         assert!((narrow_t.rotate_x.0 - wide_t.rotate_x.0).abs() < 1e-6);
         assert!((narrow_t.rotate_y.0 - wide_t.rotate_y.0).abs() < 1e-6);
         assert_eq!(narrow_t.recession, wide_t.recession);
@@ -3894,7 +3896,7 @@ mod tests {
             position: narrow.center(),
             pressed_at: None,
         }
-        .transform_tab_ear(narrow, 4.);
+        .transform_tab_ear(narrow, 4., 1.);
         assert_eq!(centred.rotate_x.0, 0.);
         assert_eq!(centred.rotate_y.0, 0.);
         assert!((f32::from(centred.recession) - 4. * 0.35).abs() < 1e-4);
