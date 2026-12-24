@@ -709,8 +709,9 @@ pub fn tab_folder_styled(
                 window,
             );
             let max_label_width = style.pane_width.max(40.);
-            let extra = TAB_REVEAL_EXTENSION * reveal_ratio;
             let base_label_width = text_width.min(max_label_width).max(0.);
+            let needed = (text_width - base_label_width).clamp(0., TAB_REVEAL_EXTENSION);
+            let extra = needed * reveal_ratio;
             let label_width = base_label_width + extra;
             let capped = text_width > max_label_width;
             let raw_overflow = text_width - label_width;
@@ -726,8 +727,6 @@ pub fn tab_folder_styled(
             let mut label = div().flex().items_center().flex_none().min_w(px(0.));
             if capped || scrolling {
                 label = label.w(px(label_width)).overflow_hidden();
-            } else if extra > 0. {
-                label = label.pr(px(extra));
             }
             if scrolling {
                 window.request_animation_frame();
@@ -942,10 +941,24 @@ pub fn tab_folder_styled(
             let pane_selected = selected && pane_index == active_pane;
             let pane_id = pane.id.clone();
             let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane_id));
+            let has_close = pane.on_close.is_some();
+            let text_width = crate::theme::tab_group::pane_text_width(
+                pane.label.as_ref(),
+                pane_selected,
+                cx,
+                window,
+            );
+            let base_label_width = crate::theme::tab_group::pane_label_width(
+                style.pane_width,
+                &style,
+                pane.icon.is_some(),
+                has_close,
+            );
+            let needed = (text_width - base_label_width).clamp(0., TAB_REVEAL_EXTENSION);
             let pane_expanded =
                 reveal_ratio > 0. && hovered_pane.as_ref().is_some_and(|id| id == &pane_id);
             let pane_extra = if pane_expanded {
-                TAB_REVEAL_EXTENSION * reveal_ratio
+                needed * reveal_ratio
             } else {
                 0.
             };
@@ -953,18 +966,11 @@ pub fn tab_folder_styled(
             if pane_selected {
                 active_group_ear = Some((pane_cursor, px(pane_width)));
             }
-            let has_close = pane.on_close.is_some();
             let label_width = crate::theme::tab_group::pane_label_width(
                 pane_width,
                 &style,
                 pane.icon.is_some(),
                 has_close,
-            );
-            let text_width = crate::theme::tab_group::pane_text_width(
-                pane.label.as_ref(),
-                pane_selected,
-                cx,
-                window,
             );
             let raw_overflow = text_width - label_width;
             let overflow = if raw_overflow > 0. {
@@ -1104,13 +1110,10 @@ pub fn tab_folder_styled(
                 pane_button = pane_button
                     .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                     .on_hover(move |hover, window, cx| {
-                        let changed = if *hover {
-                            reveal.hover_pane(Some(pane_hover_id.clone()))
-                        } else if reveal.hovered_pane().as_ref() == Some(&pane_hover_id) {
-                            reveal.hover_pane(None)
-                        } else {
-                            false
-                        };
+                        // Keep the hovered pane sticky while the pointer stays
+                        // inside the parent group so moving toward the revealed
+                        // close-all button cannot collapse it mid-hover.
+                        let changed = *hover && reveal.hover_pane(Some(pane_hover_id.clone()));
                         if changed && let Some(notify) = &notify {
                             notify(window, cx);
                         }
@@ -1127,6 +1130,57 @@ pub fn tab_folder_styled(
         if let (Some(on_close), Some(width)) = (entry_on_close, close_reveal)
             && width > 0.5
         {
+            let (close_rest_bg, close_hover_bg, close_edge, close_ink) = if prefs.high_contrast {
+                (
+                    to_rgba(tokens.selection.fill),
+                    to_rgba(tokens.selection.fill),
+                    to_rgba(tokens.accent_ink),
+                    to_rgba(tokens.selection.text),
+                )
+            } else {
+                (
+                    to_rgba(Color::white().mix(tokens.accent, 0.16)),
+                    to_rgba(Color::white().mix(tokens.accent, 0.28)),
+                    Rgba {
+                        a: accent.a * 0.30,
+                        ..accent
+                    },
+                    to_rgba(tokens.accent_ink),
+                )
+            };
+            let close_glyph = close_glyph.clone();
+            let close_id = SharedString::from(format!("{entry_id}-close-group"));
+            let close_button = block_panel_press(
+                div()
+                    .id(ElementId::from(close_id))
+                    .role(Role::Button)
+                    .aria_label(entry_close_label)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(close_size))
+                    .min_h(px(close_size))
+                    .rounded(px(close_radius))
+                    .bg(close_rest_bg)
+                    .border_1()
+                    .border_color(close_edge)
+                    .text_color(close_ink)
+                    .text_bg(gpui::transparent_black())
+                    .hover(move |style| style.bg(close_hover_bg).text_color(close_ink))
+                    .focusable()
+                    .tab_index(0)
+                    .child(close_glyph)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.default_global::<ButtonLightFocus>().control_down = true;
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_close(event, window, cx);
+                    }),
+            );
+            let close_button = focus_ring(close_button, close_radius, tokens);
             let close_group = div()
                 .flex()
                 .flex_none()
@@ -1136,20 +1190,7 @@ pub fn tab_folder_styled(
                 .h_full()
                 .pr(px(style.gap))
                 .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(style.close_radius))
-                        .bg(close_hover_bg)
-                        .child(build_close(
-                            on_close,
-                            SharedString::from(format!("{entry_id}-close-group")),
-                            entry_close_label,
-                        )),
-                );
+                .child(close_button);
             pane_elements.push(close_group.into_any_element());
         }
         if selected {
@@ -1937,7 +1978,13 @@ impl Element for FolderTabsElement {
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let transform = visual.transform(panel_bounds, tokens_depth, FOLDER_TAB_TILT);
+            let contact = if ear_bounds.is_some_and(|ear| ear.contains(&visual.origin)) {
+                ear_bounds.unwrap_or(panel_bounds)
+            } else {
+                panel_bounds
+            };
+            let transform =
+                visual.transform_with_contact(panel_bounds, contact, tokens_depth, FOLDER_TAB_TILT);
             window.paint_projective_layer(source, panel_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
@@ -2295,6 +2342,18 @@ mod tests {
         assert_eq!(dark.foot_radius, 10.);
         assert_eq!(dark.close_glyph.as_ref(), "✕");
         assert!(dark.selected_face.contrast_ratio(dark.selected_ink) >= 4.5);
+    }
+
+    #[test]
+    fn test_tab_close_group_accent_wash_keeps_accent_ink_readable() {
+        let tokens = Tokens::default();
+        for amount in [0.16, 0.28] {
+            let wash = Color::white().mix(tokens.accent, amount);
+            assert!(
+                tokens.accent_ink.contrast_ratio(wash) >= crate::core::theme::MIN_TEXT_CONTRAST,
+                "accent wash {amount} must keep accent ink readable"
+            );
+        }
     }
 
     #[test]
