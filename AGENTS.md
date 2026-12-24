@@ -236,28 +236,49 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
 Read these before changing controls or porting a consumer. Each contract exists
 because a workaround previously lived in `rshell` or `rterm`.
 
-- **Row press physics and accessibility:** `row::Row` applies
-  `controls::projective_press` only when `on_click` is present. Passive rows
-  (selected radios, selected list entries, unavailable rows without a click)
-  must not animate as pressed. Disabled rows keep `block_panel_press` so they
-  consume presses without depressing the panel. Keep focus ring, selection hug,
-  layout and hit area. `Row::selected(bool)` sets default `aria_selected`;
-  explicit `aria_selected`/`aria_toggled` overrides win in any builder order.
+- **Pebble shapes:** Every button uses the shared Pebble face, `face_layer`,
+  and `Pressure::projective` tilt pipeline. `pebble::Shape::Capsule` is the
+  single-line default; `Shape::Rounded` (`radii.button`) is for multi-line and
+  tall tiles; `Shape::Chip` (`radii.chip`) is for compact square tiles and bar
+  chips. Keep one material, pointer light and focus ring across shapes; do not
+  add a separate Utility, Droplet or Row face.
+- **Row press physics and accessibility:** `row::Row` uses the shared Pebble
+  face and tilt pipeline with rounded-rectangle geometry (`radii.chip` selected,
+  `radii.button` otherwise), replacing `controls::ghost_face_projective` and
+  `controls::sea_glass_row_layer`. Only an interactive row with `on_click`
+  installs pressure tracking. Passive rows (selected radios, selected list
+  entries, unavailable rows without a click) must not animate as pressed.
+  Disabled rows keep `block_panel_press` so they consume presses without
+  depressing the panel. Keep focus ring, selection stone, layout and hit area.
+  `Row::selected(bool)` sets default `aria_selected`; explicit
+  `aria_selected`/`aria_toggled` overrides win in any builder order.
   `full_width(false)` and `stacked(true)` support fit-content stacked shortcut
   tiles; full-width single-line remains default.
 - **Toast host rendering:** `toast::ToastRenderer` renders `ToastFrame { data,
   pose }` with `ToastLayout`, `ToastPresenter`, `ToastPresence` and
   `ToastMotion` on a host-owned surface. Meniscus never opens windows or layer
   surfaces. Preserve static `toast_card` for simple consumers and gallery use.
-- **Projective control:** `materials::projective_control` returns only the
-  Utility face and does not add press physics. Finish it with
-  `materials::finish_projective_control`, or use
+- **Projective control:** `materials::projective_control` returns the shared
+  Pebble face with rounded bar/utility geometry (`radii.chip` on bar or selected
+  controls, `radii.button` otherwise) and does not add press physics. Finish it
+  with `materials::finish_projective_control`, or use
   `materials::projective_control_pressed` for a complete pressed control.
-  Never ship a raw `projective_control` without a finalizer.
-- **Momentary vs toggle buttons:** `button::button`, `button::icon_button` and
-  `button::styled` take `selected: Option<bool>` and forward it to
-  `pebble::button`. Use `None` for momentary actions; `Some(bool)` is only for
-  a real toggle. `button::droplet` and toast close are momentary.
+  Never ship a raw `projective_control` without a finalizer. Selected controls
+  use the Pebble selected stone with an accent border only under high contrast;
+  disabled controls are not focusable or tabbable and must not draw a flat
+  background. Keep subtle hover and press feedback on selected controls.
+- **Momentary vs toggle buttons:** `button::button`, `button::icon_button`,
+  `button::styled`, `button::droplet` and `button::droplet_with_icon` take
+  `selected: Option<bool>` and `enabled: bool` and forward them to
+  `pebble::button_with_style`. Use `None` for momentary actions; `Some(bool)` is
+  only for a real toggle. Toast close is momentary. `button::icon_button` uses
+  the compact chip shape.
+- **Panel emerge animation:** `PanelRenderer` and the frost panel builders must
+  not hard-swap at `progress == 1.0`. Cross-dissolve the emerging blob into
+  the final depth, shadows, rim and content; warm refraction for the final card
+  shape during the emerge; scale `surface_rim` alpha with the transition
+  opacity; keep the shortened popover open/close timing and reduced
+  `page_fade_end`/`page_blob_opacity` tokens.
 - **Tab ownership:** `tab::TabStyle` owns selected/inactive faces and ink,
   edges, shadow, radii, padding, close content and metrics. Express dark
   terminal `#242424` surfaces with `TabStyle`, never by cloning tokens or

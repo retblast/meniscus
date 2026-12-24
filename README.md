@@ -75,7 +75,26 @@ let mut tokens = Tokens::new(
 // blur uses opaque fallbacks; never expose translucent surfaces over no blur.
 tokens.set_compositor_blur(BlurCapability::Supported);
 let card = materials::paper_card(&tokens);
-let action = button::droplet("apply", "Apply", button::Tone::Accent, &tokens);
+let action = button::droplet(
+    "apply",
+    "Apply",
+    "Apply",
+    button::Tone::Accent,
+    None,
+    true,
+    &tokens,
+    |_, _, _| {},
+);
+let tile = pebble::button_with_style(
+    "terminal-shortcut",
+    "Terminal shortcut",
+    "Terminal",
+    None,
+    true,
+    pebble::Style::default().with_shape(pebble::Shape::Rounded),
+    &tokens,
+    |_, _, _| {},
+);
 ```
 
 Resolve suite fonts once at startup and store them as a GPUI global:
@@ -90,8 +109,13 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
 
 ### Consumer contracts
 
-- **Row:** `row::Row` only applies projective press physics when `on_click` is
-  set; passive rows stay still, and disabled rows keep `block_panel_press`.
+- **Pebble shapes:** `pebble::Shape` selects the capsule for single-line
+  buttons, the rounded rectangle (`radii.button`) for multi-line/tall tiles,
+  and the chip (`radii.chip`) for compact square tiles and bar chips. All
+  shapes share one face, pointer light, focus ring and tilt pipeline.
+- **Row:** `row::Row` uses the shared Pebble face with rounded-rectangle
+  geometry and only applies projective press physics when `on_click` is set;
+  passive rows stay still, and disabled rows keep `block_panel_press`.
   `selected(bool)` also sets default `aria_selected` while explicit
   `aria_selected`/`aria_toggled` overrides win. Use `full_width(false)` and
   `stacked(true)` for fit-content shortcut tiles.
@@ -99,12 +123,15 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
   `ToastPresenter`, `ToastPresence` and `ToastMotion` on a host-owned surface.
   `toast_card` remains for simple static cards. Meniscus never opens windows or
   layer surfaces.
-- **Projective control:** `materials::projective_control` returns the face
-  only. Finish it with `materials::finish_projective_control`, or use
-  `materials::projective_control_pressed` for a complete pressed control.
-- **Button ARIA:** `button::button`, `button::icon_button` and
-  `button::styled` take `selected: Option<bool>`. Use `None` for momentary
-  actions and `Some(bool)` only for toggles.
+- **Projective control:** `materials::projective_control` returns the shared
+  Pebble face only. Finish it with `materials::finish_projective_control`, or
+  use `materials::projective_control_pressed` for a complete pressed control.
+  Selected controls keep the high-contrast edge only; disabled controls are not
+  focusable and do not draw a flat background.
+- **Button ARIA:** `button::button`, `button::icon_button`, `button::styled`,
+  `button::droplet` and `button::droplet_with_icon` take `selected: Option<bool>`
+  and `enabled: bool`. Use `None` for momentary actions and `Some(bool)` only
+  for toggles. `button::icon_button` uses the compact chip shape.
 - **Tabs:** `tab::TabStyle` owns the paper-tab face, ink, edges, shadow, radii,
   padding and close content (including dark terminal surfaces). `tab_folder`
   and `tab_folder_styled` build one connected sheet whose entries may carry

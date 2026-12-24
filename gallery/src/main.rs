@@ -439,6 +439,8 @@ impl Render for Gallery {
             "Reset gallery",
             "Reset gallery",
             button::Tone::Accent,
+            None,
+            true,
             tokens,
             cx.listener(|this, _, window, cx| {
                 this.demo = Demo::default();
@@ -636,7 +638,22 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_gallery_pane, close_gallery_tab, default_tabs};
+    use super::{
+        Tokens, close_gallery_pane, close_gallery_tab, default_tabs, pages::rounded_pebble_style,
+        pebble,
+    };
+
+    #[test]
+    fn test_gallery_shortcut_tiles_use_rounded_pebble_shape() {
+        let tokens = Tokens::default();
+        let style = rounded_pebble_style();
+        assert_eq!(style.shape, pebble::Shape::Rounded);
+        assert_eq!(style.shape.radius(&tokens), tokens.radii.button);
+        assert_ne!(
+            style.shape.radius(&tokens),
+            pebble::Shape::Capsule.radius(&tokens)
+        );
+    }
 
     #[test]
     fn test_gallery_closing_overview_removes_only_overview() {

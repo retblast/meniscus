@@ -24,18 +24,49 @@ pub(crate) const HOVER_MARK: Hsla = Hsla {
     a: 0.,
 };
 
-/// Custom fill and text colour for a pebble button.
+/// The silhouette of a pebble control.
 ///
-/// All buttons use the same pebble interaction, shape, focus ring and
-/// projective press physics. A style only changes the resting fill and ink;
+/// The shape only changes the corner radius. Every shape uses the same
+/// sea-glass face, pointer light, focus ring and projective press physics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// A capsule pill for single-line buttons, radius half the target height.
+    #[default]
+    Capsule,
+
+    /// A rounded rectangle for multi-line and tall tiles at `radii.button`.
+    Rounded,
+
+    /// A compact rounded rectangle for square tiles and bar chips at `radii.chip`.
+    Chip,
+}
+
+impl Shape {
+    /// The corner radius in logical pixels for this shape.
+    pub fn radius(self, tokens: &Tokens) -> f32 {
+        match self {
+            Self::Capsule => tokens.controls.target / 2.,
+            Self::Rounded => tokens.radii.button,
+            Self::Chip => tokens.radii.chip,
+        }
+    }
+}
+
+/// Custom fill, ink and shape for a pebble button.
+///
+/// All buttons use the same pebble interaction, focus ring and projective
+/// press physics. A style only changes the resting fill, ink and silhouette;
 /// hover, press and selection still use the shared pebble light and depth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
-    /// Opaque or translucent pill fill. `None` leaves the button optically clear.
+    /// Opaque or translucent fill. `None` leaves the button optically clear.
     pub fill: Option<Color>,
 
     /// Text and icon ink. `None` inherits the surrounding ink.
     pub ink: Option<Color>,
+
+    /// The silhouette used for the face, focus ring and press area.
+    pub shape: Shape,
 }
 
 impl Style {
@@ -44,6 +75,7 @@ impl Style {
         Self {
             fill: Some(fill),
             ink: Some(ink),
+            ..Self::default()
         }
     }
 
@@ -56,6 +88,12 @@ impl Style {
     /// Set the text and icon ink.
     pub fn with_ink(mut self, ink: Color) -> Self {
         self.ink = Some(ink);
+        self
+    }
+
+    /// Set the control silhouette.
+    pub fn with_shape(mut self, shape: Shape) -> Self {
+        self.shape = shape;
         self
     }
 }
@@ -440,7 +478,11 @@ pub(crate) fn button_with_role(
     tokens: &Tokens,
     activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let radius = tokens.controls.target / 2.;
+    let radius = style.shape.radius(tokens);
+    let padding = match style.shape {
+        Shape::Chip => px(tokens.spacing.scale[3]),
+        Shape::Capsule | Shape::Rounded => px(tokens.spacing.scale[5]),
+    };
     let control = control_with_face(
         id,
         label,
@@ -451,7 +493,7 @@ pub(crate) fn button_with_role(
         style,
         role,
         radius,
-        px(tokens.spacing.scale[5]),
+        padding,
         tokens,
     );
     if enabled {
@@ -482,25 +524,6 @@ pub(crate) fn control_with_face(
     tokens: &Tokens,
 ) -> Stateful<Div> {
     let ink = style.ink.map(to_rgba);
-    let layer = face_layer(selected, enabled, style, radius, tokens);
-    let pressure = Pressure::projective(tokens);
-    let inner_face = div()
-        .relative()
-        .w_full()
-        .h_full()
-        .px(padding)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius))
-        .font_weight(FontWeight::SEMIBOLD)
-        .when_some(ink, |face, ink| face.text_color(ink))
-        .when(selected == Some(true) && ink.is_none(), |face| {
-            face.text_color(to_rgba(tokens.accent_ink))
-        })
-        .child(layer)
-        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
-        .child(content);
     let control = div()
         .id(ElementId::from(id.into()))
         .role(role)
@@ -510,22 +533,65 @@ pub(crate) fn control_with_face(
         .flex()
         .items_stretch()
         .rounded(px(radius))
-        .h(px(tokens.controls.target))
+        .min_h(px(tokens.controls.target))
         .min_w(px(tokens.controls.target));
-    if enabled {
-        let padding = px(tokens.controls.lighting.press_offset + 2.);
-        let effect = pressure.projection(tokens, padding);
-        let control = control
+    let control = if enabled {
+        control
             .focusable()
             .tab_index(0)
-            .hover(|s| s.text_bg(HOVER_MARK));
-        let control = pressure
-            .track(control)
-            .child(projected_content(inner_face, effect));
+            .hover(|s| s.text_bg(HOVER_MARK))
+    } else {
+        control
+    };
+    let control = attach_face(control, radius, tokens, enabled, move |layer| {
+        div()
+            .relative()
+            .w_full()
+            .min_h(px(tokens.controls.target))
+            .px(padding)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when_some(ink, |face, ink| face.text_color(ink))
+            .when(selected == Some(true) && ink.is_none(), |face| {
+                face.text_color(to_rgba(tokens.accent_ink))
+            })
+            .child(face_layer(selected, enabled, style, radius, tokens))
+            .when_some(layer, |face, layer| face.child(layer))
+            .child(content)
+            .into_any_element()
+    });
+    if enabled {
         focus_ring(control, radius, tokens)
     } else {
-        block_panel_press(control.opacity(0.5).child(inner_face))
+        block_panel_press(control.opacity(0.5))
     }
+}
+
+/// Add the shared projective pressure pipeline to a composed control.
+///
+/// The caller keeps the outer hit target and accessibility state. The face,
+/// pressure layer and content move together inside `build_inner`. Passive
+/// controls pass `interactive = false` and receive no pressure tracker.
+pub(crate) fn attach_face(
+    control: Stateful<Div>,
+    radius: f32,
+    tokens: &Tokens,
+    interactive: bool,
+    build_inner: impl FnOnce(Option<AnyElement>) -> AnyElement,
+) -> Stateful<Div> {
+    if !interactive {
+        return control.child(build_inner(None));
+    }
+    let pressure = Pressure::projective(tokens);
+    let layer = pressure.layer(radius, tokens).into_any_element();
+    let inner = build_inner(Some(layer));
+    let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let effect = pressure.projection(tokens, padding);
+    let control = pressure.track(control);
+    control.child(projected_content(inner, effect))
 }
 
 /// The painted face layer of a pebble control.
@@ -723,6 +789,22 @@ mod tests {
         assert!(edge.r < selected.top.r);
         assert!(edge.g < selected.top.g);
         assert!(edge.b < selected.top.b);
+        Ok(())
+    }
+
+    #[test]
+    fn test_pebble_shapes_have_distinct_corner_radii()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        assert_eq!(Shape::Capsule.radius(&tokens), tokens.controls.target / 2.);
+        assert_eq!(Shape::Rounded.radius(&tokens), tokens.radii.button);
+        assert_eq!(Shape::Chip.radius(&tokens), tokens.radii.chip);
+        assert_ne!(Shape::Capsule, Shape::Rounded);
+        assert_eq!(Style::default().shape, Shape::Capsule);
+        assert_eq!(
+            Style::default().with_shape(Shape::Rounded).shape,
+            Shape::Rounded
+        );
         Ok(())
     }
 

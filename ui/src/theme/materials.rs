@@ -30,7 +30,7 @@ use crate::theme::optics::{
 };
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{
-    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls,
+    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls, pebble,
 };
 
 /// Use the installed suite roles, or the system UI font before initialization.
@@ -176,11 +176,12 @@ pub fn paper_card(tokens: &Tokens) -> Div {
 
 /// Build the Utility control face without press tracking.
 ///
-/// This returns a plain [`gpui::Stateful<gpui::Div>`] so callers can add their
-/// own children. It deliberately does **not** install projective press
-/// physics. Finish the composed control with
-/// [`finish_projective_control`] (or prefer [`projective_control_pressed`])
-/// so the complete subtree receives the shared press wrapper:
+/// The face is a rounded pebble: it shares the sea-glass fill, hover and
+/// press faces, pointer light and high-contrast edge with every other Pebble
+/// control. It deliberately does **not** install projective press physics.
+/// Finish the composed control with [`finish_projective_control`] (or prefer
+/// [`projective_control_pressed`]) so the complete subtree receives the
+/// shared pebble tilt wrapper:
 ///
 /// ```ignore
 /// let control = materials::projective_control("volume", tokens, ControlState::Resting)
@@ -192,70 +193,55 @@ pub fn projective_control(
     tokens: &Tokens,
     state: ControlState,
 ) -> gpui::Stateful<gpui::Div> {
-    let plain_fallback = tokens.uses_solid_fallbacks();
-    let kind = MaterialType::Utility;
-    let (background, edge, ink) = resolve_style(state, kind, tokens);
-    let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
-    let (pressed, _, _) = resolve_style(ControlState::Pressed, kind, tokens);
     let selected = state == ControlState::Selected;
-    let radius = if selected || tokens.draws_on_bar() {
-        tokens.radii.chip
+    let enabled = state != ControlState::Disabled;
+    let bar = tokens.draws_on_bar();
+    let shape = if bar || selected {
+        pebble::Shape::Chip
     } else {
-        radius(kind, tokens)
+        pebble::Shape::Rounded
     };
-    let background = if plain_fallback {
-        background
-    } else if tokens.draws_on_bar() && !selected {
-        Rgba {
-            a: 0.,
-            ..background
-        }
-    } else {
-        background
-    };
-    let (hovered, pressed, border_color) = if plain_fallback {
-        (hovered, pressed, edge.unwrap_or(background))
-    } else if selected {
-        (background, background, edge.unwrap_or(background))
-    } else {
-        (hovered, pressed, gpui::transparent_black().into())
+    let radius = shape.radius(tokens);
+    let (background, _, ink) = resolve_style(state, MaterialType::Utility, tokens);
+    let fill = (enabled && !selected && !bar).then(|| to_color(background));
+    let style = pebble::Style {
+        fill,
+        ink: Some(to_color(ink)),
+        shape,
     };
     let control = div()
         .id(id)
         .role(Role::Button)
         .relative()
-        .h(px(tokens.controls.target))
+        .min_h(px(tokens.controls.target))
         .px_2()
         .flex()
         .items_center()
         .flex_shrink_0()
         .rounded(px(radius))
         .text_color(ink)
-        .text_size(px(if tokens.draws_on_bar() { 13. } else { 12. }))
-        .border_1()
-        .border_color(border_color)
-        .focusable()
-        .tab_index(0)
+        .text_size(px(if bar { 13. } else { 12. }))
         .when(selected, |control| {
-            control.font_weight(gpui::FontWeight::BOLD)
+            control.font_weight(gpui::FontWeight::SEMIBOLD)
         })
-        .when(state == ControlState::Disabled, |control| {
-            control.bg(background)
-        });
-    let control = control.when(state != ControlState::Disabled, |control| {
-        let faces = if selected {
-            [background; 3]
-        } else {
-            [background, hovered, pressed]
-        };
-        controls::control_face_projective(control, radius, tokens, faces)
-    });
-    let control = control.child(super::compositor::surface_hint(
-        radius,
-        super::SurfaceTag::Frost,
-        tokens.preferences(),
-    ));
-    controls::focus_ring(control, radius, tokens)
+        .when(enabled, |control| {
+            control
+                .focusable()
+                .tab_index(0)
+                .hover(|style| style.text_bg(pebble::HOVER_MARK))
+        })
+        .child(pebble::face_layer(
+            Some(selected),
+            enabled,
+            style,
+            radius,
+            tokens,
+        ));
+    if enabled {
+        controls::focus_ring(control, radius, tokens)
+    } else {
+        controls::block_panel_press(control.opacity(0.5))
+    }
 }
 
 /// Finish a composed [`projective_control`] with the shared projective press
@@ -272,15 +258,20 @@ pub fn finish_projective_control(
 ///
 /// This is the preferred composed helper: it returns an element that already
 /// carries the shared projective press wrapper, so callers cannot forget the
-/// second step.
+/// second step. Disabled controls keep their block-panel-press guard and do
+/// not tilt.
 pub fn projective_control_pressed(
     id: impl Into<gpui::ElementId>,
     tokens: &Tokens,
     state: ControlState,
     content: impl IntoElement + 'static,
 ) -> AnyElement {
-    finish_projective_control(projective_control(id, tokens, state).child(content), tokens)
-        .into_any_element()
+    let control = projective_control(id, tokens, state).child(content);
+    if state == ControlState::Disabled {
+        control.into_any_element()
+    } else {
+        finish_projective_control(control, tokens).into_any_element()
+    }
 }
 
 /// Ambient glass chrome wrapper for a bar or persistent surface.

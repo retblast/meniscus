@@ -9,11 +9,10 @@
 use super::{ControlState, Tokens, pebble};
 use crate::icons;
 use crate::theme::Color;
-use crate::theme::color::Opacity;
 use crate::theme::materials;
-use gpui::{App, ClickEvent, SharedString, Window, div, prelude::*, px};
+use gpui::{App, ClickEvent, Role, SharedString, Window, div, prelude::*, px};
 
-pub use super::pebble::Style;
+pub use super::pebble::{Shape, Style};
 
 /// The tone of a droplet: the colour that tints its glass. §4.2
 ///
@@ -41,37 +40,6 @@ impl Tone {
             Self::Accent => tokens.accent_ink,
             Self::Danger => tokens.colors.danger,
         }
-    }
-
-    /// The tone's colour: the accent in use or the danger ink. The neutral
-    /// tone has none.
-    pub(crate) fn tint(self, tokens: &Tokens) -> Option<Color> {
-        match self {
-            Self::Neutral => None,
-            Self::Accent => Some(tokens.accent),
-            Self::Danger => Some(tokens.colors.danger),
-        }
-    }
-
-    /// The tone's wash over the droplet's body, at rest or on hover.
-    ///
-    /// The accent takes the droplet's own wash, and the danger ink the
-    /// lighter one, because a wash strong enough for the accent would dull
-    /// the red (section 4.1).
-    pub(crate) fn wash(self, tokens: &Tokens, hovered: bool) -> Option<(Color, Opacity)> {
-        let droplet = tokens.meniscus().droplet;
-        let tint = self.tint(tokens)?;
-        let wash = match self {
-            Self::Accent => droplet.wash,
-            Self::Danger => droplet.tone_wash,
-            Self::Neutral => return None,
-        };
-        let percent = if hovered {
-            (f32::from(wash.percent()) * droplet.hover_wash_scale).min(100.) as u8
-        } else {
-            wash.percent()
-        };
-        Some((tint, Opacity::from_percent(percent)))
     }
 
     /// The pebble style for this tone: fill and text colour. All tones use the
@@ -114,6 +82,8 @@ pub fn button(
 }
 
 /// Square icon button sharing the same Meniscus sea-glass styling and physics as [`button`].
+///
+/// The square uses the compact rounded-rectangle pebble shape.
 pub fn icon_button(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -132,7 +102,25 @@ pub fn icon_button(
         .justify_center()
         .overflow_hidden()
         .child(icon);
-    pebble::button(id, aria_label, content, selected, enabled, tokens, on_click)
+    let style = Style::default().with_shape(Shape::Chip);
+    let control = pebble::control_with_face(
+        id,
+        aria_label,
+        content,
+        selected,
+        selected,
+        enabled,
+        style,
+        Role::Button,
+        style.shape.radius(tokens),
+        px(0.),
+        tokens,
+    );
+    if enabled {
+        control.on_click(on_click)
+    } else {
+        control
+    }
 }
 
 /// A pebble button with a custom fill and ink.
@@ -158,12 +146,20 @@ pub fn styled(
 /// A primary, neutral or destructive action: a filled pebble button.
 ///
 /// This is a convenience wrapper over [`styled`] with [`Tone::style`].
-/// The button uses the unified pebble interaction and press physics.
+/// Pass `selected: Some(bool)` only for a real toggle and `None` for a
+/// momentary action. The button uses the unified pebble interaction and press
+/// physics.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "id, label, content, tone, state, tokens and callback are explicit UI inputs"
+)]
 pub fn droplet(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
     content: impl IntoElement,
     tone: Tone,
+    selected: Option<bool>,
+    enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -172,19 +168,25 @@ pub fn droplet(
         aria_label,
         content,
         tone.style(tokens),
-        None,
-        true,
+        selected,
+        enabled,
         tokens,
         on_click,
     )
 }
 
 /// A filled pebble action with a leading theme icon and a label.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "id, label, icon, tone, state, tokens and callback are explicit UI inputs"
+)]
 pub fn droplet_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
     icon: icons::IconName,
     tone: Tone,
+    selected: Option<bool>,
+    enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -196,7 +198,9 @@ pub fn droplet_with_icon(
         .gap(px(tokens.meniscus().droplet.label.gap))
         .child(icons::sized_icon(icon, icon_size, ink))
         .child(label);
-    droplet(id, label, content, tone, tokens, on_click)
+    droplet(
+        id, label, content, tone, selected, enabled, tokens, on_click,
+    )
 }
 
 #[cfg(test)]
@@ -243,5 +247,39 @@ mod tests {
             &tokens,
             |_, _, _| {},
         );
+        let _ = droplet(
+            "droplet-toggle",
+            "Apply",
+            "Apply",
+            Tone::Accent,
+            Some(true),
+            false,
+            &tokens,
+            |_, _, _| {},
+        );
+        let _ = droplet_with_icon(
+            "droplet-icon",
+            "Apply",
+            icons::IconName::Info,
+            Tone::Accent,
+            None,
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
+    }
+
+    #[test]
+    fn test_button_icon_uses_compact_chip_shape()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        assert_eq!(
+            Style::default()
+                .with_shape(Shape::Chip)
+                .shape
+                .radius(&tokens),
+            tokens.radii.chip
+        );
+        Ok(())
     }
 }

@@ -81,6 +81,12 @@ fn stack() -> Div {
     div().flex().flex_col().gap_3().flex_shrink_0()
 }
 
+/// Style for the multi-line shortcut tiles: the Pebble face with rounded
+/// rectangle geometry instead of the single-line capsule.
+pub(super) fn rounded_pebble_style() -> pebble::Style {
+    pebble::Style::default().with_shape(pebble::Shape::Rounded)
+}
+
 impl Gallery {
     pub(super) fn buttons(&self, probe: &Probe, tokens: &Tokens, cx: &mut Context<Self>) -> Div {
         let toolbar = probe
@@ -138,6 +144,8 @@ impl Gallery {
                 label,
                 label,
                 tone,
+                None,
+                true,
                 tokens,
                 cx.listener(move |this, _, _, cx| {
                     this.demo.action = label;
@@ -1045,7 +1053,11 @@ impl Gallery {
         let state_entries = [
             ("Resting", meniscus_ui::theme::ControlState::Resting, false),
             ("Hovered", meniscus_ui::theme::ControlState::Hovered, false),
-            ("Selected", meniscus_ui::theme::ControlState::Selected, true),
+            (
+                "Selected",
+                meniscus_ui::theme::ControlState::Selected,
+                false,
+            ),
             ("Focused", meniscus_ui::theme::ControlState::Focused, false),
             ("Pressed", meniscus_ui::theme::ControlState::Pressed, false),
             ("Disabled", meniscus_ui::theme::ControlState::Disabled, true),
@@ -1116,7 +1128,7 @@ impl Gallery {
             .child(
                 row()
                     .gap_3()
-                    .child(pebble::button(
+                    .child(pebble::button_with_style(
                         "row-shortcut-terminal",
                         "Terminal shortcut, Ctrl+Alt+T",
                         div()
@@ -1146,13 +1158,14 @@ impl Gallery {
                             ),
                         None,
                         true,
+                        rounded_pebble_style(),
                         tokens,
                         cx.listener(|this, _, _, cx| {
                             this.demo.panel_pings += 1;
                             cx.notify();
                         }),
                     ))
-                    .child(pebble::button(
+                    .child(pebble::button_with_style(
                         "row-shortcut-browser",
                         "Browser shortcut, Ctrl+Alt+B",
                         div()
@@ -1182,6 +1195,7 @@ impl Gallery {
                             ),
                         None,
                         true,
+                        rounded_pebble_style(),
                         tokens,
                         cx.listener(|this, _, _, cx| {
                             this.demo.panel_pings += 1;

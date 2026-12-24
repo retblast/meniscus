@@ -21,7 +21,7 @@ use gpui::{App, FontWeight, Role, Stateful, Window, div, prelude::*, px};
 
 pub use chrono::NaiveDate;
 
-use crate::theme::{ControlState, MaterialType, Tokens, controls, materials, pebble};
+use crate::theme::{Tokens, controls, materials, pebble};
 
 /// Callback invoked when a day cell is chosen.
 type DaySelectHandler = Rc<dyn Fn(NaiveDate, &mut Window, &mut App)>;
@@ -392,8 +392,7 @@ fn month_grid_interactive(
     on_select: Option<DaySelectHandler>,
 ) -> gpui::Stateful<gpui::Div> {
     let (_, _, secondary) = materials::frost_palette(tokens);
-    let (_, _, today_ink) =
-        materials::resolve_style(ControlState::Selected, MaterialType::Utility, tokens);
+    let today_ink = materials::to_rgba(tokens.accent_ink);
     let month_name = locale.month_name(shown.month0());
     let mut days = div()
         .id("calendar-month")
@@ -442,13 +441,22 @@ fn month_grid_interactive(
                             day.year()
                         );
                         let radius = tokens.inset_radius();
-                        let column = div()
+                        let number = div()
                             .when(is_selected || is_today, |number| {
                                 number
                                     .text_color(today_ink)
                                     .font_weight(FontWeight::SEMIBOLD)
                             })
                             .child(day.day().to_string());
+                        let column = div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(1.))
+                            .child(number)
+                            .when(is_today, |column| {
+                                column.child(div().size(px(4.)).rounded_full().bg(today_ink))
+                            });
                         let mut button = pebble::control_with_face(
                             format!("calendar-day-{}", day.day()),
                             label,
@@ -470,11 +478,6 @@ fn month_grid_interactive(
                                 button.on_click(move |_, window, cx| on_select(date, window, cx));
                         } else {
                             button = button.tab_index(-1);
-                        }
-                        if is_today && !is_selected {
-                            button = button
-                                .border_1()
-                                .border_color(materials::to_rgba(tokens.focus.color));
                         }
                         cell.child(button)
                     } else {

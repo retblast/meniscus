@@ -132,12 +132,13 @@ input { font:inherit; min-width:0; flex:1; accent-color:var(--a) }
 .grouped-pane .tab-close { min-width:24px; min-height:24px; padding:0; border-radius:10px; flex:none; font-size:13px }
 .grouped-sep { width:1px; height:16px; margin:0 1px; background:rgba(46,52,54,.18); flex:none }
 .shortcut-row { display:flex; gap:12px }
-.shortcut-tile { min-height:30px; padding:0 14px; border:0; border-radius:999px; gap:6px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px; font-weight:400 }
+.shortcut-tile { min-height:30px; padding:0 14px; border:0; border-radius:var(--mn-radius-button,10px); gap:6px; justify-content:flex-start; flex-wrap:nowrap; font-size:13px; line-height:15px; font-weight:400 }
 .shortcut-tile .row-icon { width:15px; height:15px; flex:none }
 .shortcut-copy { display:flex; flex-direction:column; gap:2px; text-align:left }
 .shortcut-copy small { font-size:11px; line-height:12px; color:#656769 }
 #panel-stage { padding:16px; border-radius:12px; background:#a8c0ce }
-.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(237,245,251,.631373); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
+/* Sea-glass frost composites at ~17.5% tint over the panel stage. */
+.frost-demo { display:flex; flex-direction:column; gap:12px; padding:16px; border-radius:16px; background:rgba(237,245,251,.175); border:1px solid rgba(24,50,71,.08); box-shadow:0 8px 32px #0003,0 2px 8px #0002; transition:background 180ms ease,box-shadow 180ms ease }
 .panel-rows { display:grid; grid-template-columns:repeat(3,1fr); gap:4px }
 .panel-rows button { width:100%; justify-content:flex-start; gap:8px; padding:0 8px; border-radius:10px; min-height:30px }
 .panel-rows .row-icon { width:15px; height:15px; flex:none }

@@ -281,6 +281,17 @@
 	padding: 8px 16px;
 }
 
+/* Pebble silhouettes: capsule (default), rounded tile (radii.button), chip (radii.chip). */
+.mn-pebble.rounded,
+.mn-pebble.rounded > .face {
+	border-radius: var(--mn-radius-button, 10px);
+}
+
+.mn-pebble.chip,
+.mn-pebble.chip > .face {
+	border-radius: var(--mn-radius-chip, 8px);
+}
+
 .mn-pebble:has(> .face) {
 	padding: 0;
 	border: 0;

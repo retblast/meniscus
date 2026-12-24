@@ -1,5 +1,5 @@
 //! Toggle row widget: a labelled on/off control composed on the shared
-//! projective ghost face.
+//! Pebble face.
 use crate::theme::{ControlState, Tokens, controls};
 use gpui::{Role, SharedString, Stateful, div, prelude::*, px};
 

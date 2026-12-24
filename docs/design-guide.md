@@ -40,7 +40,10 @@ let tokens = Tokens::new(Meniscus::default(), Preferences::default());
 | Frost | Temporary panels, menus, popovers | `frost_palette`, `set_frost_backdrop`, `FrostDepth` | Materials |
 | Paper | Sustained reading, editing, settings cards (coastal limestone / sea-worn sand `#F7F5F0` in light mode) | `paper_card` | Materials, Inputs, Type |
 | Dark frost | High-contrast dark overlays and OSDs; accent-tinted with ~20% stronger accent share than glass/frost, translucent (~72% floor) | `dark_frost_palette` | Materials |
-| Utility | Neutral/accented helper buttons on light surfaces | `projective_control`, `resolve_style` | Materials |
+
+The Utility material tokens remain for contrast and fallback resolution, but
+there is no separate Utility button face: buttons, bar chips, rows and
+projective controls all use the shared Pebble face.
 
 Rules:
 - Body text must meet `MIN_TEXT_CONTRAST` (4.5:1). Meaningful marks must meet
@@ -77,15 +80,20 @@ Rules:
   and `Preferences::force_opaque` all resolve to the solid `fallbacks` and
   `WindowBackgroundAppearance::Opaque`. `Preferences::force_opaque` is the host
   override for a compositor that advertises blur but renders it badly.
+- **One Pebble face, three silhouettes:** use `pebble::Style::with_shape` with
+  `pebble::Shape::Capsule` for single-line buttons, `Shape::Rounded`
+  (`radii.button`) for multi-line or tall tiles, and `Shape::Chip`
+  (`radii.chip`) for compact square tiles and bar chips. All shapes share the
+  same sea-glass material, pointer light, focus ring and tilt physics; do not
+  add a separate Utility, Droplet or Row face.
 - Never replace a terminal's ANSI/VT content palette with a chrome accent.
 
 ## 3. Controls
 
 | Control | Use | API | Gallery page |
 | --- | --- | --- | --- |
-| Pebble | The only button style: clear toolbar tools, or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `pebble::button` | Buttons |
-| Filled action | Primary, neutral, and destructive pebble actions | `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone` | Buttons, footer |
-| Row / list item | Selectable launcher, clipboard, settings, menu and dock entry | `row::Row` | Panels |
+| Pebble | The only button style: capsule for single-line actions, rounded rectangle for multi-line/tall tiles and compact/square bar chips; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
+| Row / list item | Selectable launcher, clipboard, settings, menu and dock entry on the shared Pebble face with rounded-rectangle geometry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (vector of pebble buttons in a track) | Header nav |
 | Toggle / switch | Persistent boolean preference | `toggle::row`, `controls::switch`, `controls::toggled` | Appearance |
@@ -96,6 +104,34 @@ Rules:
 | Grouped pane tabs | Fixed-width groups holding several pane buttons, responsive overflow, drag reorder, Alt-hover reveal and title scrolling | `tab::grouped_tabs`, `tab::GroupedTabStrip`, `tab::GroupedTabLayout`, `tab::GroupedTabReveal`, `tab::TabStyle` | Tabs |
 | Toast card renderer | Host-supplied toast surface with slide/fade motion, reduced-motion crossfade and timeout/replacement lifecycle | `toast::ToastRenderer`, `toast::ToastFrame`, `toast::ToastLayout`, `toast::ToastPresenter`, `toast::ToastMotion` | Overlays |
 | Pressable frost panel | Translucent emerging card with panel press physics and selectable rows | `panel::pressable_frost_panel`, `panel::frost_panel` | Panels |
+
+### Pebble shapes
+
+`pebble::Shape` selects the silhouette while keeping one Pebble face, pointer
+light, focus ring and press physics:
+
+| Shape | Radius | Use |
+| --- | --- | --- |
+| `Shape::Capsule` (default) | `controls.target / 2` | Single-line buttons |
+| `Shape::Rounded` | `radii.button` | Multi-line or tall tiles |
+| `Shape::Chip` | `radii.chip` | Compact square tiles and bar chips |
+
+```rust
+let tile = pebble::button_with_style(
+    "terminal-shortcut",
+    "Terminal shortcut, Ctrl+Alt+T",
+    content,
+    None,
+    true,
+    pebble::Style::default().with_shape(pebble::Shape::Rounded),
+    tokens,
+    on_click,
+);
+```
+
+`button::styled` accepts the same `Style`; `button::icon_button` uses the chip
+shape. A multi-line tile grows its height with its content instead of being
+locked to the single-line target height.
 
 ### Tabs (style ownership, unified folder sheet & grouped tabs)
 - **Tab style ownership:** `tab::TabStyle` owns selected/inactive faces and
@@ -186,24 +222,31 @@ Rules:
   track with rounded pill ends. Each choice uses the shared pebble face,
   pointer light, projective press physics, selected stone and darker
   fill-coloured edge; the chosen label uses accent ink.
-- `row::Row` and `toggle::row` use a calm sea-glass row painter (clear at rest, light mineral film with a hairline edge
-  and top sheen on hover, subtle deepened face on press, and settled matte
-  sea-glass stone when selected). Avoid interpolating from transparent black or
-  painting a hard spotlight on flat rows.
+- `row::Row` and `toggle::row` use the same Pebble face and tilt pipeline as
+  every button. Rows use rounded-rectangle geometry (`radii.chip` when selected,
+  `radii.button` otherwise); passive rows keep the face and hover state but do
+  not install pressure tracking, so they never tilt. The old separate row
+  painter is removed.
 
 ### Control invariants
-- **One pebble button:** Every button uses `pebble::button` and the same press
-  physics. `button::button`/`icon_button` are clear; `button::styled` customizes
-  fill and text colour; `button::droplet` is the filled-action convenience for
-  `Tone::Neutral`, `Tone::Accent` or `Tone::Danger`. Do not add another button
-  shape.
+- **One pebble button:** Every button uses `pebble::button` (or the
+  `pebble::button_with_style` wrapper) and the same press physics.
+  `button::button`/`icon_button` are clear; `button::styled` customizes fill,
+  text colour and shape; `button::droplet`/`droplet_with_icon` are filled-action
+  convenience wrappers for `Tone::Neutral`, `Tone::Accent` or
+  `Tone::Danger`, taking the same `selected` and `enabled` flags as every other
+  button. Do not add another button shape or face.
+- **Pebble silhouettes:** Use `Shape::Capsule` for single-line buttons,
+  `Shape::Rounded` for multi-line or tall tiles, and `Shape::Chip` for compact
+  square tiles and bar chips. All three share the same sea-glass material,
+  pointer light, focus ring and tilt physics.
 - **Stable hit target:** Pressure transforms the projected face inside its
   outer bounds. A press must not shrink or shift the hit target, and must not
   move the parent surface.
 - **Focus vs. selection:** Keep keyboard focus indications
-  (`controls::focus_ring`, `controls::droplet_focus`, `field_focus`) visually
-  distinct from selected state. Focus contours are drawn inset on each
-  widget's own edge so keyboard browsing reads as selecting the widget itself.
+  (`controls::focus_ring`, `field_focus`) visually distinct from selected
+  state. Focus contours are drawn inset on each widget's own edge so keyboard
+  browsing reads as selecting the widget itself.
 - **Accessibility:** Give every interactive control a `Role`, an accessible
   label, and state (`aria_toggled` via `controls::toggled`, or disabled state).
 - **Reduced motion:** Stop transitions and projective tilt when
@@ -312,14 +355,14 @@ Emoji font reconstruction moved to `meniscus_ui::fonts`:
 
 ### Rows
 
-Use `row::Row` for every selectable row/list item. It composes the shared projective ghost face, press content, focus ring and selection hug with role, accessible state, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. The old `controls::ghost`/`controls::ghost_face`/`projective_ghost`/`control_face_projective` helpers are no longer public.
+Use `row::Row` for every selectable row/list item. It composes the shared Pebble face and tilt pipeline with rounded-rectangle geometry, focus ring and selection stone with role, accessible state, optional leading icon or element, primary label, secondary text, trailing hint/label, disabled state and right-click hook. `controls::ghost_face_projective` and `controls::sea_glass_row_layer` are removed.
 
-- **Press physics contract:** An interactive row with `on_click` gets
-  `controls::projective_press`. A passive row with no `on_click` does **not**
-  use projective press, so selected radios, selected list entries and
-  unavailable rows do not animate as pressed. A disabled row keeps
+- **Press physics contract:** An interactive row with `on_click` gets the
+  shared Pebble pressure tracking and tilt. A passive row with no `on_click`
+  does **not** install pressure tracking, so selected radios, selected list
+  entries and unavailable rows do not animate as pressed. A disabled row keeps
   `block_panel_press` so it still consumes presses and never depresses the
-  panel beneath it. Focus ring, selection hug, layout and hit area stay in all
+  panel beneath it. Focus ring, selection stone, layout and hit area stay in all
   cases.
 - **Accessibility:** `Row::selected(bool)` sets the visual selection and also
   sets `aria_selected(bool)` by default. Explicit `aria_selected(...)` and
@@ -336,21 +379,28 @@ Use `row::Row` for every selectable row/list item. It composes the shared projec
 
 ### Buttons
 
-There is one button style: the pebble. `pebble::button` owns the shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style; `button::styled` accepts a `Style` with a `fill` and `ink` (text colour) for primary, neutral or destructive emphasis. The former droplet buttons are now filled pebble buttons: `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are convenience wrappers over `button::styled`. There is no separate droplet button surface.
+There is one button style: the pebble. `pebble::button` owns the face, shape, focus ring, pointer light and projective press physics for every button. `button::button` and `button::icon_button` use the clear style (the icon button uses the compact chip shape); `button::styled` accepts a `Style` with a `fill`, `ink` (text colour) and `shape` for primary, neutral or destructive emphasis. `button::droplet`, `button::droplet_with_icon` and `button::Tone::style` are filled pebble convenience wrappers over `button::styled`; there is no separate droplet or Utility button face.
 
-- **Momentary vs toggle ARIA:** `button::button`, `button::icon_button` and
-  `button::styled` take `selected: Option<bool>`, matching `pebble::button`.
+- **Shapes:** `Style::with_shape(Shape::Capsule)` is the default single-line
+  capsule. Use `Shape::Rounded` (`radii.button`) for multi-line or tall tiles
+  and `Shape::Chip` (`radii.chip`) for compact square tiles and bar chips. See
+  [Pebble shapes](#pebble-shapes) for an example.
+- **Momentary vs toggle ARIA:** `button::button`, `button::icon_button`,
+  `button::styled`, `button::droplet` and `button::droplet_with_icon` take
+  `selected: Option<bool>` and `enabled: bool`, matching `pebble::button`.
   Pass `None` for a momentary action (including toast close) so assistive
   technology receives no `aria_toggled(false)`. Pass `Some(true)` or
-  `Some(false)` only for an actual toggle. `button::droplet` and
-  `button::droplet_with_icon` are momentary and pass `None`.
+  `Some(false)` only for an actual toggle.
 - **`projective_control` contract:** `materials::projective_control` returns
-  the Utility face only; it does not install press physics. Either finish it
-  explicitly with `materials::finish_projective_control(control, tokens)` or,
-  preferably, use `materials::projective_control_pressed(id, tokens, state,
-  content)` which returns a complete pressed control. Calling raw
-  `projective_control` without a finalizer is the contract mistake rshell hit;
-  the raw face must always be composed and finished. Low-level
+  the shared Pebble face as a rounded bar/utility control only; it does not
+  install press physics. Finish it explicitly with
+  `materials::finish_projective_control(control, tokens)` or, preferably, use
+  `materials::projective_control_pressed(id, tokens, state, content)` which
+  returns a complete pressed control. Selected controls use the Pebble selected
+  stone with only the high-contrast edge; disabled controls are not focusable
+  or tabbable and use the opaque disabled treatment instead of a flat fill.
+  Calling raw `projective_control` without a finalizer is the contract mistake
+  rshell hit; the raw face must always be composed and finished. Low-level
   `controls::projective_press` remains available for hand-built controls.
   ```rust
   // Preferred: complete pressed control.
@@ -366,13 +416,13 @@ There is one button style: the pebble. `pebble::button` owns the shape, focus ri
 
 | Need | Public path | Older primitive |
 | --- | --- | --- |
-| Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button` | removed `controls::projective_ghost` composition |
-| Custom fill/ink action | `button::styled` with `button::Style { fill, ink }` | former droplet button surface |
+| Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button`, `pebble::button_with_style` | removed `controls::projective_ghost` composition |
+| Custom fill/ink/shape action | `button::styled` with `button::Style { fill, ink, shape }` | former droplet button surface |
 | Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
-| Selectable row | `row::Row` | `controls::ghost_face_projective`, `controls::projective_ghost`, hand-built press content |
+| Selectable row | `row::Row` | removed `controls::ghost_face_projective`, `controls::sea_glass_row_layer` |
 | Toggle row | `toggle::row` | `controls::projective_toggle` |
 | Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
-| Floating row light/press | `button`, `pebble`, `row`, `toggle` | `controls::control_face_projective`, `controls::projective_ghost` |
+| Bar/utility projective chip | `materials::projective_control`, `materials::finish_projective_control`, `materials::projective_control_pressed` | removed `controls::control_face_projective` fade face |
 
 Buttons are in-window GPUI elements, so per-button backdrop blur and refraction need renderer or compositor support. `optics` exposes `SurfaceOptics` and rcomp owns compositor-level edge refraction and global cursor light; a filled or clear pebble can consume the same rounded silhouette once the renderer supplies a backdrop.
 
@@ -433,6 +483,10 @@ Before migrating a component in a consuming app:
 4. **Match existing tests and captures.** Compare before/after screenshots at
    1×, 4/3× (`1920 × 1200`), and 5/3× (`2560 × 1600`) in an isolated headless
    session before deleting the old implementation.
+5. **Use the unified Pebble shapes.** Port single-line buttons to
+   `Shape::Capsule`, multi-line/tall tiles to `Shape::Rounded`, and compact
+   square/bar chips to `Shape::Chip` (or the `projective_control` helpers).
+   Do not keep a local Utility, Droplet or Row face.
 
 ## Shared primitives and compositor tags
 
@@ -448,8 +502,11 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
   an overlay behind the tabs.
 - **Emerging frost panels (`meniscus_ui::panel`):** `frost_panel` keeps the
   same resolved translucent frost RGB throughout `0.0..=1.0` via
-  `emerge_frost_fill` and clips content with `.overflow_hidden()`. Under
-  `reduced_motion`, `emerge_progress` snaps to `1.0`.
+  `emerge_frost_fill`, scales `surface_rim` with the emerge opacity, and clips
+  content with `.overflow_hidden()`. `PanelRenderer` cross-dissolves the blob
+  into the final depth, shadows, rim and content instead of swapping at
+  `progress == 1.0`; the final-shape refraction image is warmed during the
+  emerge. Under `reduced_motion`, `emerge_progress` snaps to `1.0`.
 - **Compositor blur tags (`meniscus_core::theme::SurfaceTag`):** Attach a
   stable role tag (`None`, `Glass`, `Frost`, `DarkFrost`, `Paper`) instead of
   hand-rolling blur per widget. `as_str()` returns the wire identifier
