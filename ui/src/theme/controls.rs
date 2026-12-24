@@ -1424,7 +1424,6 @@ impl HoverFade {
 pub struct PressVisual {
     pub(super) amount: f32,
     pub(super) position: Point<Pixels>,
-    pub(super) origin: Point<Pixels>,
     pressed_at: Option<Instant>,
 }
 
@@ -1553,7 +1552,6 @@ struct PressureState {
     bounds: Bounds<Pixels>,
     fade: HoverFade,
     position: Point<Pixels>,
-    origin: Point<Pixels>,
     pointer: Point<Pixels>,
     contact: Option<ContactMotion>,
     pressed_at: Option<Instant>,
@@ -1571,7 +1569,6 @@ struct ContactMotion {
 impl PressureState {
     fn begin(&mut self, position: Point<Pixels>, now: Instant) {
         self.position = position;
-        self.origin = position;
         self.pointer = position;
         self.contact = None;
         self.pressed_at = Some(now);
@@ -1661,7 +1658,6 @@ impl Pressure {
                             PressVisual {
                                 amount: state.fade.eased(Instant::now(), duration, ease),
                                 position: state.position,
-                                origin: state.origin,
                                 pressed_at: state.pressed_at,
                             }
                         })
@@ -1778,7 +1774,6 @@ impl Pressure {
                                     started: Instant::now(),
                                 },
                                 position: Point::default(),
-                                origin: Point::default(),
                                 pointer: Point::default(),
                                 contact: None,
                                 pressed_at: None,
@@ -1794,7 +1789,6 @@ impl Pressure {
                             visual.set(PressVisual {
                                 amount,
                                 position: pressed.position,
-                                origin: pressed.origin,
                                 pressed_at: pressed.pressed_at,
                             });
                         }
@@ -1833,7 +1827,6 @@ impl Pressure {
                 let frame = PressVisual {
                     amount,
                     position: press.position,
-                    origin: press.origin,
                     pressed_at: press.pressed_at,
                 };
                 let bounds = frame.recessed(bounds, offset);
@@ -2105,7 +2098,6 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
                     let visual = PressVisual {
                         amount,
                         position: state.position,
-                        origin: state.origin,
                         pressed_at: state.pressed_at,
                     };
                     return visual.content_offset(state.bounds, offset, sink);
@@ -2160,7 +2152,6 @@ pub(super) fn button_press(
                 .fade
                 .eased(Instant::now(), motion.durations.micro, motion.ease_out),
             position: state.position,
-            origin: state.origin,
             pressed_at: state.pressed_at,
         };
     }
@@ -2907,7 +2898,6 @@ fn droplet_glint(
                             press_motion.ease_out,
                         ),
                         position: pressed.position,
-                        origin: pressed.origin,
                         pressed_at: pressed.pressed_at,
                     })
                 })
@@ -3219,7 +3209,6 @@ mod tests {
             bounds,
             fade: HoverFade::new(0., 0., now),
             position: Point::default(),
-            origin: Point::default(),
             pointer: Point::default(),
             contact: None,
             pressed_at: None,
@@ -3227,7 +3216,6 @@ mod tests {
 
         // -- Exec
         pressure.begin(click, now);
-        assert_eq!(pressure.origin, click);
         pressure.fade = HoverFade::new(1., 1., now);
         let motion = Tokens::default().motion;
         let duration = motion.durations.micro;
@@ -3282,7 +3270,6 @@ mod tests {
             let mut press = PressVisual {
                 amount: 1.,
                 position: point(px(width * 0.25), px(height * 0.5)),
-                origin: Point::default(),
                 pressed_at: Some(Instant::now()),
             };
 
@@ -3313,7 +3300,6 @@ mod tests {
         let mut press = PressVisual {
             amount: 1.,
             position: point(px(35.), px(40.)),
-            origin: Point::default(),
             pressed_at: Some(Instant::now()),
         };
 
@@ -3343,19 +3329,16 @@ mod tests {
         let centre = PressVisual {
             amount: 1.,
             position: bounds.center(),
-            origin: Point::default(),
             pressed_at: None,
         };
         let corner = PressVisual {
             amount: 1.,
             position: bounds.origin,
-            origin: Point::default(),
             pressed_at: None,
         };
         let resting = PressVisual {
             amount: 0.,
             position: bounds.center(),
-            origin: Point::default(),
             pressed_at: None,
         };
 
@@ -3397,7 +3380,6 @@ mod tests {
         let half = PressVisual {
             amount: 0.5,
             position: bounds.origin,
-            origin: Point::default(),
             pressed_at: None,
         };
 
@@ -3869,13 +3851,11 @@ mod tests {
         let corner_small = PressVisual {
             amount: 1.,
             position: point(px(0.), px(0.)),
-            origin: Point::default(),
             pressed_at: None,
         };
         let corner_wide = PressVisual {
             amount: 1.,
             position: point(px(0.), px(0.)),
-            origin: Point::default(),
             pressed_at: None,
         };
         let small_t = corner_small.transform(small, tokens.controls.lighting.press_offset, 1.0);
@@ -3901,7 +3881,6 @@ mod tests {
         let press_at = |bounds: Bounds<Pixels>| PressVisual {
             amount: 1.,
             position: bounds.origin + point(bounds.size.width * 0.35, bounds.size.height * 0.2),
-            origin: Point::default(),
             pressed_at: None,
         };
         let narrow_t = press_at(narrow).transform_tab_ear(narrow, 4.);
@@ -3913,7 +3892,6 @@ mod tests {
         let centred = PressVisual {
             amount: 1.,
             position: narrow.center(),
-            origin: Point::default(),
             pressed_at: None,
         }
         .transform_tab_ear(narrow, 4.);

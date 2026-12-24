@@ -95,6 +95,9 @@ pub struct RiverSlate {
     /// Recessed solid face for inactive folder tabs.
     pub inactive_face: Color,
 
+    /// Softer border for recessed inactive tabs.
+    pub inactive_border: Color,
+
     /// Muted slate ink on inactive tabs.
     pub inactive_ink: Color,
 
@@ -111,6 +114,7 @@ impl RiverSlate {
             ink: Color::from_rgb(0x23, 0x2B, 0x30),
             bevel: Color::new(0xFF, 0xFF, 0xFF, 0x99),
             inactive_face: Color::from_rgb(0xDC, 0xE3, 0xE7),
+            inactive_border: Color::from_rgb(0xCF, 0xD8, 0xDD),
             inactive_ink: Color::from_rgb(0x4E, 0x5B, 0x64),
             tuck: Color::new(0x1B, 0x26, 0x2C, 0x30),
         }
@@ -124,6 +128,7 @@ impl RiverSlate {
             ink: Color::from_rgb(0xE6, 0xEC, 0xEF),
             bevel: Color::new(0xFF, 0xFF, 0xFF, 0x2E),
             inactive_face: Color::from_rgb(0x18, 0x1D, 0x21),
+            inactive_border: Color::from_rgb(0x26, 0x2F, 0x36),
             inactive_ink: Color::from_rgb(0x9A, 0xA8, 0xB2),
             tuck: Color::new(0x00, 0x00, 0x00, 0x66),
         }
@@ -1037,11 +1042,13 @@ mod tests {
         assert_eq!(light.border, Color::from_rgb(0xC5, 0xD1, 0xD8));
         assert_eq!(light.ink, Color::from_rgb(0x23, 0x2B, 0x30));
         assert_eq!(light.inactive_face, Color::from_rgb(0xDC, 0xE3, 0xE7));
+        assert_eq!(light.inactive_border, Color::from_rgb(0xCF, 0xD8, 0xDD));
         assert_eq!(light.inactive_ink, Color::from_rgb(0x4E, 0x5B, 0x64));
         assert_eq!(dark.face, Color::from_rgb(0x20, 0x26, 0x2B));
         assert_eq!(dark.border, Color::from_rgb(0x32, 0x3D, 0x45));
         assert_eq!(dark.ink, Color::from_rgb(0xE6, 0xEC, 0xEF));
         assert_eq!(dark.inactive_face, Color::from_rgb(0x18, 0x1D, 0x21));
+        assert_eq!(dark.inactive_border, Color::from_rgb(0x26, 0x2F, 0x36));
         assert_eq!(dark.inactive_ink, Color::from_rgb(0x9A, 0xA8, 0xB2));
         // A 4-6% accent mix keeps the stone close to the preset.
         for (tokens, preset) in [(&light_tokens, light), (&dark_tokens, dark)] {

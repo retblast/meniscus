@@ -9,7 +9,7 @@ use super::controls::{
     ButtonLightFocus, FOCUS_MARK, PressVisual, Pressure, ProjectedPressure, block_panel_press,
     focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
-use super::materials::to_rgba;
+use super::materials::{stone_gradient, to_rgba};
 use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
@@ -102,12 +102,12 @@ impl Default for TabStyle {
         let slate = super::RiverSlate::light().with_accent(meniscus.colors.accent);
         Self {
             selected_face: slate.face,
-            selected_ink: slate.ink,
+            selected_ink: meniscus.colors.accent_ink,
             inactive_face: slate.inactive_face,
             inactive_ink: slate.inactive_ink,
             selected_edge: slate.border,
             panel_edge: slate.border,
-            inactive_edge: slate.border,
+            inactive_edge: slate.inactive_border,
             shadow: Some(paper.shadow),
             ear_radius: meniscus.radii.button,
             panel_radius: meniscus.radii.container,
@@ -136,14 +136,19 @@ impl TabStyle {
         } else {
             slate.border
         };
+        let inactive_edge = if high_contrast {
+            tokens.fallbacks.edge
+        } else {
+            slate.inactive_border
+        };
         Self {
             selected_face: slate.face,
-            selected_ink: slate.ink,
+            selected_ink: tokens.accent_ink,
             inactive_face: slate.inactive_face,
             inactive_ink: slate.inactive_ink,
             selected_edge: edge,
             panel_edge: edge,
-            inactive_edge: edge,
+            inactive_edge,
             shadow: (!high_contrast).then_some(meniscus.paper.shadow),
             ear_radius: tokens.radii.button,
             panel_radius: tokens.radii.container,
@@ -285,13 +290,6 @@ pub struct TabFolderEntry {
     pub active_pane: usize,
     pub reveal: Option<GroupedTabReveal>,
     pub on_reveal_change: Option<GroupedNotifyHandler>,
-}
-
-fn press_starts_in_ear(
-    active_tab_bounds: Option<Bounds<Pixels>>,
-    origin: gpui::Point<Pixels>,
-) -> bool {
-    active_tab_bounds.is_some_and(|tab| tab.contains(&origin))
 }
 
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
@@ -595,7 +593,7 @@ pub fn tab_folder_styled(
     let ear_radius = style.ear_radius;
     let panel_radius = style.panel_radius;
     let foot_radius = style.foot_radius;
-    let paper_bg = to_rgba(style.selected_face);
+    let (paper_top, paper_bottom) = stone_gradient(style.selected_face);
     let paper_edge = to_rgba(style.panel_edge);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -610,14 +608,13 @@ pub fn tab_folder_styled(
         river_slate.inactive_face
     };
     let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
-    let hover_bg = Rgba {
-        a: accent.a * 0.14,
-        ..accent
-    };
-    let active_pane_hover_bg = Rgba {
-        a: accent.a * 0.10,
-        ..accent
-    };
+    let hover_bg = to_rgba(
+        style
+            .selected_face
+            .mix(tokens.accent, 0.06)
+            .mix(Color::white(), 0.05),
+    );
+    let active_pane_hover_bg = hover_bg;
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -1299,7 +1296,8 @@ pub fn tab_folder_styled(
         ear_radius,
         panel_radius,
         foot_radius,
-        paper_bg,
+        paper_top,
+        paper_bottom,
         top_bevel,
         paper_edge,
         key_shadow: style.shadow.map(|shadow| shadow_layer(shadow.key)),
@@ -1540,7 +1538,8 @@ struct FolderTabsElement {
     ear_radius: f32,
     panel_radius: f32,
     foot_radius: f32,
-    paper_bg: Rgba,
+    paper_top: Rgba,
+    paper_bottom: Rgba,
     top_bevel: Rgba,
     paper_edge: Rgba,
     key_shadow: Option<BoxShadow>,
@@ -1573,7 +1572,6 @@ struct FolderScrollState {
 
 struct FolderTabsPrepaint {
     active_ear_bounds: Option<Bounds<Pixels>>,
-    active_tab_bounds: Option<Bounds<Pixels>>,
     panel_bounds: Bounds<Pixels>,
     tabs_viewport: Bounds<Pixels>,
     scroll: Rc<std::cell::RefCell<FolderScrollState>>,
@@ -1744,9 +1742,6 @@ impl Element for FolderTabsElement {
         if scroll_animating {
             window.request_animation_frame();
         }
-        let active_tab_bounds = tab_bounds
-            .get(self.active)
-            .map(|bounds| Bounds::new(bounds.origin - point(scroll_offset, px(0.)), bounds.size));
         let active_ear_bounds = tab_bounds.get(self.active).and_then(|bounds| {
             let bounds = if let Some((offset, width)) = self.active_ear_inset {
                 Bounds::new(
@@ -1788,7 +1783,6 @@ impl Element for FolderTabsElement {
 
         FolderTabsPrepaint {
             active_ear_bounds,
-            active_tab_bounds,
             panel_bounds,
             tabs_viewport,
             scroll,
@@ -1871,7 +1865,6 @@ impl Element for FolderTabsElement {
 
         let panel_bounds = prepaint.panel_bounds;
         let ear_bounds = prepaint.active_ear_bounds;
-        let active_tab_bounds = prepaint.active_tab_bounds;
         let sheet_bounds = ear_bounds.map_or(panel_bounds, |ear| ear.union(&panel_bounds));
         let visual = self.press.get();
         let reduced_motion = self.reduced_motion;
@@ -1960,17 +1953,17 @@ impl Element for FolderTabsElement {
             let mut fill_path = PathBuilder::fill();
             fill_path.add_polygon(&fill_pts, true);
             if let Ok(path) = fill_path.build() {
-                window.paint_path(path, self.paper_bg);
+                let fill_background: gpui::Background = if self.high_contrast {
+                    self.paper_top.into()
+                } else {
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(self.paper_top, 0.),
+                        gpui::linear_color_stop(self.paper_bottom, 1.),
+                    )
+                };
+                window.paint_path(path, fill_background);
             }
-            paint_sheet_top_bevel(
-                window,
-                panel_bounds,
-                ear_bounds,
-                self.ear_radius,
-                self.panel_radius,
-                top_bevel,
-                self.high_contrast,
-            );
 
             let inset_pts: Vec<_> = meniscus_core::theme::depth::inset(&outline_pts, 0.5)
                 .into_iter()
@@ -1981,6 +1974,15 @@ impl Element for FolderTabsElement {
             if let Ok(path) = stroke_path.build() {
                 window.paint_path(path, self.paper_edge);
             }
+            paint_sheet_top_bevel(
+                window,
+                panel_bounds,
+                ear_bounds,
+                self.ear_radius,
+                self.panel_radius,
+                top_bevel,
+                self.high_contrast,
+            );
 
             let wedges = panel_corner_wedges(
                 panel_bounds,
@@ -2045,12 +2047,7 @@ impl Element for FolderTabsElement {
                 sheet_bounds.origin - padding,
                 sheet_bounds.bottom_right() + padding,
             );
-            let press_ear = press_starts_in_ear(active_tab_bounds, visual.origin);
-            let transform = if press_ear {
-                visual.transform_tab_ear(panel_bounds, tokens_depth)
-            } else {
-                visual.transform(panel_bounds, tokens_depth, 1.0)
-            };
+            let transform = visual.transform(panel_bounds, tokens_depth, 0.75);
             window.paint_projective_layer(source, panel_bounds.center(), transform, |window| {
                 paint_sheet(window, cx);
             });
@@ -2089,10 +2086,10 @@ fn paint_sheet_top_bevel(
         }
     };
     if let Some(ear) = ear {
-        let top = ear.top() + px(0.5);
+        let top = ear.top() + px(1.5);
         let inset = px(ear_radius).min(ear.size.width / 2.);
         add_line(ear.left() + inset, ear.right() - inset, top);
-        let panel_top = panel.top() + px(0.5);
+        let panel_top = panel.top() + px(1.5);
         let panel_inset = px(panel_radius).min(panel.size.width / 2.);
         let left_end = ear.left() - px(6.);
         if left_end > panel.left() + panel_inset {
@@ -2103,7 +2100,7 @@ fn paint_sheet_top_bevel(
             add_line(right_start, panel.right() - panel_inset, panel_top);
         }
     } else {
-        let top = panel.top() + px(0.5);
+        let top = panel.top() + px(1.5);
         let inset = px(panel_radius).min(panel.size.width / 2.);
         add_line(panel.left() + inset, panel.right() - inset, top);
     }
@@ -2375,12 +2372,17 @@ mod tests {
         let tokens = Tokens::default();
         let default_style = TabStyle::from_tokens(&tokens);
         assert_eq!(default_style.selected_face, tokens.river_slate.face);
-        assert_eq!(default_style.selected_ink, tokens.river_slate.ink);
+        assert_eq!(default_style.selected_ink, tokens.accent_ink);
         assert_eq!(
             default_style.inactive_face,
             tokens.river_slate.inactive_face
         );
         assert_eq!(default_style.inactive_ink, tokens.river_slate.inactive_ink);
+        assert_eq!(
+            default_style.inactive_edge,
+            tokens.river_slate.inactive_border
+        );
+        assert_ne!(default_style.inactive_edge, default_style.selected_edge);
         assert_eq!(default_style.ear_radius, tokens.radii.button);
         assert_eq!(default_style.panel_radius, tokens.radii.container);
         assert_eq!(default_style.pane_width, 112.);
@@ -2410,18 +2412,6 @@ mod tests {
         let press = TabPress::default();
         assert_eq!(press.visual().amount, 0.);
         Ok(())
-    }
-
-    #[test]
-    fn test_tab_press_origin_uses_active_tab_bounds_for_the_ear() {
-        let tab = Bounds::new(point(px(20.), px(20.)), size(px(100.), px(30.)));
-        let panel = Bounds::new(point(px(20.), px(50.)), size(px(460.), px(58.)));
-        // A top-right press on the leftmost tab stays on the ear, not the
-        // much wider panel beneath it.
-        assert!(press_starts_in_ear(Some(tab), point(px(118.), px(23.))));
-        assert!(!press_starts_in_ear(Some(tab), point(px(118.), px(60.))));
-        assert!(!press_starts_in_ear(None, point(px(118.), px(23.))));
-        assert!(panel.contains(&point(px(118.), px(60.))));
     }
 
     #[test]

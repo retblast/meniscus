@@ -130,15 +130,26 @@ pub fn radius(kind: MaterialType, tokens: &Tokens) -> f32 {
     }
 }
 
+/// Gentle top-to-bottom stone tonal gradient for River Slate faces: slightly
+/// lighter at the top edge, slightly deeper at the bottom.
+pub(crate) fn stone_gradient(face: Color) -> (Rgba, Rgba) {
+    (
+        to_rgba(face.mix(Color::white(), 0.05)),
+        to_rgba(face.mix(Color::black(), 0.04)),
+    )
+}
+
 /// Opaque River Slate card for sustained reading or typing. Meniscus §2.2.
 pub fn paper_card(tokens: &Tokens) -> Div {
     let paper = tokens.meniscus().paper;
+    let prefs = tokens.preferences();
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Paper, tokens);
+    let (top, bottom) = stone_gradient(tokens.river_slate.face);
     let mut shadows = vec![
         controls::shadow_layer(paper.shadow.key),
         controls::shadow_layer(paper.shadow.contact),
     ];
-    if !tokens.preferences().high_contrast {
+    if !prefs.high_contrast {
         shadows.push(BoxShadow {
             color: to_rgba(tokens.river_slate.bevel).into(),
             offset: point(px(0.), px(1.)),
@@ -148,7 +159,14 @@ pub fn paper_card(tokens: &Tokens) -> Div {
         });
     }
     div()
-        .bg(fill)
+        .when(prefs.high_contrast, |card| card.bg(fill))
+        .when(!prefs.high_contrast, |card| {
+            card.bg(linear_gradient(
+                180.,
+                linear_color_stop(top, 0.),
+                linear_color_stop(bottom, 1.),
+            ))
+        })
         .border_1()
         .border_color(edge.unwrap_or_else(|| to_rgba(tokens.river_slate.border)))
         .rounded(px(radius(MaterialType::Paper, tokens)))
