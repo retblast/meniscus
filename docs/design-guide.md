@@ -49,17 +49,20 @@ projective controls all use the shared Pebble face.
 
 Unless explicitly stated otherwise, Meniscus stacks **pebbles on top of
 pebbles**. Translucent Panels (bar, popovers, toasts), Pebbles (every button)
-and Wells (`level::well`) share the exact same translucent sea-glass texture,
+and Wells (`level::Well`) share the exact same translucent sea-glass texture,
 optical clarity and soft edge absorption driven by `SeaGlassMaterial`.
 `materials::paint_sea_glass_texture` is the one recipe; `pebble::face_layer`,
 `materials::sea_glass_surface_layer` and well faces all use it. Do not add a
 recessed matte pocket or a separate glass material for wells or widgets.
 
-- **Raised wells:** `level::well` is a raised Rounded-Rect Pebble on top of the
-  parent panel. It holds a quiet [`level::header`] (icon, title, tabular value,
-  chevron) and a fluid slider below. Do not stack another long Pebble button
-  inside a well; the well itself is the clickable Pebble surface. The slider
-  stops click propagation so dragging never opens the well's detail view.
+- **Raised wells:** `level::Well` builds a raised Rounded-Rect Pebble on top
+  of the parent panel. It holds a quiet [`level::header`] (icon, title,
+  tabular value, chevron) and a fluid slider below. Do not stack another long
+  Pebble button inside a Well; when `on_click` is set, the Well itself is the
+  clickable Pebble surface through `pebble::attach_face` (inner face and
+  children tilt, outer hit target fixed). Passive or disabled Wells keep
+  `block_panel_press` and expose no button role or focus stop. The slider
+  stops click propagation so dragging never opens the Well's detail view.
 - **Flush widgets:** a Widget is a flat, slightly darker tinted stadium pill
   painted flush on its parent panel, with no carved inset border or shadow
   line. It seats a circular Pebble on the left and quiet tabular metadata on
@@ -115,7 +118,7 @@ Rules:
 | --- | --- | --- | --- |
 | Pebble | The only button style: Circle (1:1) for single-element actions, Capsule for single-line text, Rounded-Rect for multi-line tiles; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
 | Widget | Flush status pill on a panel or bar for live ambient readouts with an optional inline action (MPRIS, System Sensors) | `widget::status`, `widget::Widget`, `widget::pill` | — |
-| Well | Raised sea-glass Pebble container holding a quiet header and fluid slider; the only control with gentle liquid bounce | `level::well`, `level::header`, `slider::slider`, `slider::ranged_slider` | Inputs |
+| Well | Raised sea-glass Pebble container holding a quiet header and fluid slider; the only control with gentle liquid bounce | `level::Well`, `level::header`, `slider::slider`, `slider::ranged_slider` | Inputs |
 | Row / list item | Selectable launcher, clipboard, settings, menu and dock entry on the shared Pebble face with rounded-rectangle geometry | `row::Row` | Panels |
 | Icon | Semantic Lucide icon tinted by the resolved ink | `icons::IconName`, `icons::icon`, `icons::sized_icon` | Overlays |
 | Segmented group | Small exclusive view or mode switch | `controls::segmented` (vector of pebble buttons in a track) | Header nav |
@@ -154,16 +157,18 @@ let tile = pebble::button_with_style(
     content,
     None,
     true,
-    pebble::Style::default().with_shape(pebble::Shape::Rounded),
+    pebble::Style::rounded(),
     tokens,
     on_click,
 );
 ```
 
-`button::styled` accepts the same `Style`; `button::icon_button` uses the
-Circle shape. A multi-line tile grows its height with its content instead of
-being locked to the single-line target height. `Shape::Chip` remains only as
-a compatibility alias for the compact chip radius.
+`pebble::Style::rounded()` and `pebble::Style::circle()` are the ergonomic
+constructors for multi-line tiles and 1:1 actions. `button::styled` accepts the
+same `Style`; `button::icon_button` uses the Circle shape and enforces a 1:1
+square hit target. A multi-line tile grows its height with its content instead
+of being locked to the single-line target height. `Shape::Chip` remains only
+as a compatibility alias for the compact chip radius.
 
 ### Tabs (style ownership, unified folder sheet & grouped tabs)
 - **Tab style ownership:** `tab::TabStyle` owns selected/inactive faces and
@@ -323,7 +328,7 @@ compositor API. GPUI never sees Meniscus tag names or shader rules.
 **Automatic component regions (default):** Meniscus components record their
 semantic `SurfaceTag`, painted bounds and corner radius while they paint.
 `pebble::button`, `row::Row`, `materials::projective_control`,
-`materials::ambient_chrome`, `level::well` faces, folder and grouped tabs,
+`materials::ambient_chrome`, `level::Well` faces, folder and grouped tabs,
 panels, OSD, tooltip and toast cards all emit hints.
 `compositor::record_region`/`record_bounds` clips and deduplicates in paint
 order (bottom-to-top), applies preference and capability fallback, and submits
@@ -470,14 +475,16 @@ let media = widget::status("media", "Now playing")
 
 ### Wells
 
-Use `level::well` for a raised Rounded-Rect Pebble container holding a quiet
-`level::header` and a `slider::slider` or `slider::ranged_slider` below. The
-Well itself is the clickable Pebble surface for opening the detail view; do
-not stack a separate long Pebble button inside it. The slider stops mouse-down
-and click propagation so dragging never opens the detail view.
+Use `level::Well::new` for a raised Rounded-Rect Pebble container holding a
+quiet `level::header` and a `slider::slider` or `slider::ranged_slider` below.
+With `on_click` set, the Well itself is the clickable Pebble surface for
+opening the detail view and tilts through `pebble::attach_face`; do not stack a
+separate long Pebble button inside it. Passive or disabled Wells keep
+`block_panel_press` and expose no button role or focus stop. The slider stops
+mouse-down and click propagation so dragging never opens the detail view.
 
 ```rust
-level::well("volume-well", tokens)
+level::Well::new("volume-well")
     .aria_label("Volume")
     .on_click(on_open_details)
     .child(level::header(
@@ -487,6 +494,7 @@ level::well("volume-well", tokens)
         tokens,
     ))
     .child(slider::slider("volume", "Volume", Some(volume), on_change, tokens))
+    .build(tokens)
 ```
 
 | Need | Public path | Older primitive |
@@ -497,7 +505,7 @@ level::well("volume-well", tokens)
 | Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
 | Selectable row | `row::Row` | removed `controls::ghost_face_projective`, `controls::sea_glass_row_layer` |
 | Toggle row | `toggle::row` | `controls::projective_toggle` |
-| Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::well`, `level::header`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well`, `controls::level_indicator`, `controls::loading_bar` |
+| Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::Well`, `level::header`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well_style`, `controls::level_indicator`, `controls::loading_bar` |
 | Bar/utility projective chip | `materials::projective_control`, `materials::finish_projective_control`, `materials::projective_control_pressed` | removed `controls::control_face_projective` fade face |
 
 Buttons are in-window GPUI elements, so per-button backdrop blur and refraction need renderer or compositor support. `optics` exposes `SurfaceOptics` and rcomp owns compositor-level edge refraction and global cursor light; a filled or clear pebble can consume the same rounded silhouette once the renderer supplies a backdrop.
@@ -562,7 +570,7 @@ Before migrating a component in a consuming app:
 5. **Use the three primitives and Pebble shapes.** Port single-element actions
    to `Shape::Circle` (1:1), single-line text buttons to `Shape::Capsule`, and
    multi-line/tall tiles to `Shape::Rounded`. Use `widget::status` for flush
-   status readouts and `level::well` for raised header-plus-slider wells. Do
+   status readouts and `level::Well` for raised header-plus-slider wells. Do
    not keep a local Utility, Droplet, Row, Widget or Well face.
 
 ## Shared primitives and compositor tags
@@ -575,7 +583,7 @@ Use the shared primitives in `meniscus-ui` instead of local copies:
   `button::droplet_with_icon` takes `icons::IconName`.
 - **Status widgets (`meniscus_ui::widget`) and Wells (`meniscus_ui::level`):**
   Use `widget::status` for flush tinted status stadium pills and
-  `level::well` with `level::header` for raised sea-glass header-plus-slider
+  `level::Well` with `level::header` for raised sea-glass header-plus-slider
   containers. Both follow the unified material invariant and three-primitive
   taxonomy above.
 - **Tabs (`meniscus_ui::tab`):** Prefer `tab_folder_styled` with `TabStyle` and

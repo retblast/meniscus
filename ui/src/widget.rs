@@ -63,15 +63,20 @@ impl Widget {
         }
     }
 
-    /// Set the circular Pebble icon when no inline action is present.
+    /// Set the circular Pebble icon. Calling this clears any previously set
+    /// [`Widget::action`] so the decorative icon and inline action are mutually
+    /// exclusive; the last call wins.
     pub fn icon(mut self, icon: IconName) -> Self {
+        self.action = None;
         self.icon = Some(icon);
         self.icon_content = None;
         self
     }
 
-    /// Set custom circular Pebble content when no inline action is present.
+    /// Set custom circular Pebble content. Calling this clears any previously
+    /// set [`Widget::action`]; the last call wins.
     pub fn icon_content(mut self, content: impl IntoElement) -> Self {
+        self.action = None;
         self.icon_content = Some(content.into_any_element());
         self.icon = None;
         self
@@ -83,13 +88,17 @@ impl Widget {
         self
     }
 
-    /// Add the optional inline action as the left circular Pebble.
+    /// Add the optional inline action as the left circular Pebble. Calling this
+    /// clears any decorative [`Widget::icon`] / [`Widget::icon_content`]; the
+    /// last call wins.
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
         icon: IconName,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
+        self.icon = None;
+        self.icon_content = None;
         self.action = Some(Action {
             label: label.into(),
             icon: Some(icon),
@@ -100,12 +109,16 @@ impl Widget {
     }
 
     /// Add the optional inline action with custom circular Pebble content.
+    /// Calling this clears any decorative [`Widget::icon`] /
+    /// [`Widget::icon_content`]; the last call wins.
     pub fn action_content(
         mut self,
         label: impl Into<SharedString>,
         content: impl IntoElement,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
+        self.icon = None;
+        self.icon_content = None;
         self.action = Some(Action {
             label: label.into(),
             icon: None,
@@ -120,8 +133,9 @@ impl Widget {
         let ink = materials::to_rgba(tokens.colors.ink);
         let muted = metadata_ink(tokens);
         let diameter = tokens.controls.target - 6.;
+        let radius = diameter / 2.;
         let icon_size = (diameter * 0.62).clamp(12., 16.);
-        let style = pebble::Style::default();
+        let style = pebble::Style::circle();
         let (circle_content, circle_action): (AnyElement, Option<Action>) = match self.action {
             Some(mut action) => {
                 let content = action.content.take().unwrap_or_else(|| {
@@ -139,32 +153,38 @@ impl Widget {
                 (content, None)
             }
         };
-        let circle_id = format!("{}-action", self.id);
-        let circle_label = circle_action
-            .as_ref()
-            .map_or_else(|| self.label.clone(), |action| action.label.clone());
+        let interactive = circle_action.is_some();
+        let circle_id = if interactive {
+            format!("{}-action", self.id)
+        } else {
+            format!("{}-icon", self.id)
+        };
         let mut control = div()
             .id(ElementId::from(circle_id))
-            .role(if circle_action.is_some() {
+            .role(if interactive {
                 Role::Button
             } else {
                 Role::Image
             })
-            .aria_label(circle_label)
             .relative()
             .size(px(diameter))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full();
-        if circle_action.is_some() {
+        if interactive {
             control = control
+                .aria_label(
+                    circle_action
+                        .as_ref()
+                        .map(|action| action.label.clone())
+                        .unwrap_or_default(),
+                )
                 .focusable()
                 .tab_index(0)
                 .hover(|style| style.text_bg(pebble::HOVER_MARK));
         }
-        let interactive = circle_action.is_some();
-        let radius = diameter / 2.;
         let control = pebble::attach_face(control, radius, tokens, interactive, move |layer| {
             div()
                 .relative()
@@ -179,11 +199,11 @@ impl Widget {
                 .into_any_element()
         });
         let control = if let Some(action) = circle_action {
-            let control = controls::focus_ring(control, radius_of(diameter), tokens);
+            let control = controls::focus_ring(control, radius, tokens);
             let handler = action.on_click;
             control.on_click(move |event, window, cx| handler(event, window, cx))
         } else {
-            control
+            controls::block_panel_press(control)
         };
         let metadata = self.metadata.map(|content| {
             div()
@@ -196,7 +216,7 @@ impl Widget {
                 .text_color(muted)
                 .child(content)
         });
-        div()
+        let widget = div()
             .id(ElementId::from(self.id))
             .role(Role::Status)
             .aria_label(self.label)
@@ -211,12 +231,9 @@ impl Widget {
             .rounded_full()
             .bg(fill(tokens))
             .child(control)
-            .when_some(metadata, |widget, metadata| widget.child(metadata))
+            .when_some(metadata, |widget, metadata| widget.child(metadata));
+        controls::block_panel_press(widget)
     }
-}
-
-fn radius_of(diameter: f32) -> f32 {
-    diameter / 2.
 }
 
 /// Convenience constructor for a status Widget builder.
@@ -277,5 +294,70 @@ mod tests {
             .action("Pause", IconName::Pause, |_, _, _| {})
             .metadata("Track")
             .build(&tokens);
+    }
+
+    #[test]
+    fn test_ui_widget_icon_and_action_are_mutually_exclusive() {
+        let action =
+            status("a", "A")
+                .icon(IconName::Info)
+                .action("Play", IconName::Play, |_, _, _| {});
+        assert!(action.icon.is_none());
+        assert!(action.icon_content.is_none());
+        assert!(action.action.is_some());
+        let icon = status("b", "B")
+            .action("Play", IconName::Play, |_, _, _| {})
+            .icon(IconName::Info);
+        assert!(icon.action.is_none());
+        assert_eq!(icon.icon, Some(IconName::Info));
+    }
+
+    #[gpui::test]
+    fn test_ui_widget_blocks_panel_press_on_status_area_and_static_circle(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::theme::controls;
+        use gpui::{Context, Modifiers, MouseButton, Render, div, point, px};
+        struct WidgetView;
+        impl Render for WidgetView {
+            fn render(
+                &mut self,
+                _window: &mut gpui::Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let tokens = Tokens::default();
+                div().relative().size(px(220.)).child(
+                    div().absolute().left(px(4.)).top(px(4.)).child(pill(
+                        "sensors",
+                        "System sensors",
+                        IconName::Activity,
+                        "CPU 12%",
+                        &tokens,
+                    )),
+                )
+            }
+        }
+        let (_view, visual) = cx.add_window_view(|_, _| WidgetView);
+        visual.run_until_parked();
+        // Status/metadata area to the right of the circular Pebble.
+        visual.simulate_mouse_down(
+            point(px(80.), px(19.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert!(visual.update(|_, cx| controls::test_panel_press_blocked(cx)));
+        visual.simulate_mouse_up(
+            point(px(80.), px(19.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.update(|_, cx| controls::test_reset_panel_press(cx));
+        // Static circular Pebble on the left when no action is set.
+        visual.simulate_mouse_down(
+            point(px(15.), px(19.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert!(visual.update(|_, cx| controls::test_panel_press_blocked(cx)));
     }
 }

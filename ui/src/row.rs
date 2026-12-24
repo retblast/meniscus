@@ -410,7 +410,7 @@ impl Row {
                 .child(pebble::face_layer(
                     Some(selected),
                     enabled,
-                    pebble::Style::default(),
+                    pebble::Style::rounded(),
                     radius,
                     tokens,
                 ))

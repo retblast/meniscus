@@ -26,11 +26,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Background, BorderStyle, Bounds, BoxShadow, ClickEvent,
-    Corners, DispatchPhase, Div, DragMoveEvent, Element, ElementId, FontWeight, Global,
-    GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Stateful,
-    Toggled, WeakFocusHandle, Window, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*, px, quad, relative, rgb, rgba, size, transparent_black,
+    Corners, DispatchPhase, Div, DragMoveEvent, Element, ElementId, Global, GlobalElementId, Hsla,
+    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Stateful, Toggled, WeakFocusHandle,
+    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, quad, relative,
+    rgb, rgba, size, transparent_black,
 };
 
 use crate::theme::materials::{
@@ -643,66 +643,6 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
     .absolute()
     .inset_0()
 }
-
-/// Build a ghost control whose complete composed subtree will be projected by
-/// [`projective_press`]. The caller adds content before applying the wrapper.
-pub(crate) fn projective_ghost(
-    id: impl Into<SharedString>,
-    tokens: &Tokens,
-    state: ControlState,
-) -> Stateful<Div> {
-    let id = id.into();
-    let selected = state == ControlState::Selected;
-    let enabled = state != ControlState::Disabled;
-    let radius = if selected {
-        tokens.radii.chip
-    } else {
-        tokens.radii.button
-    };
-    let (_, _, ink) = ghost_style(state, tokens);
-    let control = div()
-        .id(ElementId::from(id.clone()))
-        .debug_selector(move || id.to_string())
-        .relative()
-        .min_h(px(tokens.controls.target))
-        .px_2()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .text_size(px(LABEL))
-        .rounded(px(radius))
-        .text_color(ink)
-        .when(selected, |control| {
-            control.font_weight(FontWeight::SEMIBOLD)
-        })
-        .child(crate::theme::pebble::face_layer(
-            Some(selected),
-            enabled,
-            crate::theme::pebble::Style::default(),
-            radius,
-            tokens,
-        ));
-    let control = if enabled {
-        control
-            .focusable()
-            .tab_index(0)
-            .hover(|s| s.text_bg(HOVER_MARK))
-    } else {
-        control
-    };
-    if enabled {
-        focus_ring(control, radius, tokens)
-    } else {
-        block_panel_press(control.opacity(0.5))
-    }
-}
-
-const HOVER_MARK: Hsla = Hsla {
-    h: 0.2,
-    s: 1.,
-    l: 0.5,
-    a: 0.,
-};
 
 /// A toggle's pill track and droplet knob, for a control that flips a state.
 ///
@@ -1726,6 +1666,23 @@ pub fn block_panel_press(control: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn test_panel_press_blocked(cx: &mut App) -> bool {
+    cx.default_global::<ButtonLightFocus>().control_down
+}
+
+#[cfg(test)]
+pub(crate) fn test_projective_press(cx: &mut App) -> bool {
+    cx.default_global::<ButtonLightFocus>().projective
+}
+
+#[cfg(test)]
+pub(crate) fn test_reset_panel_press(cx: &mut App) {
+    let focus = cx.default_global::<ButtonLightFocus>();
+    focus.control_down = false;
+    focus.projective = false;
+}
+
 struct RecessedContent<F> {
     child: AnyElement,
     offset: F,
@@ -1757,9 +1714,10 @@ pub(super) fn projected_content(
 pub fn projective_press(control: Stateful<Div>, tokens: &Tokens) -> impl IntoElement + use<> {
     let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let radius = crate::theme::pebble::Shape::Rounded.radius(tokens);
     let tracked = pressure
         .track(control)
-        .child(pressure.layer(tokens.radii.button, tokens));
+        .child(pressure.layer(radius, tokens));
     projected_content(tracked, pressure.projection(tokens, padding))
 }
 
@@ -2585,51 +2543,18 @@ fn droplet_glint(
     )
 }
 
-/// A raised Rounded-Rect Pebble container for a quiet well header and fluid
-/// slider. The caller adds the header, slider, accessible label and click
-/// handler. The surface shares the Pebble sea-glass face rather than a
-/// recessed pocket.
-pub(crate) fn level_well(id: impl Into<ElementId>, tokens: &Tokens) -> Stateful<Div> {
-    let radius = crate::theme::pebble::Shape::Rounded.radius(tokens);
-    let slider = tokens.controls.slider;
-    let style = crate::theme::pebble::Style {
-        fill: Some(
+/// The shared Rounded-Rect Pebble face style and radius for a Well.
+pub(crate) fn level_well_style(tokens: &Tokens) -> (crate::theme::pebble::Style, f32) {
+    let shape = crate::theme::pebble::Shape::Rounded;
+    let style = crate::theme::pebble::Style::rounded()
+        .with_fill(
             tokens
                 .ambient
                 .background
                 .with_opacity(tokens.controls.lighting.level_well),
-        ),
-        ink: Some(tokens.frost.text),
-        shape: crate::theme::pebble::Shape::Rounded,
-    };
-    let pressure = Pressure::projective(tokens);
-    let well = div()
-        .id(id)
-        .role(Role::Button)
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .px(px(slider.well_inset))
-        .pt(px(slider.well_top))
-        .rounded(px(radius))
-        .text_size(px(slider.label_size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(to_rgba(tokens.frost.text))
-        .focusable()
-        .tab_index(0)
-        .hover(|style| style.text_bg(crate::theme::pebble::HOVER_MARK));
-    let well = pressure
-        .track(well)
-        .child(crate::theme::pebble::face_layer(
-            Some(false),
-            true,
-            style,
-            radius,
-            tokens,
-        ))
-        .child(pressure.layer(radius, tokens));
-    focus_ring(well, radius, tokens)
+        )
+        .with_ink(tokens.frost.text);
+    (style, shape.radius(tokens))
 }
 
 /// The value a pointer at `position` names on a track of `bounds`.

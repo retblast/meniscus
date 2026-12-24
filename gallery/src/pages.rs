@@ -84,7 +84,7 @@ fn stack() -> Div {
 /// Style for the multi-line shortcut tiles: the Pebble face with rounded
 /// rectangle geometry instead of the single-line capsule.
 pub(super) fn rounded_pebble_style() -> pebble::Style {
-    pebble::Style::default().with_shape(pebble::Shape::Rounded)
+    pebble::Style::rounded()
 }
 
 impl Gallery {
@@ -258,7 +258,7 @@ impl Gallery {
             )
             .child(field)
             .child(
-                level::well("volume-well", tokens)
+                level::Well::new("volume-well")
                     .aria_label("Volume")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.demo.action = "Volume details";
@@ -270,12 +270,13 @@ impl Gallery {
                         format!("{}%", self.demo.volume),
                         tokens,
                     ))
-                    .child(volume),
+                    .child(volume)
+                    .build(tokens),
             )
             .child(level::indicator(self.demo.volume, tokens))
             .child(level::loading_bar("tide-loading", tokens))
             .child(
-                level::well("steps-well", tokens)
+                level::Well::new("steps-well")
                     .aria_label("Steps")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.demo.action = "Steps details";
@@ -287,7 +288,8 @@ impl Gallery {
                         format!("{} / 8", self.demo.steps),
                         tokens,
                     ))
-                    .child(steps),
+                    .child(steps)
+                    .build(tokens),
             )
     }
 

@@ -432,7 +432,7 @@ impl Render for Gallery {
                     cx.notify();
                 }),
             );
-            options = options.child(controls::projective_press(toggle, tokens));
+            options = options.child(toggle);
         }
         let action = button::droplet(
             "reset",

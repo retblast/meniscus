@@ -109,7 +109,7 @@ pub struct PopoverMotion {
     /// The full open, 260 ms. A partial open takes its share.
     pub open: Duration,
 
-    /// The full close, 220 ms, eased with [`Motion::ease_in_out`].
+    /// The full close, 150 ms, eased with [`Motion::ease_in_out`].
     pub close: Duration,
 
     /// The seed circle the popover grows from, 24 px. §6.3 study 3
@@ -204,7 +204,7 @@ impl Default for Motion {
             press_light_peak: Opacity::from_percent(58),
             popover: PopoverMotion {
                 open: Duration::from_millis(260),
-                close: Duration::from_millis(220),
+                close: Duration::from_millis(150),
                 seed: 24.,
                 trigger_spring: Spring {
                     omega: 0.,

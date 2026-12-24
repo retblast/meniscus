@@ -75,7 +75,7 @@ pub fn emerge_frost_fill(frost: Rgba, progress: f32, reduced_motion: bool) -> Rg
 /// meet at the final frame without a hard swap.
 pub fn emerge_depth_opacity(progress: f32, reduced_motion: bool) -> f32 {
     let t = emerge_progress(progress, reduced_motion);
-    smooth(phase(t, 0.55, 1.0))
+    smooth(phase(t, 0.0, 0.55))
 }
 
 /// Translucent frost panel that clips content to its emerging card bounds.
@@ -114,11 +114,13 @@ pub fn frost_panel(
             SurfaceTag::Frost,
             tokens.preferences(),
         ))
-        .child(materials::surface_rim(
-            radius_f32,
-            scale(light),
-            scale(dark),
-        ))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(light),
+                scale(dark),
+            ))
+        })
         .child(content)
 }
 
@@ -164,22 +166,25 @@ pub fn pressable_frost_panel(
     let panel = div()
         .id(ElementId::from(id.into()))
         .relative()
-        .when(!translucent, |panel| panel.bg(fill))
+        .when(!translucent, |panel| {
+            panel
+                .bg(fill)
+                .border_1()
+                .border_color(materials::to_rgba(if prefs.high_contrast {
+                    tokens.fallbacks.edge
+                } else {
+                    // Scale border alpha with emerge progress so the rim fades in smoothly.
+                    let mut rim = frost_tokens.rim.dark;
+                    if border_dark.a > 0. {
+                        rim = rim.with_opacity(super::color::Opacity::from_percent(
+                            ((border_dark.a * t) * 100.).round() as u8,
+                        ));
+                    }
+                    rim
+                }))
+        })
         .text_color(ink)
         .rounded(px(radius_f32))
-        .border_1()
-        .border_color(materials::to_rgba(if prefs.high_contrast {
-            tokens.fallbacks.edge
-        } else {
-            // Scale border alpha with emerge progress so the rim fades in smoothly.
-            let mut rim = frost_tokens.rim.dark;
-            if border_dark.a > 0. {
-                rim = rim.with_opacity(super::color::Opacity::from_percent(
-                    ((border_dark.a * t) * 100.).round() as u8,
-                ));
-            }
-            rim
-        }))
         .overflow_hidden()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -197,11 +202,13 @@ pub fn pressable_frost_panel(
             SurfaceTag::Frost,
             tokens.preferences(),
         ))
-        .child(materials::surface_rim(
-            radius_f32,
-            scale(materials::to_rgba(frost_tokens.rim.light)),
-            scale(materials::to_rgba(frost_tokens.rim.dark)),
-        ))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(materials::to_rgba(frost_tokens.rim.light)),
+                scale(materials::to_rgba(frost_tokens.rim.dark)),
+            ))
+        })
         .child(content);
     let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
@@ -364,10 +371,10 @@ mod tests {
     #[test]
     fn test_emerge_depth_opacity_cross_dissolves_without_a_swap() {
         assert_eq!(emerge_depth_opacity(0.0, false), 0.0);
-        assert_eq!(emerge_depth_opacity(0.55, false), 0.0);
-        assert!(emerge_depth_opacity(0.8, false) > 0.0);
-        let near = emerge_depth_opacity(0.999, false);
-        assert!(near > 0.99 && near < 1.0);
+        assert!(emerge_depth_opacity(0.1, false) > 0.0);
+        assert!(emerge_depth_opacity(0.3, false) > emerge_depth_opacity(0.1, false));
+        assert_eq!(emerge_depth_opacity(0.55, false), 1.0);
+        assert_eq!(emerge_depth_opacity(0.999, false), 1.0);
         assert_eq!(emerge_depth_opacity(1.0, false), 1.0);
         assert_eq!(emerge_depth_opacity(0.4, true), 1.0);
     }

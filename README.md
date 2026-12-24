@@ -91,7 +91,7 @@ let tile = pebble::button_with_style(
     "Terminal",
     None,
     true,
-    pebble::Style::default().with_shape(pebble::Shape::Rounded),
+    pebble::Style::rounded(),
     &tokens,
     |_, _, _| {},
 );
@@ -113,10 +113,12 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
   translucent sea-glass texture, optical clarity and soft edge absorption.
 - **Three primitives:** Pebble is the only button style (`Shape::Circle` 1:1
   for single-element actions, `Shape::Capsule` for single-line text,
-  `Shape::Rounded` for multi-line tiles). `widget::status` builds the flush
-  tinted stadium status pill with a circular Pebble and tabular metadata.
-  `level::well` builds the raised Rounded-Rect Pebble Well with a quiet
-  `level::header` and fluid slider; the slider stops click propagation.
+  `Shape::Rounded` for multi-line tiles; `Style::rounded()` and
+  `Style::circle()` are the ergonomic constructors). `widget::status` builds
+  the flush tinted stadium status pill with a circular Pebble and tabular
+  metadata. `level::Well` builds the raised Rounded-Rect Pebble Well with a
+  quiet `level::header` and fluid slider; interactive Wells tilt through
+  `pebble::attach_face`, and the slider stops click propagation.
 - **Optical stacking:** Compositor regions are ordered bottom-to-top; rcomp
   compounds blur and absorption across overlapping `meniscus_material_manager_v1`
   regions so stacked sea-glass looks optically thicker.

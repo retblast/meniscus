@@ -239,7 +239,7 @@ because a workaround previously lived in `rshell` or `rterm`.
 - **Unified material invariant (`panel == pebble == well`):** Unless
   explicitly stated otherwise, Meniscus stacks pebbles on pebbles. Translucent
   panels (bar, popovers, toasts), pebbles (all buttons) and raised wells
-  (`level::well`) share the exact same translucent sea-glass texture, optical
+  (`level::Well`) share the exact same translucent sea-glass texture, optical
   clarity and soft edge absorption from `SeaGlassMaterial` through
   `materials::paint_sea_glass_texture`, `sea_glass_surface_layer` and
   `pebble::face_layer`. Do not reintroduce separate recessed well pockets or
@@ -248,18 +248,24 @@ because a workaround previously lived in `rshell` or `rterm`.
   - **Pebble** is the only button style. Use `Shape::Circle` (1:1) for
     single-element actions (workspace numbers, play/pause, tray icons),
     `Shape::Capsule` for single-line text, and `Shape::Rounded`
-    (`radii.button`) for multi-line tiles. `button::icon_button` uses Circle.
-    Keep one face, pointer light, focus ring and tilt pipeline across shapes;
-    do not add a separate Utility, Droplet or Row face.
+    (`radii.button`) for multi-line tiles; `Style::circle()` and
+    `Style::rounded()` are the ergonomic constructors. `Shape::Circle` enforces
+    a fixed 1:1 target square and does not grow into an oval; `button::icon_button`
+    uses Circle. Keep one face, pointer light, focus ring and tilt pipeline
+    across shapes; do not add a separate Utility, Droplet or Row face.
   - **Widget** is the flush status pill for live ambient readouts on a panel
     or bar (MPRIS, System Sensors). Use `widget::status` / `widget::Widget` /
     `widget::pill`: a flat, slightly darker tinted stadium pill with no carved
     inset border or shadow line, seating a circular Pebble on the left and
     quiet tabular metadata on the right, with an optional inline action.
-  - **Well** is a raised Rounded-Rect Pebble container pairing a quiet
-    `level::header` (icon, title, tabular value, chevron) with a fluid slider
-    below. The Well itself is the clickable Pebble detail target; never stack
-    another long Pebble button inside it. The slider stops mouse-down and click
+  - **Well** is built with `level::Well::new(id)` and `.build(tokens)`, a
+    raised Rounded-Rect Pebble container pairing a quiet `level::header`
+    (icon, title, tabular value, chevron) with a fluid slider below.
+    Interactive Wells (`on_click` set and not disabled) use `pebble::attach_face`
+    so the outer hit target stays fixed while the face and children tilt; they
+    expose `Role::Button` and a focus stop. Passive or disabled Wells expose no
+    button role/focus stop and keep `block_panel_press`. Never stack another
+    long Pebble button inside a Well. The slider stops mouse-down and click
     propagation so dragging never opens the detail view. Only the Well fluid
     slider keeps gentle liquid bounce; switches and read-only indicators use
     critically damped zero-bounce motion, and hard materials do not bounce.
@@ -279,13 +285,16 @@ because a workaround previously lived in `rshell` or `rterm`.
   pose }` with `ToastLayout`, `ToastPresenter`, `ToastPresence` and
   `ToastMotion` on a host-owned surface. Meniscus never opens windows or layer
   surfaces. Preserve static `toast_card` for simple consumers and gallery use.
-- **Projective control:** `materials::projective_control` returns the shared
-  Pebble face with rounded bar/utility geometry (`radii.chip` on bar or selected
-  controls, `radii.button` otherwise) and does not add press physics. Finish it
-  with `materials::finish_projective_control`, or use
+- **Projective control:** `materials::projective_control` returns a builder for
+  the shared Pebble face with rounded bar/utility geometry (`radii.chip` on bar
+  or selected controls, `radii.button` otherwise) and does not add press
+  physics. Finish it with `materials::finish_projective_control`, or use
   `materials::projective_control_pressed` for a complete pressed control.
-  Never ship a raw `projective_control` without a finalizer. Selected controls
-  use the Pebble selected stone with an accent border only under high contrast;
+  Never ship a raw `projective_control` without a finalizer. Both finish paths
+  use `pebble::attach_face` so the outer hit target stays fixed while the face,
+  pressure layer and content tilt like `pebble::button`. `toggle::row` uses the
+  same `pebble::attach_face` pipeline directly. Selected controls use the
+  Pebble selected stone with an accent border only under high contrast;
   disabled controls are not focusable or tabbable and must not draw a flat
   background. Keep subtle hover and press feedback on selected controls.
 - **Momentary vs toggle buttons:** `button::button`, `button::icon_button`,

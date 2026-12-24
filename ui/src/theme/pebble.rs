@@ -53,6 +53,11 @@ impl Shape {
             Self::Chip => tokens.radii.chip,
         }
     }
+
+    /// The fixed 1:1 side length for `Circle`; other shapes size by content.
+    pub(crate) fn box_size(self, tokens: &Tokens) -> Option<f32> {
+        (self == Self::Circle).then_some(tokens.controls.target)
+    }
 }
 
 /// Custom fill, ink and shape for a pebble button.
@@ -98,6 +103,21 @@ impl Style {
     pub fn with_shape(mut self, shape: Shape) -> Self {
         self.shape = shape;
         self
+    }
+
+    /// A clear Rounded-Rect Pebble for multi-line tiles.
+    pub fn rounded() -> Self {
+        Self::default().with_shape(Shape::Rounded)
+    }
+
+    /// A clear 1:1 Circle Pebble for single-element actions.
+    pub fn circle() -> Self {
+        Self::default().with_shape(Shape::Circle)
+    }
+
+    /// A clear Capsule Pebble for single-line text.
+    pub fn capsule() -> Self {
+        Self::default().with_shape(Shape::Capsule)
     }
 }
 
@@ -308,7 +328,8 @@ impl Face {
         radius: f32,
         window: &mut Window,
     ) {
-        let corner = Corners::all(px(radius));
+        let corner_px = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+        let corner = Corners::all(corner_px);
         let fade = |c: Rgba| Rgba {
             a: c.a * opacity,
             ..c
@@ -328,7 +349,7 @@ impl Face {
                 linear_color_stop(fade(self.top), 0.),
                 linear_color_stop(fade(self.bottom), 1.),
             );
-            window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+            window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner_px));
             shadows.extend(soft_edge_shadows(fade(self.top), &self.material, geometry));
         } else if self.material.edge_absorption > 0. && self.material.rim_thickness > 0. {
             // Keep the center optically clear while a faint absorbed rim still
@@ -489,6 +510,9 @@ pub(crate) fn control_with_face(
         .flex()
         .items_stretch()
         .rounded(px(radius))
+        .when_some(style.shape.box_size(tokens), |control, side| {
+            control.size(px(side)).flex_shrink_0()
+        })
         .min_h(px(tokens.controls.target))
         .min_w(px(tokens.controls.target));
     let control = if enabled {
@@ -649,14 +673,14 @@ pub(crate) fn face_layer(
             if prefs.high_contrast {
                 if fill.is_some() || selected == Some(true) || hovered || active > 0. {
                     window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
                     );
                 }
                 return;
             }
             if solid_fallback {
                 if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
+                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(corner));
                 }
                 return;
             }
@@ -759,10 +783,15 @@ mod tests {
         assert_ne!(Shape::Capsule, Shape::Circle);
         assert_ne!(Shape::Circle, Shape::Rounded);
         assert_eq!(Style::default().shape, Shape::Capsule);
+        assert_eq!(Style::rounded().shape, Shape::Rounded);
+        assert_eq!(Style::circle().shape, Shape::Circle);
+        assert_eq!(Style::capsule().shape, Shape::Capsule);
         assert_eq!(
-            Style::default().with_shape(Shape::Rounded).shape,
-            Shape::Rounded
+            Shape::Circle.box_size(&tokens),
+            Some(tokens.controls.target)
         );
+        assert_eq!(Shape::Capsule.box_size(&tokens), None);
+        assert_eq!(Shape::Rounded.box_size(&tokens), None);
         Ok(())
     }
 

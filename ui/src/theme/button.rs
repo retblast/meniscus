@@ -103,7 +103,7 @@ pub fn icon_button(
         .justify_center()
         .overflow_hidden()
         .child(icon);
-    let style = Style::default().with_shape(Shape::Circle);
+    let style = Style::circle();
     let control = pebble::control_with_face(
         id,
         aria_label,
