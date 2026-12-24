@@ -178,6 +178,12 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 - Separate saved values from effective settings. Respect read-only policy.
   Never edit generated files in place. Validate before replacing live state.
   Test startup without a provider, reconnect, invalid input, and recovery.
+- Use direnv for Cargo work in this repository and every downstream R-suite
+  project. Keep a root `.envrc` with `use flake` and ignore `.direnv/`; run
+  `direnv allow` once after changing `.envrc`, then run Cargo commands directly
+  in the loaded shell so they reuse the project's Cargo environment and keep
+  incremental builds. Reserve `nix develop --command ...` for CI and one-off
+  fresh environments.
 - Keep Nix builds reproducible: pin dependencies, review lockfile changes,
   avoid absolute checkout paths, read package versions from `Cargo.toml` in
   `flake.nix`, and use the project development shell with `--locked`. Do not
