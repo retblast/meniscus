@@ -26,8 +26,8 @@
 //! closes the surface after retraction. Creating `wlr-layer-shell` surfaces,
 //! Hyprland output routing and popup worker threads stay in the host.
 use super::controls::{
-    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, project_panel_padding,
-    projected_content, shadow_layer,
+    ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, outer_drop_shadows,
+    project_panel_padding, projected_content, shadow_layer,
 };
 use super::{SurfaceTag, Tokens, controls, materials};
 use gpui::{
@@ -122,6 +122,16 @@ pub fn pressable_frost_panel(
         materials::panel_rim_lines(frost_tokens.rim, tokens.fallbacks.edge, tokens);
     let radius_f32 = tokens.radii.container;
     let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let shadows = if prefs.high_contrast {
+        Vec::new()
+    } else {
+        let t = emerge_progress(progress, prefs.reduced_motion);
+        let mut key = shadow_layer(frost_tokens.shadow.key);
+        let mut contact = shadow_layer(frost_tokens.shadow.contact);
+        key.color.a *= t;
+        contact.color.a *= t;
+        vec![key, contact]
+    };
     let pressure = Pressure::projective(tokens);
     let press = Rc::new(Cell::new(PressVisual::default()));
     let pose_progress = press.clone();
@@ -148,14 +158,6 @@ pub fn pressable_frost_panel(
             }
             rim
         }))
-        .when(!prefs.high_contrast, |panel| {
-            let t = emerge_progress(progress, prefs.reduced_motion);
-            let mut key = shadow_layer(frost_tokens.shadow.key);
-            let mut contact = shadow_layer(frost_tokens.shadow.contact);
-            key.color.a *= t;
-            contact.color.a *= t;
-            panel.shadow(vec![key, contact])
-        })
         .overflow_hidden()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -179,6 +181,7 @@ pub fn pressable_frost_panel(
             materials::to_rgba(frost_tokens.rim.dark),
         ))
         .child(content);
+    let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
         panel,
         (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {

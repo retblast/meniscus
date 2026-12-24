@@ -2375,37 +2375,132 @@ fn level_shadow_layer(layer: ShadowLayer) -> BoxShadow {
     }
 }
 
+/// Paint drop shadows only in the four strips outside `bounds`, so a shadow
+/// never darkens the translucent interior of a panel, button, or track.
+pub(super) fn paint_outer_drop_shadows(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    shadows: &[BoxShadow],
+) {
+    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+        return;
+    }
+    let reach = shadows
+        .iter()
+        .filter(|shadow| !shadow.inset)
+        .map(|shadow| {
+            let blur = f32::from(shadow.blur_radius).abs();
+            let x = f32::from(shadow.offset.x).abs();
+            let y = f32::from(shadow.offset.y).abs();
+            let spread = f32::from(shadow.spread_radius).abs();
+            px(3. * blur + x.max(y) + spread)
+        })
+        .fold(px(0.), Pixels::max);
+    if reach <= px(0.) {
+        return;
+    }
+    let outer = bounds.dilate(reach);
+    let horizontal = size(outer.size.width, reach);
+    let vertical = size(reach, bounds.size.height);
+    for strip in [
+        Bounds::new(outer.origin, horizontal),
+        Bounds::new(point(outer.left(), bounds.bottom()), horizontal),
+        Bounds::new(point(outer.left(), bounds.top()), vertical),
+        Bounds::new(point(bounds.right(), bounds.top()), vertical),
+    ] {
+        window.with_content_mask(Some(gpui::ContentMask { bounds: strip }), |window| {
+            window.paint_drop_shadows(bounds, corners, shadows);
+        });
+    }
+}
+
 /// Clip the shadow to the outside so that it cannot darken the translucent
 /// face or the unfilled part of a track.
 fn level_shadow(layer: ShadowLayer, radius: f32) -> impl IntoElement {
     let shadow = level_shadow_layer(layer);
-    let reach = shadow_reach(layer);
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            if reach <= px(0.) || bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
-                return;
-            }
             let corners =
                 Corners::all(px(radius).min(bounds.size.height.min(bounds.size.width) / 2.));
-            let outer = bounds.dilate(reach);
-            let horizontal = size(outer.size.width, reach);
-            let vertical = size(reach, bounds.size.height);
-            for strip in [
-                Bounds::new(outer.origin, horizontal),
-                Bounds::new(point(outer.left(), bounds.bottom()), horizontal),
-                Bounds::new(point(outer.left(), bounds.top()), vertical),
-                Bounds::new(point(bounds.right(), bounds.top()), vertical),
-            ] {
-                window.with_content_mask(Some(gpui::ContentMask { bounds: strip }), |window| {
-                    window.paint_drop_shadows(bounds, corners, std::slice::from_ref(&shadow));
-                });
-            }
+            paint_outer_drop_shadows(window, bounds, corners, std::slice::from_ref(&shadow));
         },
     )
     .absolute()
     .inset_0()
     .size_full()
+}
+
+struct OuterShadow {
+    child: AnyElement,
+    radius: f32,
+    shadows: Vec<BoxShadow>,
+}
+
+/// Wrap an element so its drop shadows are clipped to the area outside its
+/// bounds before the child paints its translucent face.
+pub(super) fn outer_drop_shadows(
+    child: impl IntoElement,
+    radius: f32,
+    shadows: Vec<BoxShadow>,
+) -> impl IntoElement {
+    OuterShadow {
+        child: child.into_any_element(),
+        radius,
+        shadows,
+    }
+}
+
+impl Element for OuterShadow {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let corners =
+            Corners::all(px(self.radius).min(bounds.size.height.min(bounds.size.width) / 2.));
+        paint_outer_drop_shadows(window, bounds, corners, &self.shadows);
+        self.child.paint(window, cx);
+    }
 }
 
 /// Instantaneous visual state computed by [`LiquidSpring`].
