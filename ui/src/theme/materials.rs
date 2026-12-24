@@ -164,7 +164,6 @@ pub fn projective_control(
 ) -> gpui::Stateful<gpui::Div> {
     let plain_fallback = tokens.uses_solid_fallbacks();
     let kind = MaterialType::Utility;
-    let material = tokens.sea_glass;
     let (background, edge, ink) = resolve_style(state, kind, tokens);
     let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
     let (pressed, _, _) = resolve_style(ControlState::Pressed, kind, tokens);
@@ -174,14 +173,9 @@ pub fn projective_control(
     } else {
         radius(kind, tokens)
     };
-    let selected_fill = sea_glass_fill(background, 0.0, &material);
-    let hovered_fill = sea_glass_fill(hovered, 0.0, &material);
-    let pressed_fill = sea_glass_fill(pressed, 1.0, &material);
     let background = if plain_fallback {
         background
-    } else if selected {
-        selected_fill
-    } else if tokens.draws_on_bar() {
+    } else if tokens.draws_on_bar() && !selected {
         Rgba {
             a: 0.,
             ..background
@@ -194,7 +188,7 @@ pub fn projective_control(
     } else if selected {
         (background, background, edge.unwrap_or(background))
     } else {
-        (hovered_fill, pressed_fill, gpui::transparent_black().into())
+        (hovered, pressed, gpui::transparent_black().into())
     };
     let control = div()
         .id(id)
@@ -720,14 +714,16 @@ pub(super) fn raised_rim(row: Stateful<Div>, radius: f32, tokens: &Tokens) -> St
         .background
         .with_opacity(tokens.controls.lighting.level_well);
     let (dark, light_edge) = soften_rim((dark, light));
-    let row = row.bg(to_rgba(well)).child(surface_rim(
-        radius,
-        Rgba {
-            a: light_edge.a * 0.3,
-            ..light_edge
-        },
-        dark,
-    ));
+    let row = row
+        .child(sea_glass_surface_layer(to_rgba(well), radius, tokens))
+        .child(surface_rim(
+            radius,
+            Rgba {
+                a: light_edge.a * 0.3,
+                ..light_edge
+            },
+            dark,
+        ));
     let lighting = tokens.controls.lighting;
     let gain = f32::from(lighting.nested_rim.percent()) / 100.;
     lit_edge(
@@ -1313,6 +1309,11 @@ impl FrostDepth {
             .rim_light
             .width
             .min(card.radius / 4.);
+        let paint_band = if sea_glass.is_some() {
+            None
+        } else {
+            feather_edge.then_some(band)
+        };
         let edge = to_rgba(tokens.fallbacks.edge);
         let light = to_rgba(frost.rim.light);
         let direction = self.light.clone();
@@ -1363,7 +1364,7 @@ impl FrostDepth {
                     bounds.origin,
                     outline,
                     tint,
-                    feather_edge.then_some(band),
+                    paint_band,
                     sea_glass.as_ref(),
                 );
                 if high_contrast {

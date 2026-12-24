@@ -15,7 +15,7 @@ use gpui::{
     TextRun, Window, WindowTextSystem, canvas, div, prelude::*, px, size,
 };
 
-use crate::theme::{CubicBezier, Tokens, materials};
+use crate::theme::{CubicBezier, SeaGlassMaterial, Tokens, materials};
 
 /// A trigger's identity on its host surface.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -432,7 +432,7 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
         tokens,
     );
     let sea_glass = (!tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast)
-        .then_some(tokens.sea_glass);
+        .then_some(SeaGlassMaterial::dark());
     materials::rimmed(
         tint,
         corner_radius(tokens),

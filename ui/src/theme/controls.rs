@@ -968,7 +968,7 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     let SwitchStyle {
         track,
         edge,
-        knob,
+        knob: knob_fill,
         knob_edge,
         knob_size,
         knob_offset,
@@ -976,8 +976,26 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
     let reduced_motion = prefs.reduced_motion;
+    let material = tokens.sea_glass;
+    let solid_fallback = tokens.uses_solid_fallbacks();
     let accent = to_rgba(tokens.accent);
     let off_track = to_rgba(tokens.controls.toggle.off);
+    let plain_track = high_contrast || solid_fallback;
+    let off_top = if plain_track {
+        off_track
+    } else {
+        sea_glass_fill(off_track, 0.0, &material)
+    };
+    let off_bottom = if plain_track {
+        off_track
+    } else {
+        sea_glass_fill(off_track, 1.0, &material)
+    };
+    let off_edges = if plain_track {
+        Vec::new()
+    } else {
+        crate::theme::pebble::soft_edge_shadows(off_top, &material, height.min(width))
+    };
     let liquid = canvas(
         move |_, window, _| {
             window.with_global_id("switch-liquid".into(), |id, window| {
@@ -997,7 +1015,14 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
         move |bounds, visual, window, _| {
             let corner = px(height / 2.).min(bounds.size.width.min(bounds.size.height) / 2.);
             let corners = Corners::all(corner);
-            window.paint_quad(gpui::fill(bounds, off_track).corner_radii(corner));
+            if plain_track {
+                window.paint_quad(gpui::fill(bounds, off_track).corner_radii(corner));
+            } else {
+                window.paint_quad(
+                    gpui::fill(bounds, vertical_gradient(off_bottom, off_top)).corner_radii(corner),
+                );
+                window.paint_inset_shadows(bounds, corners, &off_edges);
+            }
             if visual.fraction > 0. {
                 paint_liquid_fill(
                     window,
@@ -1014,15 +1039,43 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     )
     .absolute()
     .inset_0();
+    let knob_radius = knob_size / 2.;
+    let knob_layer = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            crate::theme::pebble::paint_fill_texture(
+                window,
+                bounds,
+                knob_radius,
+                knob_fill,
+                [0.30, 0.10],
+                &material,
+                false,
+            );
+            if knob_edge.a > 0. {
+                window.paint_quad(quad(
+                    bounds,
+                    Corners::all(px(knob_radius)),
+                    transparent_black(),
+                    px(EDGE),
+                    knob_edge,
+                    BorderStyle::Solid,
+                ));
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
     let knob = div()
         .id("switch-knob")
         .relative()
         .size(px(knob_size))
         .ml(px(knob_offset - EDGE))
-        .rounded(px(knob_size / 2.))
-        .bg(knob)
-        .border_1()
-        .border_color(knob_edge)
+        .rounded(px(knob_radius))
+        .when(plain_track, |knob| {
+            knob.bg(knob_fill).border_1().border_color(knob_edge)
+        })
+        .when(!plain_track, |knob| knob.child(knob_layer))
         .shadow(contact_shadow(tokens));
     div()
         .flex_shrink_0()
@@ -1048,10 +1101,24 @@ pub fn toggled(on: bool) -> Toggled {
 /// adds one `segment` for each choice.
 pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_> {
     let Segmented { padding, track, .. } = tokens.controls.segmented;
-    let edge = if tokens.preferences().high_contrast {
+    let high_contrast = tokens.preferences().high_contrast;
+    let edge = if high_contrast {
         tokens.fallbacks.edge
     } else {
         tokens.hairline
+    };
+    let material = tokens.sea_glass;
+    let solid = high_contrast || tokens.uses_solid_fallbacks();
+    let track_base = to_rgba(track);
+    let track_fill = if solid {
+        track_base
+    } else {
+        sea_glass_fill(track_base, 0.0, &material)
+    };
+    let track_edges = if solid {
+        Vec::new()
+    } else {
+        crate::theme::pebble::soft_edge_shadows(track_fill, &material, tokens.controls.target)
     };
     let group = div()
         .id(id)
@@ -1063,8 +1130,9 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
         .gap(px(padding * 0.5))
         .p(px(padding))
         .rounded(px((tokens.controls.target + padding * 2.) / 2.))
-        .bg(to_rgba(track))
-        .when(tokens.preferences().high_contrast, |group| {
+        .bg(track_fill)
+        .when(!track_edges.is_empty(), |group| group.shadow(track_edges))
+        .when(high_contrast, |group| {
             group.border_1().border_color(to_rgba(edge))
         });
     SegmentedGroup {
@@ -2111,6 +2179,8 @@ fn fade_hover(
     let on_move = link.clone();
     let rest = droplet.map_or([0.32, 0.07], |style| [style.glint_x, style.glint_y]);
     let high_contrast = tokens.preferences().high_contrast;
+    let solid_fallback = tokens.uses_solid_fallbacks();
+    let material = tokens.sea_glass;
     let pointer_light = !high_contrast && !tokens.preferences().reduced_motion;
     let press_curve = tokens.motion.ease_out;
     let press_offset = tokens.controls.lighting.press_offset;
@@ -2158,14 +2228,25 @@ fn fade_hover(
                 .filter(|_| !pointer_light)
                 .map_or(base, |pressed| blend_toward(base, pressed, press.amount));
             let corner = px(radius).min(face.size.width.min(face.size.height) / 2.);
-            window.paint_quad(quad(
-                face,
-                Corners::all(corner),
-                base,
-                px(0.),
-                transparent_black(),
-                BorderStyle::Solid,
-            ));
+            if high_contrast || solid_fallback || base.a <= 0. {
+                window.paint_quad(quad(
+                    face,
+                    Corners::all(corner),
+                    base,
+                    px(0.),
+                    transparent_black(),
+                    BorderStyle::Solid,
+                ));
+            } else {
+                let top = sea_glass_fill(base, 0.0, &material);
+                let bottom = sea_glass_fill(base, 1.0, &material);
+                window.paint_quad(
+                    gpui::fill(face, vertical_gradient(bottom, top)).corner_radii(corner),
+                );
+                let geometry = f32::from(face.size.width).min(f32::from(face.size.height));
+                let shadows = crate::theme::pebble::soft_edge_shadows(top, &material, geometry);
+                window.paint_inset_shadows(face, Corners::all(corner), &shadows);
+            }
             if !high_contrast && droplet.is_some() {
                 let color = droplet.map_or(glint, |style| {
                     blend_toward(style.sheen, style.glint, amount)
@@ -2499,29 +2580,31 @@ fn paint_liquid_fill(
     }
 }
 
+/// Theme-aware recessed sea-glass track fill and inset edge absorption.
+fn sea_glass_track(tokens: &Tokens, geometry: f32) -> (Rgba, Rgba, Vec<BoxShadow>) {
+    let base = to_rgba(tokens.controls.slider.off);
+    let plain = tokens.preferences().high_contrast || tokens.uses_solid_fallbacks();
+    if plain {
+        return (base, base, Vec::new());
+    }
+    let material = tokens.sea_glass;
+    let top = sea_glass_fill(base, 0.0, &material);
+    let bottom = sea_glass_fill(base, 1.0, &material);
+    let shadows = crate::theme::pebble::soft_edge_shadows(top, &material, geometry);
+    (top, bottom, shadows)
+}
+
 /// The slider and OSD share the same recessed liquid track.
 fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
     let target = fraction.unwrap_or(0.).clamp(0., 1.);
-    let Slider {
-        track, off, shadow, ..
-    } = tokens.controls.slider;
+    let Slider { track, shadow, .. } = tokens.controls.slider;
     let track_h = track.max(12.);
     let prefs = tokens.preferences();
     let high_contrast = prefs.high_contrast;
     let reduced_motion = prefs.reduced_motion;
     let accent = to_rgba(tokens.accent);
-    let track_bg = if high_contrast {
-        to_rgba(off)
-    } else {
-        rgba(0x1a242c14)
-    };
-    let track_inset = BoxShadow {
-        color: rgba(0x14263429).into(),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(3.),
-        spread_radius: px(0.),
-        inset: true,
-    };
+    let plain_track = high_contrast || tokens.uses_solid_fallbacks();
+    let (track_top, track_bottom, track_shadows) = sea_glass_track(tokens, track_h);
     let liquid = canvas(
         move |_, window, _| {
             window.with_global_id("liquid-spring".into(), |id, window| {
@@ -2541,9 +2624,14 @@ fn level_body(id: SharedString, fraction: Option<f32>, tokens: &Tokens) -> Div {
         move |bounds, visual, window, _| {
             let corner = px(track_h * 0.5);
             let corners = Corners::all(corner);
-            window.paint_quad(gpui::fill(bounds, track_bg).corner_radii(corner));
-            if !high_contrast {
-                window.paint_inset_shadows(bounds, corners, &[track_inset]);
+            if plain_track {
+                window.paint_quad(gpui::fill(bounds, track_top).corner_radii(corner));
+            } else {
+                window.paint_quad(
+                    gpui::fill(bounds, vertical_gradient(track_bottom, track_top))
+                        .corner_radii(corner),
+                );
+                window.paint_inset_shadows(bounds, corners, &track_shadows);
             }
             if visual.fraction > 0. {
                 paint_liquid_fill(
@@ -2587,18 +2675,8 @@ pub(crate) fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> State
     let high_contrast = prefs.high_contrast;
     let reduced_motion = prefs.reduced_motion;
     let accent = to_rgba(tokens.accent);
-    let track_bg = if high_contrast {
-        to_rgba(tokens.controls.slider.off)
-    } else {
-        rgba(0x1a242c14)
-    };
-    let track_inset = BoxShadow {
-        color: rgba(0x14263429).into(),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(3.),
-        spread_radius: px(0.),
-        inset: true,
-    };
+    let plain_track = high_contrast || tokens.uses_solid_fallbacks();
+    let (track_top, track_bottom, track_shadows) = sea_glass_track(tokens, track_h);
     let bar = canvas(
         move |_, window, _| {
             window.with_global_id("tide-loading".into(), |id, window| {
@@ -2615,9 +2693,14 @@ pub(crate) fn loading_bar(id: impl Into<SharedString>, tokens: &Tokens) -> State
         move |bounds, elapsed, window, _| {
             let corner = px(track_h * 0.5);
             let corners = Corners::all(corner);
-            window.paint_quad(gpui::fill(bounds, track_bg).corner_radii(corner));
-            if !high_contrast {
-                window.paint_inset_shadows(bounds, corners, &[track_inset]);
+            if plain_track {
+                window.paint_quad(gpui::fill(bounds, track_top).corner_radii(corner));
+            } else {
+                window.paint_quad(
+                    gpui::fill(bounds, vertical_gradient(track_bottom, track_top))
+                        .corner_radii(corner),
+                );
+                window.paint_inset_shadows(bounds, corners, &track_shadows);
             }
             let (width_frac, visual) = if reduced_motion || high_contrast {
                 (

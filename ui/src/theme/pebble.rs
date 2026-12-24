@@ -257,6 +257,9 @@ impl Face {
         }
         window.paint_drop_shadows(bounds, corner, &shadows);
         let has_fill = self.top.a > 0. || self.bottom.a > 0.;
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        let geometry = w.min(h);
         if has_fill {
             let fill = linear_gradient(
                 180.,
@@ -264,16 +267,25 @@ impl Face {
                 linear_color_stop(fade(self.bottom), 1.),
             );
             window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            shadows.extend(soft_edge_shadows(fade(self.top), &self.material, w.min(h)));
+            shadows.extend(soft_edge_shadows(fade(self.top), &self.material, geometry));
+        } else if self.material.edge_absorption > 0. && self.material.rim_thickness > 0. {
+            // Keep the center optically clear while a faint absorbed rim still
+            // reveals the tumbled-glass edge on hover and press.
+            let edge_base = Rgba {
+                a: self.material.edge_absorption.clamp(0.0, 1.0),
+                ..rgb(0xffffff)
+            };
+            let mut edge_shadows = soft_edge_shadows(edge_base, &self.material, geometry);
+            for shadow in &mut edge_shadows {
+                shadow.color.a *= opacity;
+            }
+            shadows.extend(edge_shadows);
         }
         window.paint_inset_shadows(bounds, corner, &shadows);
         if self.highlight > 0. {
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            let highlight =
-                self.highlight * (self.material.backlight_intensity / 0.25).clamp(0.0, 4.0);
+            let highlight = self.highlight
+                * (soft_light_alpha(&self.material) / soft_light_alpha(&SeaGlassMaterial::light()))
+                    .clamp(0.0, 4.0);
             paint_soft_light(
                 window,
                 bounds,
@@ -642,6 +654,30 @@ mod tests {
         assert!(edge.r < selected.top.r);
         assert!(edge.g < selected.top.g);
         assert!(edge.b < selected.top.b);
+        Ok(())
+    }
+
+    #[test]
+    fn test_pebble_soft_edge_shadows_follow_material()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let light_material = SeaGlassMaterial::light();
+        let dark_material = SeaGlassMaterial::dark();
+        let clear = |material: &SeaGlassMaterial| Rgba {
+            a: material.edge_absorption,
+            ..rgb(0xffffff)
+        };
+        let light = soft_edge_shadows(clear(&light_material), &light_material, 32.);
+        let dark = soft_edge_shadows(clear(&dark_material), &dark_material, 32.);
+        assert_eq!(light.len(), 2);
+        assert!(light.iter().all(|shadow| shadow.inset));
+        assert!(dark[0].color.a > light[0].color.a);
+        let thick_material = SeaGlassMaterial {
+            rim_thickness: 0.30,
+            ..light_material
+        };
+        let thick = soft_edge_shadows(clear(&thick_material), &thick_material, 32.);
+        assert!(thick[0].blur_radius > light[0].blur_radius);
+        assert!(thick[1].spread_radius > light[1].spread_radius);
         Ok(())
     }
 }
