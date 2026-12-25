@@ -1,4 +1,8 @@
 //! Slider and ranged-slider widgets.
+//!
+//! The fluid slider is the only control with gentle liquid bounce. It also
+//! stops mouse-down and click propagation so a slider inside a clickable Well
+//! never opens the Well's detail view while dragging.
 use crate::theme::{Tokens, controls};
 use gpui::{App, Div, SharedString, Stateful, Window};
 

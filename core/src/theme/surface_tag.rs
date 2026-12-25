@@ -3,6 +3,16 @@
 //! Apps attach a tag to a surface or menu instead of hand-rolling blur and
 //! frosting per widget. The compositor consumes the tag to apply matching
 //! backdrop effects centrally.
+//!
+//! ## Optical stacking contract
+//!
+//! Meniscus stacks pebbles on top of pebbles: translucent panels, pebbles
+//! (including circular and capsule buttons), and raised wells can all overlap
+//! in one surface. Regions are submitted bottom-to-top in paint order. An rcomp
+//! `meniscus_material_manager_v1` server must compound blur and absorption
+//! bottom-to-top across overlapping regions, so stacked sea-glass looks
+//! optically thicker instead of see-through glass-on-glass. Clients draw one
+//! tint per layer and never pre-multiply the stack.
 use super::Preferences;
 
 /// What the host knows about the compositor's blur capability.
@@ -110,6 +120,11 @@ impl SurfaceTag {
 /// compositor decides whether to blur, refract, light or ignore the region,
 /// and can batch all regions on an output into one pass. Coordinates are
 /// surface-local logical pixels.
+///
+/// Regions are ordered bottom-to-top in paint order. Overlapping regions from
+/// panels, pebbles and wells stack: `meniscus_material_manager_v1` servers
+/// compound their blur and absorption bottom-to-top so the combined glass
+/// reads as optically thicker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceRegion {
     pub x: f32,

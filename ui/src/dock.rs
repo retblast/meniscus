@@ -176,12 +176,13 @@ impl DockTile {
                 )
             })
             .into_any_element();
+        let active = self.active;
         let tile = pebble::control_with_face(
             self.id.clone(),
             self.label.clone(),
             content,
-            Some(running),
-            Some(self.active),
+            None,
+            Some(active),
             true,
             pebble::Style::default(),
             Role::Button,
@@ -189,6 +190,7 @@ impl DockTile {
             gpui::px(0.),
             tokens,
         )
+        .aria_selected(active)
         .size(gpui::px(TILE_WIDTH));
         tile.when_some(self.on_click, |tile, handler| {
             tile.on_click(move |event, window, cx| handler(event, window, cx))

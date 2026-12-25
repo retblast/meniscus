@@ -106,10 +106,10 @@ pub struct Spring {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct PopoverMotion {
-    /// The full open, 370 ms. A partial open takes its share.
+    /// The full open, 260 ms. A partial open takes its share.
     pub open: Duration,
 
-    /// The full close, 360 ms, eased with [`Motion::ease_in_out`].
+    /// The full close, 150 ms, eased with [`Motion::ease_in_out`].
     pub close: Duration,
 
     /// The seed circle the popover grows from, 24 px. §6.3 study 3
@@ -119,10 +119,10 @@ pub struct PopoverMotion {
     pub trigger_spring: Spring,
 
     /// The blob a page inside a popover emerges as: its control's focused
-    /// fill at 35%, thinning out as the page settles. *(new, rshell)*
+    /// fill at 24%, thinning out as the page settles. *(new, rshell)*
     pub page_blob_opacity: Opacity,
 
-    /// The share of a page's emerge by which its content has faded in, 0.85.
+    /// The share of a page's emerge by which its content has faded in, 0.65.
     /// *(new, rshell)*
     pub page_fade_end: f32,
 }
@@ -203,15 +203,15 @@ impl Default for Motion {
             },
             press_light_peak: Opacity::from_percent(58),
             popover: PopoverMotion {
-                open: Duration::from_millis(370),
-                close: Duration::from_millis(360),
+                open: Duration::from_millis(260),
+                close: Duration::from_millis(150),
                 seed: 24.,
                 trigger_spring: Spring {
                     omega: 0.,
                     damping: 40.,
                 },
-                page_blob_opacity: Opacity::from_percent(35),
-                page_fade_end: 0.85,
+                page_blob_opacity: Opacity::from_percent(24),
+                page_fade_end: 0.65,
             },
             drag: DragMotion {
                 slide: Duration::from_millis(180),

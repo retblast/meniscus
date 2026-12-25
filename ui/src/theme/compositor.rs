@@ -10,6 +10,14 @@
 //! layer split is enabled, otherwise the base surface. Use [`overlay_layer`]
 //! to route glass and pebble chrome to the overlay; it paints the same
 //! subtree on the base layer when the split is disabled.
+//!
+//! ## Optical stacking
+//!
+//! Meniscus records panels, pebbles and wells in paint order, bottom-to-top.
+//! Overlapping translucent sea-glass regions are intentional; rcomp's
+//! `meniscus_material_manager_v1` implementation must compound blur and
+//! absorption bottom-to-top across every overlapping region so stacked glass
+//! reads as optically thicker rather than see-through glass-on-glass.
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -67,7 +75,9 @@ fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
 /// Components call this through [`record_bounds`] or [`surface_hint`]. The
 /// collector deduplicates in paint order, applies preference and capability
 /// fallback, and submits one region list to the window's active effect layer
-/// after the frame. Repeated identical regions are ignored.
+/// after the frame. Repeated identical regions are ignored; overlapping
+/// distinct regions stay in bottom-to-top paint order so the compositor can
+/// compound their blur and absorption.
 pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Preferences) {
     let effective = region.tag.effective(preferences);
     let converted = if effective.wants_blur() {
@@ -161,8 +171,9 @@ pub fn region(region: SurfaceRegion, surface: [f32; 2]) -> Option<CompositorRegi
 ///
 /// Applies [`SurfaceTag::effective`] so reduced transparency, high contrast
 /// and power saver disable blur and refraction. Regions whose effective tag
-/// does not request compositor blur are skipped. Order is preserved and at
-/// most [`MAX_REGIONS`] entries are returned.
+/// does not request compositor blur are skipped. Bottom-to-top paint order is
+/// preserved so overlapping panel, pebble and well regions compound blur and
+/// absorption in the compositor. At most [`MAX_REGIONS`] entries are returned.
 pub fn regions(
     surface_regions: &[SurfaceRegion],
     surface: [f32; 2],
@@ -390,6 +401,25 @@ mod tests {
         ] {
             assert_eq!(compositor_tag(tag).as_str(), wire);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_preserves_overlapping_stack_order_bottom_to_top() -> Result<()> {
+        let normal = supported();
+        let input = [
+            SurfaceRegion::new(0., 0., 320., 180., 16., SurfaceTag::Frost),
+            SurfaceRegion::new(12., 20., 180., 56., 10., SurfaceTag::Frost),
+            SurfaceRegion::pebble(20., 28., 32., 32., SurfaceTag::Frost),
+        ];
+        let converted = regions(&input, [400., 240.], normal);
+        assert_eq!(converted.len(), 3);
+        assert_eq!(converted[0].x, 0.);
+        assert_eq!(converted[1].x, 12.);
+        assert_eq!(converted[2].x, 20.);
+        assert_eq!(converted[0].width, 320.);
+        assert_eq!(converted[1].width, 180.);
+        assert_eq!(converted[2].width, 32.);
         Ok(())
     }
 

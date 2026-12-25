@@ -434,26 +434,39 @@ pub fn tab_item_styled(
         .px(padding_x)
         .when(style.fill_width, |tab| tab.w_full())
         .when(selected, |tab| {
-            tab.bg(selected_bg)
-                .text_color(selected_ink)
+            tab.text_color(selected_ink)
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(!prefs.high_contrast, |tab| tab.shadow(vec![bevel_shadow]))
+                .hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK))
+                .child(tab_face_layer(
+                    radius,
+                    true,
+                    true,
+                    Some(selected_bg),
+                    Some(hover_bg),
+                    None,
+                ))
         })
         .when(!selected, |tab| {
+            let face = (style.inactive_face.alpha > 0).then_some(inactive_face);
+            let edge = (style.inactive_face.alpha > 0).then_some(inactive_edge);
             tab.text_color(inactive_ink)
-                .when(style.inactive_face.alpha > 0, |tab| {
-                    tab.bg(inactive_face)
-                        .border_t_1()
-                        .border_l_1()
-                        .border_r_1()
-                        .border_color(inactive_edge)
+                .hover(move |style| {
+                    style
+                        .text_color(selected_ink)
+                        .text_bg(crate::theme::pebble::HOVER_MARK)
                 })
+                .child(tab_face_layer(
+                    radius,
+                    true,
+                    true,
+                    face,
+                    Some(hover_bg),
+                    edge,
+                ))
         })
         .focusable()
         .tab_index(0)
-        .when(!selected, |tab| {
-            tab.hover(move |style| style.bg(hover_bg).text_color(selected_ink))
-        })
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         })
@@ -615,7 +628,6 @@ pub fn tab_folder_styled(
             .mix(tokens.accent, 0.06)
             .mix(Color::white(), 0.05),
     );
-    let active_pane_hover_bg = hover_bg;
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -777,26 +789,26 @@ pub fn tab_folder_styled(
                 .when(selected, |tab| {
                     tab.text_color(selected_ink)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .hover(move |style| {
-                            style.bg(hover_bg).text_bg(crate::theme::pebble::HOVER_MARK)
-                        })
+                        .hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK))
                 })
                 .when(!selected, |tab| {
                     tab.text_color(inactive_ink)
-                        .bg(inactive_face)
-                        .border_t_1()
-                        .border_l_1()
-                        .border_r_1()
-                        .border_color(inactive_edge)
                         .when(!prefs.high_contrast, |tab| {
                             tab.shadow(vec![tuck_shadow.clone()])
                         })
                         .hover(move |style| {
                             style
-                                .bg(inactive_hover_bg)
                                 .text_color(selected_ink)
                                 .text_bg(crate::theme::pebble::HOVER_MARK)
                         })
+                        .child(tab_face_layer(
+                            ear_radius,
+                            true,
+                            true,
+                            Some(inactive_face),
+                            Some(inactive_hover_bg),
+                            Some(inactive_edge),
+                        ))
                 })
                 .capture_any_mouse_down(|_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -914,26 +926,23 @@ pub fn tab_folder_styled(
                     }
                 });
         }
-        if selected {
-            group = group.hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK));
-        } else {
-            group = group.hover(move |style| {
-                style
-                    .bg(inactive_hover_bg)
-                    .text_bg(crate::theme::pebble::HOVER_MARK)
-            });
-        }
         if !selected {
             group = group
-                .bg(inactive_face)
-                .border_t_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(inactive_edge)
+                .hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK))
                 .when(!prefs.high_contrast, |group| {
                     group.shadow(vec![tuck_shadow.clone()])
-                });
+                })
+                .child(tab_face_layer(
+                    ear_radius,
+                    true,
+                    true,
+                    Some(inactive_face),
+                    Some(inactive_hover_bg),
+                    Some(inactive_edge),
+                ));
         }
+        let has_close_group =
+            entry_on_close.is_some() && close_reveal.is_some_and(|width| width > 0.5);
         let selected_sibling_bg = to_rgba(style.selected_face.mix(inactive_face_color, 0.45));
         let mut pane_elements: Vec<AnyElement> = Vec::with_capacity(pane_count * 2);
         for (pane_index, pane) in panes.into_iter().enumerate() {
@@ -1063,21 +1072,14 @@ pub fn tab_folder_styled(
                 .when(pane_selected, |button| {
                     button
                         .font_weight(FontWeight::SEMIBOLD)
-                        .hover(move |style| {
-                            style
-                                .bg(active_pane_hover_bg)
-                                .text_bg(crate::theme::pebble::HOVER_MARK)
-                        })
+                        .hover(move |style| style.text_bg(crate::theme::pebble::HOVER_MARK))
                 })
                 .when(!pane_selected, |button| {
-                    button
-                        .when(selected, |button| button.bg(selected_sibling_bg))
-                        .hover(move |style| {
-                            style
-                                .bg(inactive_hover_bg)
-                                .text_color(selected_ink)
-                                .text_bg(crate::theme::pebble::HOVER_MARK)
-                        })
+                    button.hover(move |style| {
+                        style
+                            .text_color(selected_ink)
+                            .text_bg(crate::theme::pebble::HOVER_MARK)
+                    })
                 })
                 .focusable()
                 .tab_index(0)
@@ -1085,6 +1087,14 @@ pub fn tab_folder_styled(
                     cx.default_global::<ButtonLightFocus>().control_down = false;
                 })
                 .on_click(pane.on_select)
+                .child(tab_face_layer(
+                    ear_radius,
+                    pane_index == 0,
+                    pane_index + 1 == pane_count && !has_close_group,
+                    (selected && !pane_selected).then_some(selected_sibling_bg),
+                    (!pane_selected).then_some(inactive_hover_bg),
+                    None,
+                ))
                 .child(pane_content);
             if pane_selected {
                 pane_button = pane_button.child(hover_probe(active_ear_hover.clone()));
@@ -1392,13 +1402,24 @@ fn hover_probe(flag: Rc<Cell<bool>>) -> impl IntoElement {
     .inset_0()
 }
 
-fn ear_fillet_polygons(
+struct EarShape {
+    el: f32,
+    er: f32,
+    et: f32,
+    left_gap: f32,
+    right_gap: f32,
+    r_fl: f32,
+    r_fr: f32,
+    r_ear: f32,
+}
+
+fn ear_shape(
     panel: Bounds<Pixels>,
     ear: Bounds<Pixels>,
+    ear_radius: f32,
     panel_radius: f32,
     foot_radius: f32,
-) -> [Option<Vec<[f32; 2]>>; 2] {
-    const STEPS: usize = 6;
+) -> EarShape {
     let pl = f32::from(panel.left());
     let pt = f32::from(panel.top());
     let pr = f32::from(panel.right());
@@ -1409,6 +1430,7 @@ fn ear_fillet_polygons(
     let el = f32::from(ear.left()).clamp(pl, pr);
     let er = f32::from(ear.right()).clamp(el, pr);
     let et = f32::from(ear.top()).min(pt);
+    let ew = (er - el).max(0.);
     let eh = (pt - et).max(0.);
     let left_gap = (el - pl).max(0.);
     let right_gap = (pr - er).max(0.);
@@ -1430,17 +1452,158 @@ fn ear_fillet_polygons(
             .min(eh / 2.)
             .min(pr_clamped)
     };
-    let left = (r_fl > 0.).then(|| {
-        let mut pts = vec![[el, pt], [el, pt - r_fl]];
-        push_arc(&mut pts, el - r_fl, pt - r_fl, r_fl, 0., FRAC_PI_2, STEPS);
-        pts
-    });
-    let right = (r_fr > 0.).then(|| {
-        let mut pts = vec![[er, pt], [er, pt - r_fr]];
-        push_arc(&mut pts, er + r_fr, pt - r_fr, r_fr, PI, FRAC_PI_2, STEPS);
-        pts
-    });
-    [left, right]
+    let r_ear = ear_radius
+        .max(0.)
+        .min(ew / 2.)
+        .min((eh - r_fl.max(r_fr)).max(0.));
+    EarShape {
+        el,
+        er,
+        et,
+        left_gap,
+        right_gap,
+        r_fl,
+        r_fr,
+        r_ear,
+    }
+}
+
+fn ear_hover_polygon(
+    panel: Bounds<Pixels>,
+    ear: Bounds<Pixels>,
+    ear_radius: f32,
+    panel_radius: f32,
+    foot_radius: f32,
+) -> Vec<[f32; 2]> {
+    const STEPS: usize = 6;
+    let shape = ear_shape(panel, ear, ear_radius, panel_radius, foot_radius);
+    let pt = f32::from(panel.top());
+    let mut pts = Vec::with_capacity(48);
+    if shape.r_fl > 0. {
+        push_arc(
+            &mut pts,
+            shape.el - shape.r_fl,
+            pt - shape.r_fl,
+            shape.r_fl,
+            FRAC_PI_2,
+            0.,
+            STEPS,
+        );
+    } else {
+        pts.push([shape.el, pt]);
+    }
+    push_arc(
+        &mut pts,
+        shape.el + shape.r_ear,
+        shape.et + shape.r_ear,
+        shape.r_ear,
+        PI,
+        1.5 * PI,
+        STEPS,
+    );
+    push_arc(
+        &mut pts,
+        shape.er - shape.r_ear,
+        shape.et + shape.r_ear,
+        shape.r_ear,
+        -FRAC_PI_2,
+        0.,
+        STEPS,
+    );
+    if shape.r_fr > 0. {
+        push_arc(
+            &mut pts,
+            shape.er + shape.r_fr,
+            pt - shape.r_fr,
+            shape.r_fr,
+            PI,
+            FRAC_PI_2,
+            STEPS,
+        );
+    } else {
+        pts.push([shape.er, pt]);
+    }
+    pts
+}
+
+fn rounded_top_points(width: f32, height: f32, top_left: f32, top_right: f32) -> Vec<[f32; 2]> {
+    const STEPS: usize = 6;
+    let w = width.max(0.);
+    let h = height.max(0.);
+    let limit = (w / 2.).min(h / 2.);
+    let tl = top_left.max(0.).min(limit);
+    let tr = top_right.max(0.).min(limit);
+    let mut pts = Vec::with_capacity((STEPS + 1) * 2 + 2);
+    push_arc(&mut pts, tl, tl, tl, PI, 1.5 * PI, STEPS);
+    push_arc(&mut pts, w - tr, tr, tr, -FRAC_PI_2, 0., STEPS);
+    pts.push([w, h]);
+    pts.push([0., h]);
+    pts
+}
+
+fn paint_tab_polygon(
+    window: &mut Window,
+    origin: gpui::Point<Pixels>,
+    points: &[[f32; 2]],
+    color: Rgba,
+    stroke: bool,
+) {
+    let mut pts: Vec<_> = points
+        .iter()
+        .map(|&[x, y]| origin + point(px(x), px(y)))
+        .collect();
+    let mut path = if stroke {
+        // Rotate so the open stroke runs bottom-left -> top-left -> top -> top-right -> bottom-right,
+        // leaving the bottom edge open where the inactive tab meets the panel.
+        if !pts.is_empty() {
+            pts.rotate_right(1);
+        }
+        PathBuilder::stroke(px(1.))
+    } else {
+        PathBuilder::fill()
+    };
+    path.add_polygon(&pts, !stroke);
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn tab_face_layer(
+    radius: f32,
+    round_left: bool,
+    round_right: bool,
+    face: Option<Rgba>,
+    hover: Option<Rgba>,
+    edge: Option<Rgba>,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            if width <= 0. || height <= 0. {
+                return;
+            }
+            let limit = radius.max(0.).min(width / 2.).min(height / 2.);
+            let left = if round_left { limit } else { 0. };
+            let right = if round_right { limit } else { 0. };
+            let points = rounded_top_points(width, height, left, right);
+            let mark = window.text_style().background_color;
+            let hovered =
+                mark == Some(crate::theme::pebble::HOVER_MARK) || mark == Some(FOCUS_MARK);
+            let fill = if hovered { hover.or(face) } else { face };
+            if let Some(fill) = fill {
+                paint_tab_polygon(window, bounds.origin, &points, fill, false);
+            }
+            if let Some(edge) = edge {
+                let inset = meniscus_core::theme::depth::inset(&points, 0.5);
+                paint_tab_polygon(window, bounds.origin, &inset, edge, true);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 struct FolderTabsElement {
@@ -1901,6 +2064,23 @@ impl Element for FolderTabsElement {
                 self.high_contrast,
             );
 
+            if self.active_ear_hover.get()
+                && let Some(ear) = ear_bounds
+            {
+                let points = ear_hover_polygon(
+                    panel_bounds,
+                    ear,
+                    self.ear_radius,
+                    self.panel_radius,
+                    self.foot_radius,
+                );
+                let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
+                let mut path = PathBuilder::fill();
+                path.add_polygon(&pts, true);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, self.active_hover_fill);
+                }
+            }
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
                 if let Some(clip) = active_tab_clip {
                     window.with_content_mask(Some(clip), |window| {
@@ -1908,22 +2088,6 @@ impl Element for FolderTabsElement {
                     });
                 } else {
                     active_tab.paint(window, cx);
-                }
-            }
-            if self.active_ear_hover.get()
-                && let Some(ear) = ear_bounds
-            {
-                for points in
-                    ear_fillet_polygons(panel_bounds, ear, self.panel_radius, self.foot_radius)
-                        .into_iter()
-                        .flatten()
-                {
-                    let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
-                    let mut path = PathBuilder::fill();
-                    path.add_polygon(&pts, true);
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, self.active_hover_fill);
-                    }
                 }
             }
             self.panel.paint(window, cx);
@@ -2124,46 +2288,17 @@ pub(super) fn folder_outline(
         return pts;
     };
 
-    let el = f32::from(ear.left()).clamp(pl, pr);
-    let er = f32::from(ear.right()).clamp(el, pr);
-    let et = f32::from(ear.top()).min(pt);
-    let ew = (er - el).max(0.);
-    let eh = (pt - et).max(0.);
-
-    let left_gap = (el - pl).max(0.);
-    let right_gap = (pr - er).max(0.);
-    let r_fl = if left_gap <= 1. {
+    let shape = ear_shape(panel, ear, ear_radius, panel_radius, foot_radius);
+    let r_tl = if shape.left_gap <= 1. {
         0.
     } else {
-        foot_radius
-            .max(0.)
-            .min(left_gap / 2.)
-            .min(eh / 2.)
-            .min(pr_clamped)
+        pr_clamped.min((shape.left_gap - shape.r_fl).max(0.))
     };
-    let r_fr = if right_gap <= 1. {
+    let r_tr = if shape.right_gap <= 1. {
         0.
     } else {
-        foot_radius
-            .max(0.)
-            .min(right_gap / 2.)
-            .min(eh / 2.)
-            .min(pr_clamped)
+        pr_clamped.min((shape.right_gap - shape.r_fr).max(0.))
     };
-    let r_tl = if left_gap <= 1. {
-        0.
-    } else {
-        pr_clamped.min((left_gap - r_fl).max(0.))
-    };
-    let r_tr = if right_gap <= 1. {
-        0.
-    } else {
-        pr_clamped.min((right_gap - r_fr).max(0.))
-    };
-    let r_ear = ear_radius
-        .max(0.)
-        .min(ew / 2.)
-        .min((eh - r_fl.max(r_fr)).max(0.));
 
     // Left panel top corner and concave fillet into ear left flank.
     if r_tl > 0. {
@@ -2171,33 +2306,57 @@ pub(super) fn folder_outline(
     } else {
         pts.push([pl, pt]);
     }
-    if r_fl > 0. {
-        push_arc(&mut pts, el - r_fl, pt - r_fl, r_fl, FRAC_PI_2, 0., STEPS);
-    } else if left_gap > 0. {
-        pts.push([el, pt]);
+    if shape.r_fl > 0. {
+        push_arc(
+            &mut pts,
+            shape.el - shape.r_fl,
+            pt - shape.r_fl,
+            shape.r_fl,
+            FRAC_PI_2,
+            0.,
+            STEPS,
+        );
+    } else if shape.left_gap > 0. {
+        pts.push([shape.el, pt]);
     }
 
     // Active tab ear top corners.
-    push_arc(&mut pts, el + r_ear, et + r_ear, r_ear, PI, 1.5 * PI, STEPS);
     push_arc(
         &mut pts,
-        er - r_ear,
-        et + r_ear,
-        r_ear,
+        shape.el + shape.r_ear,
+        shape.et + shape.r_ear,
+        shape.r_ear,
+        PI,
+        1.5 * PI,
+        STEPS,
+    );
+    push_arc(
+        &mut pts,
+        shape.er - shape.r_ear,
+        shape.et + shape.r_ear,
+        shape.r_ear,
         -FRAC_PI_2,
         0.,
         STEPS,
     );
 
     // Concave fillet from ear right flank onto panel top edge and top-right corner.
-    if r_fr > 0. {
-        push_arc(&mut pts, er + r_fr, pt - r_fr, r_fr, PI, FRAC_PI_2, STEPS);
-    } else if right_gap > 0. {
-        pts.push([er, pt]);
+    if shape.r_fr > 0. {
+        push_arc(
+            &mut pts,
+            shape.er + shape.r_fr,
+            pt - shape.r_fr,
+            shape.r_fr,
+            PI,
+            FRAC_PI_2,
+            STEPS,
+        );
+    } else if shape.right_gap > 0. {
+        pts.push([shape.er, pt]);
     }
     if r_tr > 0. {
         push_arc(&mut pts, pr - r_tr, pt + r_tr, r_tr, -FRAC_PI_2, 0., STEPS);
-    } else if right_gap > 0. {
+    } else if shape.right_gap > 0. {
         pts.push([pr, pt]);
     }
 
@@ -2460,6 +2619,46 @@ mod tests {
         assert_eq!(reveal.hovered_group().as_deref(), Some("group"));
         assert_eq!(reveal.hovered_pane().as_deref(), Some("build"));
         Ok(())
+    }
+
+    #[test]
+    fn test_tab_hover_polygons_use_clamped_rounded_corners() {
+        let points = rounded_top_points(80., 32., 10., 10.);
+        for [x, y] in &points {
+            assert!(x.is_finite() && y.is_finite());
+            assert!((0. ..=80.).contains(x), "x={x} outside tab width");
+            assert!((0. ..=32.).contains(y), "y={y} outside tab height");
+        }
+        let clamped = rounded_top_points(12., 8., 100., 0.);
+        for [x, y] in &clamped {
+            assert!((0. ..=12.).contains(x));
+            assert!((0. ..=8.).contains(y));
+        }
+        // A square corner keeps the exact corner point instead of rounding it.
+        assert!(clamped.iter().any(|&[x, y]| x == 12. && y == 0.));
+    }
+
+    #[test]
+    fn test_tab_active_ear_hover_polygon_stays_within_panel_and_ear() {
+        let panel = Bounds::new(point(px(0.), px(30.)), size(px(592.), px(120.)));
+        for ear in [
+            Bounds::new(point(px(0.), px(0.)), size(px(120.), px(30.))),
+            Bounds::new(point(px(140.), px(0.)), size(px(140.), px(30.))),
+            Bounds::new(point(px(472.), px(0.)), size(px(120.), px(30.))),
+            Bounds::new(point(px(8.), px(0.)), size(px(18.), px(30.))),
+        ] {
+            let pts = ear_hover_polygon(panel, ear, 10., 16., 6.);
+            assert!(!pts.is_empty());
+            let min_x = f32::from(panel.left());
+            let max_x = f32::from(panel.right());
+            let min_y = f32::from(ear.top());
+            let max_y = f32::from(panel.top());
+            for [x, y] in pts {
+                assert!(x.is_finite() && y.is_finite());
+                assert!((min_x..=max_x).contains(&x), "x={x} outside panel");
+                assert!((min_y..=max_y).contains(&y), "y={y} outside ear");
+            }
+        }
     }
 
     #[test]

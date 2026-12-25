@@ -281,6 +281,25 @@
 	padding: 8px 16px;
 }
 
+/* Pebble silhouettes: capsule (default), circle (1:1), rounded tile (radii.button), chip (radii.chip). */
+.mn-pebble.circle,
+.mn-pebble.circle > .face {
+	width: var(--mn-control-target, 30px);
+	height: var(--mn-control-target, 30px);
+	padding: 0;
+	border-radius: 999px;
+}
+
+.mn-pebble.rounded,
+.mn-pebble.rounded > .face {
+	border-radius: var(--mn-radius-button, 10px);
+}
+
+.mn-pebble.chip,
+.mn-pebble.chip > .face {
+	border-radius: var(--mn-radius-chip, 8px);
+}
+
 .mn-pebble:has(> .face) {
 	padding: 0;
 	border: 0;
@@ -472,6 +491,55 @@
 .mn-tone-graphite > .face {
 	background: radial-gradient(ellipse at center, rgba(52, 66, 76, 0.88) 0%, rgba(52, 66, 76, 0.68) 72%, rgba(52, 66, 76, 0.38) 100%);
 	color: #f2f6f9;
+}
+
+/* Flush status Widget: flat tinted stadium pill with circular Pebble + tabular metadata. */
+.mn-widget {
+	display: flex;
+	align-items: center;
+	gap: var(--mn-space-3, 8px);
+	min-height: var(--mn-control-target, 30px);
+	padding: 0 var(--mn-space-4, 10px) 0 3px;
+	border: 0;
+	border-radius: 999px;
+	background: rgba(35, 59, 76, 0.082);
+	box-shadow: none;
+	color: inherit;
+}
+
+.mn-widget > .mn-pebble {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	min-height: 0;
+	padding: 0;
+	border-radius: 50%;
+}
+
+.mn-widget .mn-widget-meta {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	color: var(--mn-ink-2);
+}
+
+/* Raised sea-glass Well: Rounded-Rect Pebble holding a quiet header + fluid slider. */
+.mn-well {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	border-radius: var(--mn-radius-button, 10px);
+	padding: 7px 10px 7px;
+	border: 0;
+	background: rgba(237, 245, 251, 0.175);
+	box-shadow:
+		0 2px 6px rgba(24, 42, 56, 0.10),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 /* Selectable row/list item. Use along with the shared focus and press states. */

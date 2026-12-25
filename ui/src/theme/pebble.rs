@@ -6,9 +6,7 @@ use super::controls::{
     projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
-use super::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_veil_for, soft_light_alpha, soft_light_reach,
-};
+use super::optics::{sea_glass_edge, sea_glass_fill, soft_light_alpha, soft_light_reach};
 use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
@@ -24,18 +22,59 @@ pub(crate) const HOVER_MARK: Hsla = Hsla {
     a: 0.,
 };
 
-/// Custom fill and text colour for a pebble button.
+/// The silhouette of a pebble control.
 ///
-/// All buttons use the same pebble interaction, shape, focus ring and
-/// projective press physics. A style only changes the resting fill and ink;
+/// The shape only changes the geometry. Every shape uses the same sea-glass
+/// face, pointer light, focus ring and projective press physics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// A capsule pill for single-line text, radius half the target height.
+    #[default]
+    Capsule,
+
+    /// A 1:1 circle for single-element actions such as workspace numbers,
+    /// play/pause and tray icons.
+    Circle,
+
+    /// A rounded rectangle for multi-line and tall tiles at `radii.button`.
+    Rounded,
+
+    /// A compact rounded rectangle at `radii.chip`. Retained for compatibility;
+    /// prefer `Circle` for 1:1 actions or `Rounded` for tiles.
+    Chip,
+}
+
+impl Shape {
+    /// The corner radius in logical pixels for this shape.
+    pub fn radius(self, tokens: &Tokens) -> f32 {
+        match self {
+            Self::Capsule | Self::Circle => tokens.controls.target / 2.,
+            Self::Rounded => tokens.radii.button,
+            Self::Chip => tokens.radii.chip,
+        }
+    }
+
+    /// The fixed 1:1 side length for `Circle`; other shapes size by content.
+    pub(crate) fn box_size(self, tokens: &Tokens) -> Option<f32> {
+        (self == Self::Circle).then_some(tokens.controls.target)
+    }
+}
+
+/// Custom fill, ink and shape for a pebble button.
+///
+/// All buttons use the same pebble interaction, focus ring and projective
+/// press physics. A style only changes the resting fill, ink and silhouette;
 /// hover, press and selection still use the shared pebble light and depth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
-    /// Opaque or translucent pill fill. `None` leaves the button optically clear.
+    /// Opaque or translucent fill. `None` leaves the button optically clear.
     pub fill: Option<Color>,
 
     /// Text and icon ink. `None` inherits the surrounding ink.
     pub ink: Option<Color>,
+
+    /// The silhouette used for the face, focus ring and press area.
+    pub shape: Shape,
 }
 
 impl Style {
@@ -44,6 +83,7 @@ impl Style {
         Self {
             fill: Some(fill),
             ink: Some(ink),
+            ..Self::default()
         }
     }
 
@@ -57,6 +97,27 @@ impl Style {
     pub fn with_ink(mut self, ink: Color) -> Self {
         self.ink = Some(ink);
         self
+    }
+
+    /// Set the control silhouette.
+    pub fn with_shape(mut self, shape: Shape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// A clear Rounded-Rect Pebble for multi-line tiles.
+    pub fn rounded() -> Self {
+        Self::default().with_shape(Shape::Rounded)
+    }
+
+    /// A clear 1:1 Circle Pebble for single-element actions.
+    pub fn circle() -> Self {
+        Self::default().with_shape(Shape::Circle)
+    }
+
+    /// A clear Capsule Pebble for single-line text.
+    pub fn capsule() -> Self {
+        Self::default().with_shape(Shape::Capsule)
     }
 }
 
@@ -137,63 +198,15 @@ pub(crate) fn paint_fill_texture(
     material: &SeaGlassMaterial,
     solid_fallback: bool,
 ) {
-    let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    let (top, bottom) = if solid_fallback {
-        (fill, fill)
-    } else {
-        (
-            sea_glass_fill(fill, 0., material),
-            sea_glass_fill(fill, 1., material),
-        )
-    };
-    let gradient = linear_gradient(
-        180.,
-        linear_color_stop(top, 0.),
-        linear_color_stop(bottom, 1.),
-    );
-    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
-    if solid_fallback {
-        return;
-    }
-    let w = f32::from(bounds.size.width);
-    let h = f32::from(bounds.size.height);
-    if w <= 0. || h <= 0. {
-        return;
-    }
-    let geometry = w.min(h);
-    window.paint_inset_shadows(
+    super::materials::paint_sea_glass_texture(
+        window,
         bounds,
-        Corners::all(corner),
-        &soft_edge_shadows(top, material, geometry),
+        radius,
+        fill,
+        light,
+        material,
+        solid_fallback,
     );
-    let veil = sea_glass_veil_for(fill, material);
-    if veil > 0. {
-        paint_soft_light(
-            window,
-            bounds,
-            f32::from(corner),
-            [0.5, 0.4],
-            [w * 0.72, h * 0.85],
-            Rgba {
-                a: veil,
-                ..rgb(0xffffff)
-            },
-        );
-    }
-    let highlight = soft_light_alpha(material);
-    if highlight > 0. {
-        paint_soft_light(
-            window,
-            bounds,
-            f32::from(corner),
-            light,
-            soft_light_reach(material, w, h),
-            Rgba {
-                a: highlight,
-                ..rgb(0xffffff)
-            },
-        );
-    }
 }
 
 /// Paint a bright sea-glass bead for a knob or thumb. Keeps a high-opacity
@@ -315,7 +328,8 @@ impl Face {
         radius: f32,
         window: &mut Window,
     ) {
-        let corner = Corners::all(px(radius));
+        let corner_px = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+        let corner = Corners::all(corner_px);
         let fade = |c: Rgba| Rgba {
             a: c.a * opacity,
             ..c
@@ -335,7 +349,7 @@ impl Face {
                 linear_color_stop(fade(self.top), 0.),
                 linear_color_stop(fade(self.bottom), 1.),
             );
-            window.paint_quad(gpui::fill(bounds, fill).corner_radii(px(radius)));
+            window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner_px));
             shadows.extend(soft_edge_shadows(fade(self.top), &self.material, geometry));
         } else if self.material.edge_absorption > 0. && self.material.rim_thickness > 0. {
             // Keep the center optically clear while a faint absorbed rim still
@@ -440,7 +454,12 @@ pub(crate) fn button_with_role(
     tokens: &Tokens,
     activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let radius = tokens.controls.target / 2.;
+    let radius = style.shape.radius(tokens);
+    let padding = match style.shape {
+        Shape::Circle => px(0.),
+        Shape::Chip => px(tokens.spacing.scale[3]),
+        Shape::Capsule | Shape::Rounded => px(tokens.spacing.scale[5]),
+    };
     let control = control_with_face(
         id,
         label,
@@ -451,7 +470,7 @@ pub(crate) fn button_with_role(
         style,
         role,
         radius,
-        px(tokens.spacing.scale[5]),
+        padding,
         tokens,
     );
     if enabled {
@@ -482,25 +501,6 @@ pub(crate) fn control_with_face(
     tokens: &Tokens,
 ) -> Stateful<Div> {
     let ink = style.ink.map(to_rgba);
-    let layer = face_layer(selected, enabled, style, radius, tokens);
-    let pressure = Pressure::projective(tokens);
-    let inner_face = div()
-        .relative()
-        .w_full()
-        .h_full()
-        .px(padding)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius))
-        .font_weight(FontWeight::SEMIBOLD)
-        .when_some(ink, |face, ink| face.text_color(ink))
-        .when(selected == Some(true) && ink.is_none(), |face| {
-            face.text_color(to_rgba(tokens.accent_ink))
-        })
-        .child(layer)
-        .when(enabled, |face| face.child(pressure.layer(radius, tokens)))
-        .child(content);
     let control = div()
         .id(ElementId::from(id.into()))
         .role(role)
@@ -510,22 +510,68 @@ pub(crate) fn control_with_face(
         .flex()
         .items_stretch()
         .rounded(px(radius))
-        .h(px(tokens.controls.target))
+        .when_some(style.shape.box_size(tokens), |control, side| {
+            control.size(px(side)).flex_shrink_0()
+        })
+        .min_h(px(tokens.controls.target))
         .min_w(px(tokens.controls.target));
-    if enabled {
-        let padding = px(tokens.controls.lighting.press_offset + 2.);
-        let effect = pressure.projection(tokens, padding);
-        let control = control
+    let control = if enabled {
+        control
             .focusable()
             .tab_index(0)
-            .hover(|s| s.text_bg(HOVER_MARK));
-        let control = pressure
-            .track(control)
-            .child(projected_content(inner_face, effect));
+            .hover(|s| s.text_bg(HOVER_MARK))
+    } else {
+        control
+    };
+    let control = attach_face(control, radius, tokens, enabled, move |layer| {
+        div()
+            .relative()
+            .w_full()
+            .min_h(px(tokens.controls.target))
+            .px(padding)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when_some(ink, |face, ink| face.text_color(ink))
+            .when(selected == Some(true) && ink.is_none(), |face| {
+                face.text_color(to_rgba(tokens.accent_ink))
+            })
+            .child(face_layer(selected, enabled, style, radius, tokens))
+            .when_some(layer, |face, layer| face.child(layer))
+            .child(content)
+            .into_any_element()
+    });
+    if enabled {
         focus_ring(control, radius, tokens)
     } else {
-        block_panel_press(control.opacity(0.5).child(inner_face))
+        block_panel_press(control.opacity(0.5))
     }
+}
+
+/// Add the shared projective pressure pipeline to a composed control.
+///
+/// The caller keeps the outer hit target and accessibility state. The face,
+/// pressure layer and content move together inside `build_inner`. Passive
+/// controls pass `interactive = false` and receive no pressure tracker.
+pub(crate) fn attach_face(
+    control: Stateful<Div>,
+    radius: f32,
+    tokens: &Tokens,
+    interactive: bool,
+    build_inner: impl FnOnce(Option<AnyElement>) -> AnyElement,
+) -> Stateful<Div> {
+    if !interactive {
+        return control.child(build_inner(None));
+    }
+    let pressure = Pressure::projective(tokens);
+    let layer = pressure.layer(radius, tokens).into_any_element();
+    let inner = build_inner(Some(layer));
+    let padding = px(tokens.controls.lighting.press_offset + 2.);
+    let effect = pressure.projection(tokens, padding);
+    let control = pressure.track(control);
+    control.child(projected_content(inner, effect))
 }
 
 /// The painted face layer of a pebble control.
@@ -627,14 +673,14 @@ pub(crate) fn face_layer(
             if prefs.high_contrast {
                 if fill.is_some() || selected == Some(true) || hovered || active > 0. {
                     window.paint_quad(
-                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(px(radius)),
+                        outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
                     );
                 }
                 return;
             }
             if solid_fallback {
                 if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(px(radius)));
+                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(corner));
                 }
                 return;
             }
@@ -723,6 +769,29 @@ mod tests {
         assert!(edge.r < selected.top.r);
         assert!(edge.g < selected.top.g);
         assert!(edge.b < selected.top.b);
+        Ok(())
+    }
+
+    #[test]
+    fn test_pebble_shape_radii_and_box_sizes() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let tokens = Tokens::default();
+        assert_eq!(Shape::Capsule.radius(&tokens), tokens.controls.target / 2.);
+        assert_eq!(Shape::Circle.radius(&tokens), tokens.controls.target / 2.);
+        assert_eq!(Shape::Rounded.radius(&tokens), tokens.radii.button);
+        assert_eq!(Shape::Chip.radius(&tokens), tokens.radii.chip);
+        assert_ne!(Shape::Capsule, Shape::Circle);
+        assert_ne!(Shape::Circle, Shape::Rounded);
+        assert_eq!(Style::default().shape, Shape::Capsule);
+        assert_eq!(Style::rounded().shape, Shape::Rounded);
+        assert_eq!(Style::circle().shape, Shape::Circle);
+        assert_eq!(Style::capsule().shape, Shape::Capsule);
+        assert_eq!(
+            Shape::Circle.box_size(&tokens),
+            Some(tokens.controls.target)
+        );
+        assert_eq!(Shape::Capsule.box_size(&tokens), None);
+        assert_eq!(Shape::Rounded.box_size(&tokens), None);
         Ok(())
     }
 

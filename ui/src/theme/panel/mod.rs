@@ -68,6 +68,42 @@ pub fn emerge_frost_fill(frost: Rgba, progress: f32, reduced_motion: bool) -> Rg
     }
 }
 
+/// The opacity of the final depth layer during an emerge.
+///
+/// The blob shape carries the early emerge and cross-dissolves into the final
+/// card depth, shadows, rim and refraction as the shape settles. Both layers
+/// meet at the final frame without a hard swap.
+pub fn emerge_depth_opacity(progress: f32, reduced_motion: bool) -> f32 {
+    let t = emerge_progress(progress, reduced_motion);
+    smooth(phase(t, 0.0, 0.55))
+}
+
+/// Compute the depth layer opacity for a panel frame.
+///
+/// While an emerge outline blob is present, cross-dissolve through
+/// [`emerge_depth_opacity`]. Once no outline is present, follow
+/// [`emerge_progress`] directly.
+fn panel_depth_opacity(progress: f32, reduced_motion: bool, has_emerge_outline: bool) -> f32 {
+    if has_emerge_outline {
+        emerge_depth_opacity(progress, reduced_motion)
+    } else {
+        emerge_progress(progress, reduced_motion)
+    }
+}
+
+/// Returns whether a rendered panel should install projective press tracking.
+///
+/// Mid-emerge panels ignore press tilt until the outline is gone and progress
+/// has reached `1.0`. High contrast also disables press tilt.
+fn panel_press_enabled(
+    progress: f32,
+    reduced_motion: bool,
+    has_emerge_outline: bool,
+    high_contrast: bool,
+) -> bool {
+    !high_contrast && !has_emerge_outline && emerge_progress(progress, reduced_motion) >= 1.0
+}
+
 /// Translucent frost panel that clips content to its emerging card bounds.
 pub fn frost_panel(
     id: impl Into<SharedString>,
@@ -77,11 +113,16 @@ pub fn frost_panel(
 ) -> impl IntoElement {
     let (frost, ink, _secondary) = materials::frost_palette(tokens);
     let reduced = tokens.preferences().reduced_motion;
+    let t = emerge_progress(progress, reduced);
     let fill = emerge_frost_fill(frost, progress, reduced);
     let radius_f32 = tokens.radii.container;
     let radius = px(radius_f32);
     let rim = tokens.meniscus().frost.rim;
     let (dark, light) = (materials::to_rgba(rim.dark), materials::to_rgba(rim.light));
+    let scale = |color: Rgba| Rgba {
+        a: color.a * t,
+        ..color
+    };
     let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
 
     div()
@@ -99,7 +140,13 @@ pub fn frost_panel(
             SurfaceTag::Frost,
             tokens.preferences(),
         ))
-        .child(materials::surface_rim(radius_f32, light, dark))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(light),
+                scale(dark),
+            ))
+        })
         .child(content)
 }
 
@@ -115,6 +162,7 @@ pub fn pressable_frost_panel(
     tokens: &Tokens,
 ) -> impl IntoElement {
     let prefs = tokens.preferences();
+    let t = emerge_progress(progress, prefs.reduced_motion);
     let frost_tokens = tokens.meniscus().frost;
     let (frost, ink, _secondary) = materials::frost_palette(tokens);
     let fill = emerge_frost_fill(frost, progress, prefs.reduced_motion);
@@ -125,7 +173,6 @@ pub fn pressable_frost_panel(
     let shadows = if prefs.high_contrast {
         Vec::new()
     } else {
-        let t = emerge_progress(progress, prefs.reduced_motion);
         let mut key = shadow_layer(frost_tokens.shadow.key);
         let mut contact = shadow_layer(frost_tokens.shadow.contact);
         key.color.a *= t;
@@ -138,26 +185,29 @@ pub fn pressable_frost_panel(
     let depth = tokens.controls.lighting.panel_press_offset;
     let tilt = 0.75;
     let padding = project_panel_padding(tokens);
+    let scale = |color: Rgba| Rgba {
+        a: color.a * t,
+        ..color
+    };
     let panel = div()
         .id(ElementId::from(id.into()))
         .relative()
-        .when(!translucent, |panel| panel.bg(fill))
+        .when(!translucent, |panel| {
+            panel
+                .bg(fill)
+                .border_1()
+                .border_color(if prefs.high_contrast {
+                    materials::to_rgba(tokens.fallbacks.edge)
+                } else {
+                    // Scale border alpha continuously with emerge progress so the rim fades smoothly.
+                    Rgba {
+                        a: border_dark.a * t,
+                        ..border_dark
+                    }
+                })
+        })
         .text_color(ink)
         .rounded(px(radius_f32))
-        .border_1()
-        .border_color(materials::to_rgba(if prefs.high_contrast {
-            tokens.fallbacks.edge
-        } else {
-            // Scale border alpha with emerge progress so the rim fades in smoothly.
-            let t = emerge_progress(progress, prefs.reduced_motion);
-            let mut rim = frost_tokens.rim.dark;
-            if border_dark.a > 0. {
-                rim = rim.with_opacity(super::color::Opacity::from_percent(
-                    ((border_dark.a * t) * 100.).round() as u8,
-                ));
-            }
-            rim
-        }))
         .overflow_hidden()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
@@ -175,11 +225,13 @@ pub fn pressable_frost_panel(
             SurfaceTag::Frost,
             tokens.preferences(),
         ))
-        .child(materials::surface_rim(
-            radius_f32,
-            materials::to_rgba(frost_tokens.rim.light),
-            materials::to_rgba(frost_tokens.rim.dark),
-        ))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(materials::to_rgba(frost_tokens.rim.light)),
+                scale(materials::to_rgba(frost_tokens.rim.dark)),
+            ))
+        })
         .child(content);
     let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
@@ -193,6 +245,66 @@ pub fn pressable_frost_panel(
             tab_ear: false,
         }),
     )
+}
+
+/// Docked in-window popover card that emerges smoothly without a host-supplied
+/// [`RefractionBackdrop`].
+///
+/// Scales shadow and rim alpha with [`emerge_depth_opacity`] and fades content
+/// with [`page_opacity`] so the card settles without a hard swap.
+pub fn emerging_card(
+    id: impl Into<SharedString>,
+    progress: f32,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let prefs = tokens.preferences();
+    let reduced = prefs.reduced_motion;
+    let t = emerge_progress(progress, reduced);
+    let depth_opacity = emerge_depth_opacity(progress, reduced);
+    let content_opacity = page_opacity(t, tokens.motion.popover.page_fade_end, reduced);
+    let frost_tokens = tokens.meniscus().frost;
+    let (frost, ink, _secondary) = materials::frost_palette(tokens);
+    let fill = emerge_frost_fill(frost, progress, reduced);
+    let radius_f32 = tokens.radii.container;
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let scale = |color: Rgba| Rgba {
+        a: color.a * depth_opacity,
+        ..color
+    };
+    let shadows = if prefs.high_contrast {
+        Vec::new()
+    } else {
+        let mut key = shadow_layer(frost_tokens.shadow.key);
+        let mut contact = shadow_layer(frost_tokens.shadow.contact);
+        key.color.a *= depth_opacity;
+        contact.color.a *= depth_opacity;
+        vec![key, contact]
+    };
+    let card = div()
+        .id(ElementId::from(id.into()))
+        .relative()
+        .when(!translucent, |panel| panel.bg(fill))
+        .text_color(ink)
+        .rounded(px(radius_f32))
+        .overflow_hidden()
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
+        .child(super::compositor::surface_hint(
+            radius_f32,
+            SurfaceTag::Frost,
+            prefs,
+        ))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(materials::to_rgba(frost_tokens.rim.light)),
+                scale(materials::to_rgba(frost_tokens.rim.dark)),
+            ))
+        })
+        .child(div().size_full().opacity(content_opacity).child(content));
+    outer_drop_shadows(card, radius_f32, shadows)
 }
 
 /// Paint a resolved panel inside any GPUI surface.
@@ -234,8 +346,18 @@ impl PanelRenderer {
             point(px(shape.left), px(shape.top)),
             size(px(shape.width), px(shape.height)),
         );
+        let progress = visuals.progress;
+        let reduced = visuals.reduced_motion;
+        let has_emerge_outline = visuals.emerge_outline.is_some();
+        let depth_opacity = panel_depth_opacity(progress, reduced, has_emerge_outline);
+        let blob_opacity = 1. - depth_opacity;
+        let content_opacity = page_opacity(
+            emerge_progress(progress, reduced),
+            tokens.motion.popover.page_fade_end,
+            reduced,
+        );
         let panel_content = content;
-        let content = div()
+        let content_control = div()
             .id("panel-content")
             .absolute()
             .left(card.left())
@@ -244,21 +366,28 @@ impl PanelRenderer {
             .h(card.size.height)
             .p(px(1.))
             .occlude();
-        let has_emerge = visuals.emerge_outline.is_some();
-        let (content, press) = if !has_emerge && !tokens.preferences().high_contrast {
+        let faded_content = div()
+            .size_full()
+            .opacity(content_opacity)
+            .child(panel_content);
+        let (content, press) = if panel_press_enabled(
+            progress,
+            reduced,
+            has_emerge_outline,
+            tokens.preferences().high_contrast,
+        ) {
             let (content, press) =
-                controls::press_panel(content, panel_content, card, shape.radius, tokens);
+                controls::press_panel(content_control, faded_content, card, shape.radius, tokens);
             (content, Some(press))
         } else {
-            (content.child(panel_content), None)
+            (content_control.child(faded_content), None)
         };
-        let backdrop = visuals
-            .backdrop
-            .clone()
-            .filter(|_| visuals.progress == 1.0 && !has_emerge);
-        let refraction = self
-            .refraction
-            .image(backdrop, shape, surface, tokens, window, cx);
+        // Warm the final card shape's refraction while the blob is still
+        // emerging. The cache key stays stable, so the settled frame has the
+        // image ready and never swaps in a new refraction pass.
+        let refraction =
+            self.refraction
+                .image(visuals.backdrop.clone(), shape, surface, tokens, window, cx);
         let depth = self.depth.element(
             (shape, surface),
             tokens,
@@ -267,14 +396,29 @@ impl PanelRenderer {
             refraction,
             cx,
         );
-        let body = match &visuals.emerge_outline {
-            Some(blob) => div()
-                .child(paint_outline(blob.clone(), visuals.fill))
-                .child(content.opacity(0.)),
-            None => div().opacity(visuals.progress).child(depth).child(content),
+        let mut body = div().size_full().relative();
+        if let Some(blob) = &visuals.emerge_outline
+            && blob_opacity > 0.
+        {
+            body = body.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .opacity(blob_opacity)
+                    .child(paint_outline(blob.clone(), visuals.fill)),
+            );
         }
-        .size_full()
-        .relative();
+        let body = body
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .opacity(depth_opacity)
+                    .child(depth),
+            )
+            .child(content);
         let body = if let Some(press) = press {
             controls::project_panel(body, press, card, tokens, |_| {}).into_any_element()
         } else {
@@ -327,6 +471,17 @@ mod tests {
     }
 
     #[test]
+    fn test_emerge_depth_opacity_cross_dissolves_without_a_swap() {
+        assert_eq!(emerge_depth_opacity(0.0, false), 0.0);
+        assert!(emerge_depth_opacity(0.1, false) > 0.0);
+        assert!(emerge_depth_opacity(0.3, false) > emerge_depth_opacity(0.1, false));
+        assert_eq!(emerge_depth_opacity(0.55, false), 1.0);
+        assert_eq!(emerge_depth_opacity(0.999, false), 1.0);
+        assert_eq!(emerge_depth_opacity(1.0, false), 1.0);
+        assert_eq!(emerge_depth_opacity(0.4, true), 1.0);
+    }
+
+    #[test]
     fn test_emerge_frost_fill_keeps_rgb_continuous() {
         let base = Rgba {
             r: 0.9,
@@ -340,5 +495,46 @@ mod tests {
         assert_eq!((full.r, full.g, full.b), (base.r, base.g, base.b));
         assert!((mid.a - 0.4).abs() < 1e-6);
         assert!((full.a - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_panel_depth_opacity_and_press_gate() {
+        assert_eq!(panel_depth_opacity(0.25, false, false), 0.25);
+        assert_eq!(
+            panel_depth_opacity(0.25, false, true),
+            emerge_depth_opacity(0.25, false)
+        );
+        assert_eq!(panel_depth_opacity(0.25, true, false), 1.0);
+
+        assert!(!panel_press_enabled(0.5, false, false, false));
+        assert!(!panel_press_enabled(1.0, false, true, false));
+        assert!(!panel_press_enabled(1.0, false, false, true));
+        assert!(panel_press_enabled(1.0, false, false, false));
+        assert!(panel_press_enabled(0.3, true, false, false));
+    }
+
+    #[test]
+    fn test_emerging_card_across_progress_and_reduced_motion() {
+        let mut tokens = Tokens::default();
+        let fade_end = tokens.motion.popover.page_fade_end;
+
+        for progress in [0.0_f32, 0.5, 1.0] {
+            let _ = emerging_card(format!("card-{progress}"), progress, div(), &tokens);
+            let t = emerge_progress(progress, false);
+            let depth = emerge_depth_opacity(progress, false);
+            let content = page_opacity(t, fade_end, false);
+            assert!((0.0..=1.0).contains(&depth));
+            assert!((0.0..=1.0).contains(&content));
+        }
+
+        let mut prefs = tokens.preferences();
+        prefs.reduced_motion = true;
+        tokens.set_preferences(prefs);
+        let _ = emerging_card("card-reduced", 0.2, div(), &tokens);
+        assert_eq!(emerge_depth_opacity(0.2, true), 1.0);
+        assert_eq!(
+            page_opacity(emerge_progress(0.2, true), fade_end, true),
+            1.0
+        );
     }
 }

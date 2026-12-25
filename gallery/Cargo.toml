@@ -1,6 +1,6 @@
 [package]
 name = "meniscus-gallery"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -9,6 +9,6 @@ publish = false
 [dependencies]
 meniscus-ui = { path = "../ui" }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
-gpui = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db" }
-gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "dc69d4533bc5177ff069d9de27ee47779cb5d7db", features = ["wayland"] }
+gpui = { git = "https://github.com/retblast/gpui.git", rev = "32e777506226813e1a20199347e121230894e21e" }
+gpui_platform = { git = "https://github.com/retblast/gpui.git", rev = "32e777506226813e1a20199347e121230894e21e", features = ["wayland"] }
 serde_json = "1"

@@ -2,8 +2,9 @@
 //!
 //! [`Row`] is the recommended path for launcher results, clipboard entries,
 //! settings options, system-menu rows and dock/sidebar items. It composes the
-//! shared projective ghost face, press content, keyboard focus ring and
-//! selection hug, so views do not hand-build that pattern.
+//! shared Pebble face and tilt pipeline with rounded-rectangle geometry,
+//! keyboard focus ring and selection stone, so views do not hand-build that
+//! pattern.
 //!
 //! ```ignore
 //! use meniscus_ui::row::Row;
@@ -28,7 +29,7 @@ use gpui::{
 };
 
 use crate::icons::{IconName, icon as render_icon};
-use crate::theme::{ControlState, Tokens, controls, materials};
+use crate::theme::{ControlState, Tokens, controls, materials, pebble};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -247,6 +248,18 @@ impl Row {
         }
     }
 
+    fn hover_mark(interactive: bool) -> bool {
+        interactive
+    }
+
+    fn face_selected(interactive: bool, selected: bool) -> Option<bool> {
+        if interactive || selected {
+            Some(selected)
+        } else {
+            None
+        }
+    }
+
     /// Build the row element with resolved tokens.
     pub fn build(self, tokens: &Tokens) -> AnyElement {
         let state = if self.disabled {
@@ -254,6 +267,7 @@ impl Row {
         } else {
             self.state
         };
+        let enabled = state != ControlState::Disabled;
         let selected = state == ControlState::Selected;
         let radius = if selected {
             tokens.radii.chip
@@ -278,16 +292,16 @@ impl Row {
             })
             .role(role)
             .aria_label(aria_label)
+            .relative()
             .when(full_width, |row| row.w_full())
-            .px_2()
-            .when(stacked, |row| row.px(px(6.)).py(px(4.)))
             .min_h(px(tokens.controls.target))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_2()
-            .when(stacked, |row| row.gap(px(6.)))
+            .rounded(px(radius))
             .text_size(px(13.))
+            .text_color(ink)
+            .when(selected, |row| row.font_weight(FontWeight::SEMIBOLD))
             .when_some(aria_selected, |row, value| row.aria_selected(value))
             .when_some(self.aria_toggled, |row, value| {
                 row.aria_toggled(if value { Toggled::True } else { Toggled::False })
@@ -302,13 +316,24 @@ impl Row {
                 })
             });
 
-        let mut base = controls::ghost_face_projective(base, radius, tokens, state);
-        if state != ControlState::Disabled {
+        let interactive = press_wrap == RowPress::Projective;
+        let mut base = if enabled {
+            let base = if Self::hover_mark(interactive) {
+                base.hover(|style| style.text_bg(pebble::HOVER_MARK))
+            } else {
+                base
+            };
             if let Some(handle) = focus_handle {
-                base = base.track_focus(&handle);
+                base.track_focus(&handle)
             } else if self.focusable {
-                base = base.focusable().tab_index(0);
+                base.focusable().tab_index(0)
+            } else {
+                base
             }
+        } else {
+            base
+        };
+        if enabled {
             if state == ControlState::Focused {
                 base = controls::focus_ring_forced(base, radius, tokens);
             } else if self.focusable {
@@ -317,12 +342,10 @@ impl Row {
         }
 
         let icon_ink = self.leading_icon_ink.unwrap_or(ink);
-        let leading = self
-            .leading
-            .map(|element| controls::press_content(element, tokens));
+        let leading = self.leading;
         let icon = self
             .leading_icon
-            .map(|name| controls::press_content(render_icon(name, icon_ink), tokens));
+            .map(|name| render_icon(name, icon_ink).into_any_element());
         let label_text = div()
             .min_w(px(0.))
             .truncate()
@@ -330,39 +353,35 @@ impl Row {
             .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
             .child(self.label.clone());
         let label = if stacked {
-            controls::press_content(label_text, tokens)
+            label_text.into_any_element()
         } else {
-            controls::press_content(label_text.flex_1(), tokens)
+            label_text.flex_1().into_any_element()
         };
         let secondary = self.secondary.map(|text| {
-            let secondary = div()
+            div()
                 .when(!stacked, |text| text.max_w(px(190.)))
                 .when(stacked, |text| text.w_full().line_height(px(12.)))
                 .truncate()
                 .text_size(px(11.))
                 .text_color(secondary_ink)
-                .child(text);
-            controls::press_content(secondary, tokens)
+                .child(text)
+                .into_any_element()
         });
         let hint = self.trailing_hint.map(|text| {
-            controls::press_content(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(secondary_ink)
-                    .child(text),
-                tokens,
-            )
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.))
+                .text_color(secondary_ink)
+                .child(text)
+                .into_any_element()
         });
         let trailing = self.trailing_label.map(|text| {
-            controls::press_content(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(secondary_ink)
-                    .child(text),
-                tokens,
-            )
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.))
+                .text_color(secondary_ink)
+                .child(text)
+                .into_any_element()
         });
 
         let mut content = div()
@@ -393,15 +412,35 @@ impl Row {
         let content = content
             .when_some(hint, |row, text| row.child(text))
             .when_some(trailing, |row, text| row.child(text));
-        let built = base.child(content);
+        let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
+            div()
+                .relative()
+                .when(full_width, |row| row.w_full())
+                .min_h(px(tokens.controls.target))
+                .px_2()
+                .when(stacked, |row| row.px(px(6.)).py(px(4.)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(stacked, |row| row.gap(px(6.)))
+                .child(pebble::face_layer(
+                    Self::face_selected(interactive, selected),
+                    enabled,
+                    pebble::Style::rounded(),
+                    radius,
+                    tokens,
+                ))
+                .when_some(pressure_layer, |row, layer| row.child(layer))
+                .child(content)
+                .into_any_element()
+        });
         match press_wrap {
             RowPress::Block => {
                 // Disabled rows still consume presses, so the panel beneath
                 // them does not depress.
-                controls::block_panel_press(built).into_any_element()
+                controls::block_panel_press(built.opacity(0.5)).into_any_element()
             }
-            RowPress::Projective => controls::projective_press(built, tokens).into_any_element(),
-            RowPress::None => built.into_any_element(),
+            RowPress::Projective | RowPress::None => built.into_any_element(),
         }
     }
 }
@@ -476,5 +515,15 @@ mod tests {
         assert!(default.full_width);
         assert!(!default.stacked);
         let _ = default.build(&tokens);
+    }
+
+    #[test]
+    fn test_ui_row_passive_skips_hover_and_unselected_face() {
+        assert!(!Row::hover_mark(false));
+        assert!(Row::hover_mark(true));
+        assert_eq!(Row::face_selected(false, false), None);
+        assert_eq!(Row::face_selected(false, true), Some(true));
+        assert_eq!(Row::face_selected(true, false), Some(false));
+        assert_eq!(Row::face_selected(true, true), Some(true));
     }
 }

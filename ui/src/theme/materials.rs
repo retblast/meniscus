@@ -18,19 +18,21 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Background, Bounds, BoxShadow, Corners, Div, IntoElement, PathBuilder, Pixels,
-    Point, RenderImage, Rgba, Role, Size, Stateful, Window, WindowBackgroundAppearance, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnyElement, App, Background, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
+    IntoElement, PathBuilder, Pixels, Point, RenderImage, Rgba, Role, SharedString, Size, Stateful,
+    Window, WindowBackgroundAppearance, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::*, px,
 };
 
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
 use crate::theme::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for,
+    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for, soft_light_alpha,
+    soft_light_reach,
 };
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{
-    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls,
+    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls, pebble,
 };
 
 /// Use the installed suite roles, or the system UI font before initialization.
@@ -174,13 +176,30 @@ pub fn paper_card(tokens: &Tokens) -> Div {
         .text_color(ink)
 }
 
-/// Build the Utility control face without press tracking.
+type ProjectiveHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Builder for a Utility/bar projective control face.
 ///
-/// This returns a plain [`gpui::Stateful<gpui::Div>`] so callers can add their
-/// own children. It deliberately does **not** install projective press
-/// physics. Finish the composed control with
-/// [`finish_projective_control`] (or prefer [`projective_control_pressed`])
-/// so the complete subtree receives the shared press wrapper:
+/// The face is a rounded Pebble that shares the sea-glass fill, hover and
+/// press faces, pointer light and high-contrast edge with every other Pebble.
+/// It does not install press physics until [`finish_projective_control`] (or
+/// [`projective_control_pressed`]) builds it with `pebble::attach_face`.
+pub struct ProjectiveControl {
+    id: ElementId,
+    state: ControlState,
+    label: Option<SharedString>,
+    aria_selected: Option<bool>,
+    role: Option<Role>,
+    full_width: bool,
+    gap: Option<Pixels>,
+    text_sm: bool,
+    interactive: bool,
+    children: Vec<AnyElement>,
+    on_click: Option<ProjectiveHandler>,
+}
+
+/// Start a Utility/bar projective control builder. Call
+/// [`finish_projective_control`] after adding content.
 ///
 /// ```ignore
 /// let control = materials::projective_control("volume", tokens, ControlState::Resting)
@@ -189,90 +208,228 @@ pub fn paper_card(tokens: &Tokens) -> Div {
 /// ```
 pub fn projective_control(
     id: impl Into<gpui::ElementId>,
-    tokens: &Tokens,
+    _tokens: &Tokens,
     state: ControlState,
-) -> gpui::Stateful<gpui::Div> {
-    let plain_fallback = tokens.uses_solid_fallbacks();
-    let kind = MaterialType::Utility;
-    let (background, edge, ink) = resolve_style(state, kind, tokens);
-    let (hovered, _, _) = resolve_style(ControlState::Hovered, kind, tokens);
-    let (pressed, _, _) = resolve_style(ControlState::Pressed, kind, tokens);
-    let selected = state == ControlState::Selected;
-    let radius = if selected || tokens.draws_on_bar() {
-        tokens.radii.chip
-    } else {
-        radius(kind, tokens)
-    };
-    let background = if plain_fallback {
-        background
-    } else if tokens.draws_on_bar() && !selected {
-        Rgba {
-            a: 0.,
-            ..background
-        }
-    } else {
-        background
-    };
-    let (hovered, pressed, border_color) = if plain_fallback {
-        (hovered, pressed, edge.unwrap_or(background))
-    } else if selected {
-        (background, background, edge.unwrap_or(background))
-    } else {
-        (hovered, pressed, gpui::transparent_black().into())
-    };
-    let control = div()
-        .id(id)
-        .role(Role::Button)
-        .relative()
-        .h(px(tokens.controls.target))
-        .px_2()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .rounded(px(radius))
-        .text_color(ink)
-        .text_size(px(if tokens.draws_on_bar() { 13. } else { 12. }))
-        .border_1()
-        .border_color(border_color)
-        .focusable()
-        .tab_index(0)
-        .when(selected, |control| {
-            control.font_weight(gpui::FontWeight::BOLD)
-        })
-        .when(state == ControlState::Disabled, |control| {
-            control.bg(background)
-        });
-    let control = control.when(state != ControlState::Disabled, |control| {
-        let faces = if selected {
-            [background; 3]
-        } else {
-            [background, hovered, pressed]
-        };
-        controls::control_face_projective(control, radius, tokens, faces)
-    });
-    let control = control.child(super::compositor::surface_hint(
-        radius,
-        super::SurfaceTag::Frost,
-        tokens.preferences(),
-    ));
-    controls::focus_ring(control, radius, tokens)
+) -> ProjectiveControl {
+    ProjectiveControl {
+        id: id.into(),
+        state,
+        label: None,
+        aria_selected: None,
+        role: None,
+        full_width: false,
+        gap: None,
+        text_sm: false,
+        interactive: true,
+        children: Vec::new(),
+        on_click: None,
+    }
 }
 
-/// Finish a composed [`projective_control`] with the shared projective press
-/// wrapper. The returned element preserves layout, focus and hit testing.
+impl ProjectiveControl {
+    /// Set whether the control accepts pointer/keyboard interaction.
+    ///
+    /// Defaults to `true` so callers attaching `.on_click` after building keep
+    /// working. Passive controls can set `false` to skip the default
+    /// `Role::Button`, focus stop, hover mark, and press tilt while blocking
+    /// presses from depressing the panel behind them.
+    pub fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
+    /// Set the accessible label.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Set the accessible selected state.
+    pub fn aria_selected(mut self, selected: bool) -> Self {
+        self.aria_selected = Some(selected);
+        self
+    }
+
+    /// Override the accessible role.
+    pub fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Fill the available width.
+    pub fn w_full(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+
+    /// Set the gap between children.
+    pub fn gap(mut self, gap: impl Into<Pixels>) -> Self {
+        self.gap = Some(gap.into());
+        self
+    }
+
+    /// Use a compact 4 px gap.
+    pub fn gap_1(self) -> Self {
+        self.gap(px(4.))
+    }
+
+    /// Use an 8 px gap.
+    pub fn gap_2(self) -> Self {
+        self.gap(px(8.))
+    }
+
+    /// Use the compact 12 px control text size.
+    pub fn text_sm(mut self) -> Self {
+        self.text_sm = true;
+        self
+    }
+
+    /// Add one child.
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.children.push(child.into_any_element());
+        self
+    }
+
+    /// Add several children.
+    pub fn children(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.children
+            .extend(children.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+
+    /// Click activation handler.
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+
+    /// Apply builder changes conditionally.
+    pub fn when(self, condition: bool, then: impl FnOnce(Self) -> Self) -> Self {
+        if condition { then(self) } else { self }
+    }
+
+    /// Apply builder changes when a value is present.
+    pub fn when_some<T>(self, value: Option<T>, then: impl FnOnce(Self, T) -> Self) -> Self {
+        if let Some(value) = value {
+            then(self, value)
+        } else {
+            self
+        }
+    }
+
+    fn build(self, tokens: &Tokens) -> Stateful<Div> {
+        let ProjectiveControl {
+            id,
+            state,
+            label,
+            aria_selected,
+            role,
+            full_width,
+            gap,
+            text_sm,
+            interactive,
+            children,
+            on_click,
+        } = self;
+        let selected = state == ControlState::Selected;
+        let enabled = state != ControlState::Disabled;
+        let interactive = enabled && interactive;
+        let bar = tokens.draws_on_bar();
+        let shape = if bar || selected {
+            pebble::Shape::Chip
+        } else {
+            pebble::Shape::Rounded
+        };
+        let radius = shape.radius(tokens);
+        let (background, _, ink) = resolve_style(state, MaterialType::Utility, tokens);
+        let fill = (enabled && !selected && !bar).then(|| to_color(background));
+        let style = pebble::Style {
+            fill,
+            ink: Some(to_color(ink)),
+            shape,
+        };
+        let resolved_role = role.or_else(|| interactive.then_some(Role::Button));
+        let mut base = div()
+            .id(id)
+            .when_some(resolved_role, |control, role| control.role(role))
+            .relative()
+            .when(full_width, |control| control.w_full())
+            .min_h(px(tokens.controls.target))
+            .flex()
+            .items_stretch()
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .text_color(ink)
+            .text_size(px(if !text_sm && bar { 13. } else { 12. }))
+            .when(selected, |control| {
+                control.font_weight(gpui::FontWeight::SEMIBOLD)
+            })
+            .when_some(label, |control, label| control.aria_label(label))
+            .when_some(aria_selected, |control, selected| {
+                control.aria_selected(selected)
+            });
+        if interactive {
+            base = base
+                .focusable()
+                .tab_index(0)
+                .hover(|style| style.text_bg(pebble::HOVER_MARK));
+        }
+        let control = pebble::attach_face(base, radius, tokens, interactive, move |layer| {
+            div()
+                .relative()
+                .when(full_width, |inner| inner.w_full())
+                .min_h(px(tokens.controls.target))
+                .px_2()
+                .flex()
+                .items_center()
+                .when_some(gap, |inner, gap| inner.gap(gap))
+                .rounded(px(radius))
+                .child(pebble::face_layer(
+                    Some(selected),
+                    enabled,
+                    style,
+                    radius,
+                    tokens,
+                ))
+                .when_some(layer, |inner, layer| inner.child(layer))
+                .children(children)
+                .into_any_element()
+        });
+        if interactive {
+            let control = controls::focus_ring(control, radius, tokens);
+            if let Some(handler) = on_click {
+                control.on_click(move |event, window, cx| handler(event, window, cx))
+            } else {
+                control
+            }
+        } else if enabled {
+            controls::block_panel_press(control)
+        } else {
+            controls::block_panel_press(control.opacity(0.5))
+        }
+    }
+}
+
+/// Finish a composed [`projective_control`] with the shared
+/// `pebble::attach_face` outer-hit-target + inner-projected-face tilt wrapper.
+/// The returned element preserves layout, focus and hit testing.
 pub fn finish_projective_control(
-    control: gpui::Stateful<gpui::Div>,
+    control: ProjectiveControl,
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
-    controls::projective_press(control, tokens)
+    control.build(tokens)
 }
 
 /// Build one complete pressed Utility control with `content` already placed
 /// inside the subtree.
 ///
 /// This is the preferred composed helper: it returns an element that already
-/// carries the shared projective press wrapper, so callers cannot forget the
-/// second step.
+/// carries the shared `pebble::attach_face` tilt wrapper, so callers cannot
+/// forget the second step. Disabled controls keep their block-panel-press
+/// guard and do not tilt.
 pub fn projective_control_pressed(
     id: impl Into<gpui::ElementId>,
     tokens: &Tokens,
@@ -310,27 +467,52 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
         .child(content)
 }
 
-/// Paint a rounded sea-glass interior with soft inset edge absorption and a
-/// dark-aware frosted veil.
-fn paint_sea_glass_rounded(
+/// The resting light direction shared by every sea-glass surface.
+pub(crate) const SEA_GLASS_REST_LIGHT: [f32; 2] = [0.30, 0.10];
+
+/// The one translucent sea-glass surface texture used by panels, pebbles and
+/// wells: sea-glass gradient, soft inset edge absorption, dark-aware veil and
+/// the soft top-left highlight.
+///
+/// Callers draw their own drop shadow first when the surface needs one. Solid
+/// fallbacks keep the flattened fill without absorption or highlight.
+pub(crate) fn paint_sea_glass_texture(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     radius: f32,
     fill: Rgba,
+    light: [f32; 2],
     material: &SeaGlassMaterial,
+    solid_fallback: bool,
 ) {
     let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    let center = sea_glass_fill(fill, 0.0, material);
-    window.paint_quad(gpui::fill(bounds, center).corner_radii(corner));
+    let (top, bottom) = if solid_fallback {
+        (fill, fill)
+    } else {
+        (
+            sea_glass_fill(fill, 0., material),
+            sea_glass_fill(fill, 1., material),
+        )
+    };
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(bottom, 1.),
+    );
+    window.paint_quad(gpui::fill(bounds, gradient).corner_radii(corner));
+    if solid_fallback {
+        return;
+    }
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     if w <= 0. || h <= 0. {
         return;
     }
+    let geometry = w.min(h);
     window.paint_inset_shadows(
         bounds,
         Corners::all(corner),
-        &super::pebble::soft_edge_shadows(center, material, w.min(h)),
+        &super::pebble::soft_edge_shadows(top, material, geometry),
     );
     let veil = sea_glass_veil_for(fill, material);
     if veil > 0. {
@@ -346,6 +528,39 @@ fn paint_sea_glass_rounded(
             },
         );
     }
+    let highlight = soft_light_alpha(material);
+    if highlight > 0. {
+        paint_soft_light(
+            window,
+            bounds,
+            f32::from(corner),
+            light,
+            soft_light_reach(material, w, h),
+            Rgba {
+                a: highlight,
+                ..to_rgba(Color::white())
+            },
+        );
+    }
+}
+
+/// Paint a rounded sea-glass interior with the shared surface texture.
+fn paint_sea_glass_rounded(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    fill: Rgba,
+    material: &SeaGlassMaterial,
+) {
+    paint_sea_glass_texture(
+        window,
+        bounds,
+        radius,
+        fill,
+        SEA_GLASS_REST_LIGHT,
+        material,
+        false,
+    );
 }
 
 /// Paint a rounded sea-glass surface: interior density from transmittance,
@@ -747,57 +962,6 @@ pub fn surface_rim(radius: f32, light: Rgba, dark: Rgba) -> impl IntoElement {
     drawn_surface_rim(radius, light, dark, SurfaceLight::default())
 }
 
-/// Keep the bright reflection on the upper bevel and sides of a raised row.
-pub(super) fn raised_rim(row: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
-    let rim = tokens.meniscus().frost.rim;
-    let light = to_rgba(rim.light);
-    let dark = to_rgba(rim.dark);
-    let well = tokens
-        .ambient
-        .background
-        .with_opacity(tokens.controls.lighting.level_well);
-    let (dark, light_edge) = soften_rim((dark, light));
-    let row = row
-        .child(sea_glass_surface_layer(to_rgba(well), radius, tokens))
-        .child(surface_rim(
-            radius,
-            Rgba {
-                a: light_edge.a * 0.3,
-                ..light_edge
-            },
-            dark,
-        ));
-    let lighting = tokens.controls.lighting;
-    let gain = f32::from(lighting.nested_rim.percent()) / 100.;
-    lit_edge(
-        row,
-        tokens,
-        true,
-        None,
-        move |bounds, direction, opacity, window, cx| {
-            let position = direction.position(window);
-            if opacity <= 0. {
-                return;
-            }
-            let outline = rounded_outline(bounds, radius);
-            let light = Rgba {
-                a: light.a * gain * opacity * controls::rim_light_scale(window, cx),
-                ..light
-            };
-            RimLight {
-                origin: bounds.origin,
-                center: [
-                    f32::from(bounds.size.width) * position[0],
-                    f32::from(bounds.size.height) * position[1],
-                ],
-                reach: lighting.rim_light_reach,
-                color: light,
-            }
-            .paint(&outline, 1., window);
-        },
-    )
-}
-
 type LightTarget = Rc<RefCell<Option<(Bounds<Pixels>, SurfaceLight)>>>;
 
 /// A slider listens on its full hit area while the projected thumb paints
@@ -1171,14 +1335,14 @@ pub fn rimmed(
         }
         _ => (dark, light),
     };
-    let painted = edge_band.is_some() || refraction.is_some() || material.is_some();
+    let sea_glass = material.is_some();
+    let painted = edge_band.is_some() || refraction.is_some() || sea_glass;
     div()
         .size_full()
         .relative()
         .rounded(px(radius))
         .when(!painted, |surface| surface.bg(fill))
-        .border_1()
-        .border_color(dark)
+        .when(!sea_glass, |surface| surface.border_1().border_color(dark))
         .children(refraction.map(refraction_layer))
         .children(painted.then(|| {
             canvas(
@@ -1210,7 +1374,11 @@ pub fn rimmed(
             .inset_0()
             .size_full()
         }))
-        .children(light.map(|light| drawn_surface_rim(radius, light, dark, direction)))
+        .children(
+            light
+                .filter(|_| !sea_glass)
+                .map(|light| drawn_surface_rim(radius, light, dark, direction)),
+        )
         .child(content)
 }
 
@@ -1282,7 +1450,7 @@ impl CursorHalo {
 }
 
 /// Paint one soft reflection clipped to the rounded face.
-pub(super) fn paint_soft_light(
+pub fn paint_soft_light(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     radius: f32,
