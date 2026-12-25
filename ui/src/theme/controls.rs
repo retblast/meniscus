@@ -1268,9 +1268,78 @@ pub(super) struct Pressure {
 }
 
 #[derive(Clone, Copy)]
+struct PressSpring {
+    position: f32,
+    velocity: f32,
+    target: f32,
+    updated: Instant,
+    reduced: bool,
+}
+
+impl PressSpring {
+    /// Critically damped hard-glass press response (omega = 40, zeta = 1.0).
+    /// Matches `PopoverMotion::trigger_spring` with zero overshoot.
+    const OMEGA: f32 = 40.;
+    const ZETA: f32 = 1.;
+
+    fn new(now: Instant, reduced: bool) -> Self {
+        Self {
+            position: 0.,
+            velocity: 0.,
+            target: 0.,
+            updated: now,
+            reduced,
+        }
+    }
+
+    fn set_target(&mut self, target: f32, now: Instant) {
+        self.advance(now);
+        self.target = target;
+        if self.reduced {
+            self.position = target;
+            self.velocity = 0.;
+        }
+    }
+
+    fn advance(&mut self, now: Instant) -> f32 {
+        let dt = now.saturating_duration_since(self.updated).as_secs_f32();
+        self.updated = now;
+        if self.reduced || (self.position == self.target && self.velocity == 0.) {
+            if self.reduced {
+                self.position = self.target;
+                self.velocity = 0.;
+            }
+            return self.position;
+        }
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.position,
+            self.velocity,
+            self.target,
+            Self::OMEGA,
+            Self::ZETA,
+            dt,
+        );
+        if (next_pos - self.target).abs() < 0.0008 && next_vel.abs() < 0.008 {
+            self.position = self.target;
+            self.velocity = 0.;
+        } else {
+            self.position = next_pos;
+            self.velocity = next_vel;
+        }
+        self.position
+    }
+
+    fn sample(self, now: Instant) -> f32 {
+        let mut copy = self;
+        copy.advance(now)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct PressureState {
     bounds: Bounds<Pixels>,
     fade: HoverFade,
+    spring: PressSpring,
     position: Point<Pixels>,
     origin: Point<Pixels>,
     pointer: Point<Pixels>,
@@ -1340,6 +1409,7 @@ impl PressureState {
             target,
             started: now,
         };
+        self.spring.set_target(target, now);
     }
 }
 
@@ -1367,8 +1437,6 @@ impl Pressure {
 
     pub(super) fn projection(&self, tokens: &Tokens, padding: Pixels) -> Option<ProjectedPressure> {
         let state = self.state.clone();
-        let duration = self.duration;
-        let ease = self.ease;
         (!tokens.preferences().reduced_motion && !tokens.preferences().high_contrast).then_some(
             ProjectedPressure {
                 pose: Box::new(move || {
@@ -1378,7 +1446,7 @@ impl Pressure {
                         .map_or_else(PressVisual::default, |state| {
                             let state = state.get();
                             PressVisual {
-                                amount: state.fade.eased(Instant::now(), duration, ease),
+                                amount: state.spring.sample(Instant::now()),
                                 position: state.position,
                                 origin: state.origin,
                                 pressed_at: state.pressed_at,
@@ -1499,6 +1567,7 @@ impl Pressure {
                                     target: 0.,
                                     started: Instant::now(),
                                 },
+                                spring: PressSpring::new(Instant::now(), reduced),
                                 position: Point::default(),
                                 origin: Point::default(),
                                 pointer: Point::default(),
@@ -1508,10 +1577,11 @@ impl Pressure {
                         });
                         let mut pressed = state.get();
                         pressed.bounds = bounds;
+                        pressed.spring.reduced = reduced;
                         let now = Instant::now();
                         let following = !reduced && pressed.follow_contact(now, duration, ease);
+                        let amount = pressed.spring.advance(now);
                         state.set(pressed);
-                        let amount = pressed.fade.eased(now, duration, ease);
                         if let Some(visual) = &visual {
                             visual.set(PressVisual {
                                 amount,
@@ -1827,8 +1897,6 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
     let follow = !tokens.preferences().reduced_motion && !tokens.preferences().high_contrast;
     let offset = tokens.controls.lighting.press_offset;
     let sink = tokens.controls.lighting.press_sink;
-    let duration = tokens.motion.durations.micro;
-    let ease = tokens.motion.ease_out;
     RecessedContent {
         child: content.into_any_element(),
         offset: move |bounds: Bounds<Pixels>, window: &Window, cx: &mut App| {
@@ -1841,7 +1909,7 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
             {
                 let state = state.get();
                 if state.bounds.contains(&bounds.center()) && !focus.projective {
-                    let amount = state.fade.eased(Instant::now(), duration, ease);
+                    let amount = state.spring.sample(Instant::now());
                     let visual = PressVisual {
                         amount,
                         position: state.position,
@@ -2506,14 +2574,10 @@ fn droplet_glint(
             };
             let visual = pressure
                 .as_ref()
-                .and_then(|(pressure, duration)| {
+                .and_then(|(pressure, _)| {
                     let pressed = pressure.borrow().as_ref()?.get();
                     Some(PressVisual {
-                        amount: pressed.fade.eased(
-                            Instant::now(),
-                            *duration,
-                            press_motion.ease_out,
-                        ),
+                        amount: pressed.spring.sample(Instant::now()),
                         position: pressed.position,
                         origin: pressed.origin,
                         pressed_at: pressed.pressed_at,
@@ -2793,6 +2857,7 @@ mod tests {
         let mut pressure = PressureState {
             bounds,
             fade: HoverFade::new(0., 0., now),
+            spring: PressSpring::new(now, false),
             position: Point::default(),
             pointer: Point::default(),
             contact: None,
