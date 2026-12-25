@@ -16,6 +16,10 @@ pub fn row(
     row_highlighted(id, label, on, false, tokens)
 }
 
+fn row_accessibility_and_face(on: bool, highlighted: bool) -> (gpui::Toggled, Option<bool>) {
+    (controls::toggled(on), Some(highlighted))
+}
+
 /// A toggle row with an optional keyboard-cursor highlight inside the tilted
 /// Pebble face, keeping `aria_toggled` tied to `on`.
 pub fn row_highlighted(
@@ -29,12 +33,13 @@ pub fn row_highlighted(
     let id = id.into();
     let radius = pebble::Shape::Rounded.radius(tokens);
     let ink = materials::frost_palette(tokens).1;
+    let (aria_toggled, face_selected) = row_accessibility_and_face(on, highlighted);
     let base = div()
         .id(ElementId::from(id.clone()))
         .debug_selector(move || id.to_string())
         .role(Role::Switch)
         .aria_label(label.clone())
-        .aria_toggled(controls::toggled(on))
+        .aria_toggled(aria_toggled)
         .relative()
         .w_full()
         .min_h(px(tokens.controls.target))
@@ -57,7 +62,7 @@ pub fn row_highlighted(
             .gap_2()
             .rounded(px(radius))
             .child(pebble::face_layer(
-                Some(highlighted),
+                face_selected,
                 true,
                 pebble::Style::default(),
                 radius,
@@ -78,6 +83,18 @@ mod tests {
     #[test]
     fn test_toggle_row_highlighted_builds() {
         let tokens = Tokens::default();
+        assert_eq!(
+            row_accessibility_and_face(true, false),
+            (gpui::Toggled::True, Some(false))
+        );
+        assert_eq!(
+            row_accessibility_and_face(false, true),
+            (gpui::Toggled::False, Some(true))
+        );
+        assert_eq!(
+            row_accessibility_and_face(true, true),
+            (gpui::Toggled::True, Some(true))
+        );
         let _ = row("toggle-default", "Wi-Fi", true, &tokens);
         let _ = row_highlighted("toggle-highlighted", "Bluetooth", false, true, &tokens);
     }

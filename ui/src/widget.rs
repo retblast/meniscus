@@ -140,19 +140,9 @@ impl Widget {
     pub fn build(self, tokens: &Tokens) -> Stateful<Div> {
         let ink = materials::to_rgba(tokens.colors.ink);
         let muted = metadata_ink(tokens);
-        let height = if self.compact {
-            (tokens.controls.target - 6.).max(22.)
-        } else {
-            tokens.controls.target
-        };
-        let diameter = if self.compact {
-            height - 4.
-        } else {
-            tokens.controls.target - 6.
-        };
-        let pr = if self.compact { 8. } else { 10. };
-        let text_size = if self.compact { 11. } else { 12. };
-        let gap = if self.compact { px(6.) } else { px(8.) };
+        let (height, diameter, pr, text_size, gap_px) =
+            widget_metrics(self.compact, tokens.controls.target);
+        let gap = px(gap_px);
         let radius = diameter / 2.;
         let icon_size = (diameter * 0.62).clamp(12., 16.);
         let style = pebble::Style::circle();
@@ -259,6 +249,15 @@ impl Widget {
     }
 }
 
+fn widget_metrics(compact: bool, target: f32) -> (f32, f32, f32, f32, f32) {
+    if compact {
+        let height = (target - 6.).max(22.);
+        (height, height - 4., 8., 11., 6.)
+    } else {
+        (target, target - 6., 10., 12., 8.)
+    }
+}
+
 /// Convenience constructor for a status Widget builder.
 pub fn status(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Widget {
     Widget::new(id, label)
@@ -338,6 +337,21 @@ mod tests {
     #[test]
     fn test_ui_widget_compact_builder() {
         let tokens = Tokens::default();
+        let default_metrics = widget_metrics(false, tokens.controls.target);
+        let compact_metrics = widget_metrics(true, tokens.controls.target);
+        assert_eq!(default_metrics.0, tokens.controls.target);
+        assert_eq!(default_metrics.1, tokens.controls.target - 6.);
+        assert_eq!(default_metrics.2, 10.);
+        assert_eq!(default_metrics.3, 12.);
+        assert_eq!(default_metrics.4, 8.);
+        assert_eq!(compact_metrics.0, (tokens.controls.target - 6.).max(22.));
+        assert_eq!(compact_metrics.1, compact_metrics.0 - 4.);
+        assert_eq!(compact_metrics.2, 8.);
+        assert_eq!(compact_metrics.3, 11.);
+        assert_eq!(compact_metrics.4, 6.);
+        assert!(compact_metrics.0 < default_metrics.0);
+        assert!(compact_metrics.1 < default_metrics.1);
+
         let default_widget = status("default-w", "Default").icon(IconName::Activity);
         assert!(!default_widget.compact);
         let compact_widget = status("compact-w", "Compact")

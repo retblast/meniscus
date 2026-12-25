@@ -196,18 +196,15 @@ pub fn pressable_frost_panel(
             panel
                 .bg(fill)
                 .border_1()
-                .border_color(materials::to_rgba(if prefs.high_contrast {
-                    tokens.fallbacks.edge
+                .border_color(if prefs.high_contrast {
+                    materials::to_rgba(tokens.fallbacks.edge)
                 } else {
-                    // Scale border alpha with emerge progress so the rim fades in smoothly.
-                    let mut rim = frost_tokens.rim.dark;
-                    if border_dark.a > 0. {
-                        rim = rim.with_opacity(super::color::Opacity::from_percent(
-                            ((border_dark.a * t) * 100.).round() as u8,
-                        ));
+                    // Scale border alpha continuously with emerge progress so the rim fades smoothly.
+                    Rgba {
+                        a: border_dark.a * t,
+                        ..border_dark
                     }
-                    rim
-                }))
+                })
         })
         .text_color(ink)
         .rounded(px(radius_f32))

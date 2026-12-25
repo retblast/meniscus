@@ -347,13 +347,7 @@ impl ProjectiveControl {
             .flex_shrink_0()
             .rounded(px(radius))
             .text_color(ink)
-            .text_size(px(if text_sm {
-                12.
-            } else if bar {
-                13.
-            } else {
-                12.
-            }))
+            .text_size(px(if !text_sm && bar { 13. } else { 12. }))
             .when(selected, |control| {
                 control.font_weight(gpui::FontWeight::SEMIBOLD)
             })
