@@ -19,7 +19,7 @@
 //! absorption bottom-to-top across every overlapping region so stacked glass
 //! reads as optically thicker rather than see-through glass-on-glass.
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::materials::SurfaceLight;
 use super::{Preferences, SurfaceRegion, SurfaceTag, Tokens};
@@ -29,10 +29,49 @@ use gpui::{
     Subscription, Window, canvas, compositor_layer, prelude::*,
 };
 
+/// Hashable identity key for deduplicating [`CompositorRegion`] entries in O(1).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct RegionKey {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    radius: u32,
+    tag: CompositorTag,
+}
+
+impl RegionKey {
+    fn from_region(region: &CompositorRegion) -> Self {
+        Self {
+            x: region.x.to_bits(),
+            y: region.y.to_bits(),
+            width: region.width.to_bits(),
+            height: region.height.to_bits(),
+            radius: region.radius.to_bits(),
+            tag: region.tag.clone(),
+        }
+    }
+}
+
 /// Regions recorded while components paint, flushed once after the frame.
+#[derive(Default)]
 struct PendingRegions {
     scheduled: bool,
     regions: Vec<CompositorRegion>,
+    seen: HashSet<RegionKey>,
+}
+
+impl PendingRegions {
+    fn push_unique(&mut self, region: CompositorRegion) -> bool {
+        if self.regions.len() >= MAX_COMPOSITOR_REGIONS {
+            return false;
+        }
+        if !self.seen.insert(RegionKey::from_region(&region)) {
+            return false;
+        }
+        self.regions.push(region);
+        true
+    }
 }
 
 thread_local! {
@@ -40,19 +79,20 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+/// Drop any pending frame-region entries for a closed window immediately.
+pub fn clear_window_regions(window: AnyWindowHandle) {
+    FRAME_REGIONS.with(|cell| {
+        cell.borrow_mut().remove(&window);
+    });
+}
+
 fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
     let key = window.window_handle();
     let schedule = FRAME_REGIONS.with(|cell| {
         let mut map = cell.borrow_mut();
-        let pending = map.entry(key).or_insert_with(|| PendingRegions {
-            scheduled: false,
-            regions: Vec::new(),
-        });
-        if let Some(region) = region
-            && pending.regions.len() < MAX_COMPOSITOR_REGIONS
-            && !pending.regions.iter().any(|existing| existing == &region)
-        {
-            pending.regions.push(region);
+        let pending = map.entry(key).or_default();
+        if let Some(region) = region {
+            pending.push_unique(region);
         }
         let schedule = !pending.scheduled;
         pending.scheduled = true;
@@ -666,6 +706,32 @@ mod tests {
         let result = split.update(cx, |_, window, _| {
             assert_eq!(window.painted_quads().len(), 1);
             assert_eq!(window.painted_overlay_quads().len(), 1);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[test]
+    fn test_theme_compositor_pending_regions_dedupes_preserving_order() -> Result<()> {
+        let mut pending = PendingRegions::default();
+        let first = CompositorRegion::new(4., 6., 80., 30., 15., "frost");
+        let second = CompositorRegion::new(10., 10., 40., 20., 8., "glass");
+        assert!(pending.push_unique(first.clone()));
+        assert!(!pending.push_unique(first.clone()));
+        assert!(pending.push_unique(second.clone()));
+        assert_eq!(pending.regions, vec![first, second]);
+        Ok(())
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_clear_window_regions_drops_pending(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let result = window.update(cx, |_, window, _| {
+            let bounds = Bounds::new(point(px(4.), px(6.)), size(px(80.), px(30.)));
+            record_bounds(window, bounds, 15., SurfaceTag::Frost, supported());
+            let handle = window.window_handle();
+            assert!(FRAME_REGIONS.with(|cell| cell.borrow().contains_key(&handle)));
+            clear_window_regions(handle);
+            assert!(!FRAME_REGIONS.with(|cell| cell.borrow().contains_key(&handle)));
         });
         assert!(result.is_ok(), "window update should succeed");
     }

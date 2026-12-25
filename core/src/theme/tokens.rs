@@ -424,6 +424,31 @@ pub struct Tokens {
     bar_lighting: bool,
 }
 
+struct Inks {
+    items: [Color; 2],
+    len: usize,
+}
+
+impl Inks {
+    const fn from_single(color: Color) -> Self {
+        Self {
+            items: [color, color],
+            len: 1,
+        }
+    }
+
+    fn push(&mut self, color: Color) {
+        if self.len < self.items.len() {
+            self.items[self.len] = color;
+            self.len += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[Color] {
+        &self.items[..self.len]
+    }
+}
+
 /// A translucent material before the contrast rule: its tint, its solid
 /// fallback, the opacity it may not go below, and the inks its tint must
 /// carry.
@@ -438,7 +463,7 @@ pub struct Translucent {
     /// The inks the tint rises for. Glass and frost carry only the darkest
     /// ink, `colors.ink`: their other text falls back toward it where its
     /// designed ink would not read, see [`TextInks`].
-    inks: Vec<Color>,
+    inks: Inks,
     states: &'static [ControlState],
 }
 
@@ -757,7 +782,7 @@ impl Tokens {
         if selected.is_some() && !solid {
             hug.tint_with(accent, 0.06, &[accent_ink]);
         }
-        hug.inks = vec![accent_ink];
+        hug.inks = Inks::from_single(accent_ink);
         let on_frost = Backdrop {
             darkest: frost_fill.over(backdrop.darkest),
             lightest: frost_fill.over(backdrop.lightest),
@@ -892,7 +917,7 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
             tint: glass.tint,
             fallback: fallback.glass,
             floor: glass_floor,
-            inks: vec![colors.ink],
+            inks: Inks::from_single(colors.ink),
             states: &[ControlState::Resting],
         },
         // Controls are drawn on utility glass, so every enabled state reads.
@@ -901,7 +926,7 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
             tint: glass.utility_tint,
             fallback: fallback.utility,
             floor: glass_floor.stacked(glass.utility_opacity),
-            inks: vec![colors.ink],
+            inks: Inks::from_single(colors.ink),
             states: &ControlState::ENABLED,
         },
         Translucent {
@@ -909,7 +934,7 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
             tint: frost.tint,
             fallback: fallback.frost,
             floor: preferences.frost_opacity.unwrap_or(frost.popover_opacity),
-            inks: vec![colors.ink],
+            inks: Inks::from_single(colors.ink),
             states: &[ControlState::Resting],
         },
         // A selected label is bold accent ink on the hug.
@@ -918,7 +943,7 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
             tint: controls.selection.tint,
             fallback: fallback.frost,
             floor: controls.selection.opacity,
-            inks: vec![colors.accent_ink],
+            inks: Inks::from_single(colors.accent_ink),
             states: &[ControlState::Selected],
         },
         // A tooltip's light text is hardest to read over the lightest
@@ -929,7 +954,7 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
             tint: dark_frost.tint,
             fallback: dark_frost.tint,
             floor: dark_frost.opacity,
-            inks: vec![colors.ink_inverse],
+            inks: Inks::from_single(colors.ink_inverse),
             states: &[ControlState::Resting],
         },
     ]
@@ -953,7 +978,7 @@ impl Translucent {
     pub fn surface(&self, accent: Color) -> Surface<'_> {
         Surface {
             tint: self.tint,
-            inks: &self.inks,
+            inks: self.inks.as_slice(),
             states: self.states,
             accent,
         }

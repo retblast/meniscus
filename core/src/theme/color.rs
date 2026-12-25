@@ -136,7 +136,7 @@ impl FromStr for Color {
 
     fn from_str(text: &str) -> crate::Result<Self> {
         let invalid =
-            || crate::Error::from(format!("`{text}` is not a #RRGGBB or #RRGGBBAA colour"));
+            || crate::Error::InvalidColor(format!("`{text}` is not a #RRGGBB or #RRGGBBAA colour"));
         let digits = text.strip_prefix('#').ok_or_else(invalid)?;
         if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid());

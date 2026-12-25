@@ -233,10 +233,13 @@ pub fn shadow_pixels(
     let (key, key_color) = layer(shadow.key)?;
     let (contact, contact_color) = layer(shadow.contact)?;
     let shape = coverage(outline, [width, height], scale, 0., &needed)?;
-    let mut pixels = Vec::with_capacity(width * height * 4);
+    let mut pixels = vec![0u8; width * height * 4];
     for row in 0..height {
         needed().then_some(())?;
-        for index in row * width..(row + 1) * width {
+        let row_start = row * width;
+        let row_pixels = &mut pixels[row_start * 4..(row_start + width) * 4];
+        for (col, pixel) in row_pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let index = row_start + col;
             let outside = 1. - shape[index];
             let under = key[index] * f32::from(key_color.alpha) / 255.;
             let over = contact[index] * f32::from(contact_color.alpha) / 255.;
@@ -250,12 +253,10 @@ pub fn shadow_pixels(
                     / alpha;
                 channel.round() as u8
             };
-            pixels.extend([
-                mix(contact_color.red, key_color.red),
-                mix(contact_color.green, key_color.green),
-                mix(contact_color.blue, key_color.blue),
-                (alpha * outside * 255.).round() as u8,
-            ]);
+            pixel[0] = mix(contact_color.red, key_color.red);
+            pixel[1] = mix(contact_color.green, key_color.green);
+            pixel[2] = mix(contact_color.blue, key_color.blue);
+            pixel[3] = (alpha * outside * 255.).round() as u8;
         }
     }
     Some(pixels)
@@ -275,19 +276,46 @@ fn coverage(
     const SAMPLES: usize = 4;
     let [width, height] = size;
     let mut cover = vec![0.; width * height];
+    if outline.is_empty() || width == 0 || height == 0 {
+        return Some(cover);
+    }
     let points: Vec<[f32; 2]> = outline
         .iter()
         .map(|&[x, y]| [x * scale, y * scale + down])
         .collect();
-    let edges = || points.iter().zip(points.iter().cycle().skip(1));
+    let mut edges = Vec::with_capacity(points.len());
+    let mut row_edges: Vec<Vec<usize>> = vec![Vec::new(); height];
+    let height_f = height as f32;
+    for (from, to) in points.iter().zip(points.iter().cycle().skip(1)) {
+        if from[1] == to[1] {
+            continue;
+        }
+        let min_y = from[1].min(to[1]);
+        let max_y = from[1].max(to[1]);
+        if max_y <= 0. || min_y >= height_f {
+            continue;
+        }
+        let edge_idx = edges.len();
+        edges.push((*from, *to));
+        let first_row = min_y.floor().max(0.) as usize;
+        let last_row = max_y.ceil().min(height_f) as usize;
+        for bucket in row_edges.iter_mut().take(last_row).skip(first_row) {
+            bucket.push(edge_idx);
+        }
+    }
     let mut crossings = Vec::with_capacity(8);
     for row in 0..height {
         needed().then_some(())?;
+        let active = &row_edges[row];
+        if active.is_empty() {
+            continue;
+        }
         let cells = &mut cover[row * width..(row + 1) * width];
         for sample in 0..SAMPLES {
             let y = row as f32 + (sample as f32 + 0.5) / SAMPLES as f32;
             crossings.clear();
-            for (from, to) in edges() {
+            for &edge_idx in active {
+                let (from, to) = edges[edge_idx];
                 if (from[1] <= y && y < to[1]) || (to[1] <= y && y < from[1]) {
                     let along = (y - from[1]) / (to[1] - from[1]);
                     crossings.push(from[0] + (to[0] - from[0]) * along);

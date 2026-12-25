@@ -1311,6 +1311,61 @@ struct RimLight {
     color: Rgba,
 }
 
+fn hash_outline_and_width(outline: &[[f32; 2]], width_bits: u32) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix = |h: &mut u64, value: u32| {
+        *h ^= u64::from(value);
+        *h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(&mut hash, width_bits);
+    mix(&mut hash, outline.len() as u32);
+    for &[x, y] in outline {
+        mix(&mut hash, x.to_bits());
+        mix(&mut hash, y.to_bits());
+    }
+    hash
+}
+
+fn outline_bits_eq(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(&[ax, ay], &[bx, by])| {
+            ax.to_bits() == bx.to_bits() && ay.to_bits() == by.to_bits()
+        })
+}
+
+fn with_cached_inset<R>(outline: &[[f32; 2]], width: f32, f: impl FnOnce(&[[f32; 2]]) -> R) -> R {
+    use std::cell::RefCell;
+
+    const MAX_ENTRIES: usize = 16;
+
+    type Entry = (u64, u32, Vec<[f32; 2]>, Vec<[f32; 2]>);
+
+    thread_local! {
+        static INSET_CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    }
+
+    let width_bits = width.to_bits();
+    let hash = hash_outline_and_width(outline, width_bits);
+
+    INSET_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        if let Some(entry) = entries.iter().find(|(h, wb, key, _)| {
+            *h == hash && *wb == width_bits && outline_bits_eq(key, outline)
+        }) {
+            return f(&entry.3);
+        }
+        let inset = depth::inset(outline, width);
+        if entries.len() >= MAX_ENTRIES {
+            entries.remove(0);
+        }
+        entries.push((hash, width_bits, outline.to_vec(), inset));
+        let Some((_, _, _, cached)) = entries.last() else {
+            return f(&[]);
+        };
+        f(cached)
+    })
+}
+
 impl RimLight {
     /// Follow the outline continuously through the sides, corners, and nub.
     /// Batch strips by brightness so a long edge needs only a few paint calls.
@@ -1319,36 +1374,37 @@ impl RimLight {
         if self.reach <= 0. || self.color.a <= 0. {
             return;
         }
-        let inset = depth::inset(outline, width);
         let mut builders: [Option<PathBuilder>; LEVELS] = std::array::from_fn(|_| None);
         let point_at =
             |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        for (index, &a) in outline.iter().enumerate() {
-            let next = (index + 1) % outline.len();
-            let b = outline[next];
-            let pieces = ((b[0] - a[0]).hypot(b[1] - a[1]) / 6.).ceil().max(1.) as usize;
-            for piece in 0..pieces {
-                let from = piece as f32 / pieces as f32;
-                let to = (piece + 1) as f32 / pieces as f32;
-                let [x, y] = point_at(a, b, (from + to) / 2.);
-                let distance = (x - self.center[0]).hypot(y - self.center[1]);
-                let amount = (1. - distance / self.reach).max(0.).powi(2);
-                let level = (amount * LEVELS as f32).round() as usize;
-                if level == 0 {
-                    continue;
+        with_cached_inset(outline, width, |inset| {
+            for (index, &a) in outline.iter().enumerate() {
+                let next = (index + 1) % outline.len();
+                let b = outline[next];
+                let pieces = ((b[0] - a[0]).hypot(b[1] - a[1]) / 6.).ceil().max(1.) as usize;
+                for piece in 0..pieces {
+                    let from = piece as f32 / pieces as f32;
+                    let to = (piece + 1) as f32 / pieces as f32;
+                    let [x, y] = point_at(a, b, (from + to) / 2.);
+                    let distance = (x - self.center[0]).hypot(y - self.center[1]);
+                    let amount = (1. - distance / self.reach).max(0.).powi(2);
+                    let level = (amount * LEVELS as f32).round() as usize;
+                    if level == 0 {
+                        continue;
+                    }
+                    let inner = |t| point_at(inset[index], inset[next], t);
+                    let polygon = [
+                        point_at(a, b, from),
+                        point_at(a, b, to),
+                        inner(to),
+                        inner(from),
+                    ];
+                    let polygon = polygon.map(|[x, y]| self.origin + point(px(x), px(y)));
+                    let builder = builders[level - 1].get_or_insert_with(PathBuilder::fill);
+                    builder.add_polygon(&polygon, true);
                 }
-                let inner = |t| point_at(inset[index], inset[next], t);
-                let polygon = [
-                    point_at(a, b, from),
-                    point_at(a, b, to),
-                    inner(to),
-                    inner(from),
-                ];
-                let polygon = polygon.map(|[x, y]| self.origin + point(px(x), px(y)));
-                let builder = builders[level - 1].get_or_insert_with(PathBuilder::fill);
-                builder.add_polygon(&polygon, true);
             }
-        }
+        });
         for (index, builder) in builders.into_iter().enumerate() {
             if let Some(builder) = builder
                 && let Ok(path) = builder.build()

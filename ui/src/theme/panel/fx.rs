@@ -78,11 +78,38 @@ impl RefractionBackdrop {
         let mut image = image::RgbaImage::new(width, height);
         let mut crossings = Vec::new();
         let mut nearest = vec![(band * band, [0., 0.]); width as usize];
-        for y in 0..height {
+        // Bucket edges by their Y-interval expanded by `band` so each row only
+        // visits edges that can produce a crossing or fall within `band`.
+        let mut row_edges: Vec<Vec<usize>> = vec![Vec::new(); height as usize];
+        if height > 0 {
+            for (edge_index, (&[_ax, ay], &[_bx, by])) in outline
+                .iter()
+                .zip(outline.iter().cycle().skip(1))
+                .enumerate()
+            {
+                let low = (ay.min(by) - band) * scale - 0.5;
+                let high = (ay.max(by) + band) * scale - 0.5;
+                if high < 0. {
+                    continue;
+                }
+                let start_row = low.floor().max(0.) as usize;
+                let end_row = (high.ceil().max(0.) as usize).min(height as usize - 1);
+                if start_row <= end_row {
+                    for bucket in &mut row_edges[start_row..=end_row] {
+                        bucket.push(edge_index);
+                    }
+                }
+            }
+        }
+        let edge_count = outline.len();
+        for (y, bucket) in row_edges.iter().enumerate() {
+            let y = y as u32;
             let py = (y as f32 + 0.5) / scale;
             crossings.clear();
             nearest.fill((band * band, [0., 0.]));
-            for (&[ax, ay], &[bx, by]) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+            for &edge_index in bucket {
+                let [ax, ay] = outline[edge_index];
+                let [bx, by] = outline[(edge_index + 1) % edge_count];
                 let (dx, dy) = (bx - ax, by - ay);
                 if (ay <= py && py < by) || (by <= py && py < ay) {
                     crossings.push(ax + (py - ay) / dy * dx);

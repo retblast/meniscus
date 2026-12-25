@@ -154,55 +154,37 @@ impl ToastPresenter {
 /// How far the toast has appeared: 0 away, 1 in place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastPresence {
-    from: f32,
-    target: f32,
-    started: Instant,
+    state: crate::osd::PresenceState,
 }
 
 impl ToastPresence {
     pub fn entering(now: Instant) -> Self {
         Self {
-            from: 0.,
-            target: 1.,
-            started: now,
+            state: crate::osd::PresenceState::entering(now),
         }
     }
 
     /// A presence already resting fully visible, for a restored card.
     pub fn visible(now: Instant) -> Self {
         Self {
-            from: 1.,
-            target: 1.,
-            started: now,
+            state: crate::osd::PresenceState::visible(now),
         }
     }
 
     pub fn at(&self, now: Instant, duration: Duration) -> f32 {
-        let distance = (self.target - self.from).abs();
-        let full = duration.as_secs_f32() * distance;
-        if full <= 0. {
-            return self.target;
-        }
-        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
-        self.from + (self.target - self.from) * (elapsed / full).min(1.)
+        self.state.at(now, duration)
     }
 
     pub fn turn(&mut self, target: f32, now: Instant, duration: Duration) {
-        if self.target != target {
-            *self = Self {
-                from: self.at(now, duration),
-                target,
-                started: now,
-            };
-        }
+        self.state.turn(target, now, duration);
     }
 
     pub fn target(&self) -> f32 {
-        self.target
+        self.state.target()
     }
 
     pub fn leaving(&self) -> bool {
-        self.target == 0.
+        self.state.leaving()
     }
 }
 

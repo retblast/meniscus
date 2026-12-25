@@ -579,8 +579,15 @@ fn main() {
             let text_system = std::sync::Arc::clone(cx.text_system());
             let installed = text_system.all_font_names();
             let font_file = fonts::resolve_emoji_font_file(font_files.emoji.as_deref());
-            fonts::load_emoji_fallback(&text_system, &installed, font_file.as_deref());
             cx.set_global(families);
+            let emoji_task = cx.background_executor().spawn(async move {
+                fonts::load_emoji_fallback(&text_system, &installed, font_file.as_deref());
+            });
+            cx.spawn(async move |cx| {
+                emoji_task.await;
+                cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
             let task = cx.open_window(WindowOptions::default(), |window, cx| {
                 window.set_window_title("Meniscus Gallery");
                 cx.new(|cx| {
