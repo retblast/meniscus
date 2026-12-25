@@ -250,6 +250,66 @@ pub fn pressable_frost_panel(
     )
 }
 
+/// Docked in-window popover card that emerges smoothly without a host-supplied
+/// [`RefractionBackdrop`].
+///
+/// Scales shadow and rim alpha with [`emerge_depth_opacity`] and fades content
+/// with [`page_opacity`] so the card settles without a hard swap.
+pub fn emerging_card(
+    id: impl Into<SharedString>,
+    progress: f32,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let prefs = tokens.preferences();
+    let reduced = prefs.reduced_motion;
+    let t = emerge_progress(progress, reduced);
+    let depth_opacity = emerge_depth_opacity(progress, reduced);
+    let content_opacity = page_opacity(t, tokens.motion.popover.page_fade_end, reduced);
+    let frost_tokens = tokens.meniscus().frost;
+    let (frost, ink, _secondary) = materials::frost_palette(tokens);
+    let fill = emerge_frost_fill(frost, progress, reduced);
+    let radius_f32 = tokens.radii.container;
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let scale = |color: Rgba| Rgba {
+        a: color.a * depth_opacity,
+        ..color
+    };
+    let shadows = if prefs.high_contrast {
+        Vec::new()
+    } else {
+        let mut key = shadow_layer(frost_tokens.shadow.key);
+        let mut contact = shadow_layer(frost_tokens.shadow.contact);
+        key.color.a *= depth_opacity;
+        contact.color.a *= depth_opacity;
+        vec![key, contact]
+    };
+    let card = div()
+        .id(ElementId::from(id.into()))
+        .relative()
+        .when(!translucent, |panel| panel.bg(fill))
+        .text_color(ink)
+        .rounded(px(radius_f32))
+        .overflow_hidden()
+        .when(translucent, |panel| {
+            panel.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
+        .child(super::compositor::surface_hint(
+            radius_f32,
+            SurfaceTag::Frost,
+            prefs,
+        ))
+        .when(!translucent, |panel| {
+            panel.child(materials::surface_rim(
+                radius_f32,
+                scale(materials::to_rgba(frost_tokens.rim.light)),
+                scale(materials::to_rgba(frost_tokens.rim.dark)),
+            ))
+        })
+        .child(div().size_full().opacity(content_opacity).child(content));
+    outer_drop_shadows(card, radius_f32, shadows)
+}
+
 /// Paint a resolved panel inside any GPUI surface.
 ///
 /// The element is sized to `visuals.surface.size` in surface-local pixels.
@@ -309,7 +369,10 @@ impl PanelRenderer {
             .h(card.size.height)
             .p(px(1.))
             .occlude();
-        let faded_content = div().opacity(content_opacity).child(panel_content);
+        let faded_content = div()
+            .size_full()
+            .opacity(content_opacity)
+            .child(panel_content);
         let (content, press) = if panel_press_enabled(
             progress,
             reduced,
@@ -342,12 +405,22 @@ impl PanelRenderer {
         {
             body = body.child(
                 div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
                     .opacity(blob_opacity)
                     .child(paint_outline(blob.clone(), visuals.fill)),
             );
         }
         let body = body
-            .child(div().opacity(depth_opacity).child(depth))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .opacity(depth_opacity)
+                    .child(depth),
+            )
             .child(content);
         let body = if let Some(press) = press {
             controls::project_panel(body, press, card, tokens, |_| {}).into_any_element()
@@ -441,5 +514,30 @@ mod tests {
         assert!(!panel_press_enabled(1.0, false, false, true));
         assert!(panel_press_enabled(1.0, false, false, false));
         assert!(panel_press_enabled(0.3, true, false, false));
+    }
+
+    #[test]
+    fn test_emerging_card_across_progress_and_reduced_motion() {
+        let mut tokens = Tokens::default();
+        let fade_end = tokens.motion.popover.page_fade_end;
+
+        for progress in [0.0_f32, 0.5, 1.0] {
+            let _ = emerging_card(format!("card-{progress}"), progress, div(), &tokens);
+            let t = emerge_progress(progress, false);
+            let depth = emerge_depth_opacity(progress, false);
+            let content = page_opacity(t, fade_end, false);
+            assert!((0.0..=1.0).contains(&depth));
+            assert!((0.0..=1.0).contains(&content));
+        }
+
+        let mut prefs = tokens.preferences();
+        prefs.reduced_motion = true;
+        tokens.set_preferences(prefs);
+        let _ = emerging_card("card-reduced", 0.2, div(), &tokens);
+        assert_eq!(emerge_depth_opacity(0.2, true), 1.0);
+        assert_eq!(
+            page_opacity(emerge_progress(0.2, true), fade_end, true),
+            1.0
+        );
     }
 }

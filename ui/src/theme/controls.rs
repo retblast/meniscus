@@ -838,10 +838,21 @@ pub struct SegmentedGroup<'a> {
 
 impl SegmentedGroup<'_> {
     pub fn with_choice(
+        self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        chosen: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.with_highlighted_choice(id, label, chosen, false, on_click)
+    }
+
+    pub fn with_highlighted_choice(
         mut self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         chosen: bool,
+        highlighted: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let id = id.into();
@@ -854,7 +865,7 @@ impl SegmentedGroup<'_> {
             id,
             label,
             content,
-            Some(chosen),
+            Some(chosen || highlighted),
             Some(chosen),
             true,
             crate::theme::pebble::Style::default(),
@@ -1897,7 +1908,7 @@ pub(super) fn button_press(
 }
 
 /// One layer of a shadow.
-pub(super) fn shadow_layer(layer: ShadowLayer) -> BoxShadow {
+pub fn shadow_layer(layer: ShadowLayer) -> BoxShadow {
     BoxShadow {
         color: to_rgba(layer.color).into(),
         offset: point(px(0.), px(layer.y)),
@@ -1905,6 +1916,19 @@ pub(super) fn shadow_layer(layer: ShadowLayer) -> BoxShadow {
         spread_radius: px(0.),
         inset: false,
     }
+}
+
+/// The key and contact drop shadows for a frost surface, empty under high
+/// contrast.
+pub fn frost_shadows(tokens: &Tokens) -> Vec<BoxShadow> {
+    if tokens.preferences().high_contrast {
+        return Vec::new();
+    }
+    let frost = tokens.meniscus().frost;
+    vec![
+        shadow_layer(frost.shadow.key),
+        shadow_layer(frost.shadow.contact),
+    ]
 }
 
 /// A vertical gradient, from `bottom` to `top`.
@@ -1996,7 +2020,7 @@ struct OuterShadow {
 
 /// Wrap an element so its drop shadows are clipped to the area outside its
 /// bounds before the child paints its translucent face.
-pub(super) fn outer_drop_shadows(
+pub fn outer_drop_shadows(
     child: impl IntoElement,
     radius: f32,
     shadows: Vec<BoxShadow>,
@@ -3459,6 +3483,34 @@ mod tests {
         assert_eq!(centred.rotate_x.0, 0.);
         assert_eq!(centred.rotate_y.0, 0.);
         assert!((f32::from(centred.recession) - 4. * 0.35).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_frost_shadows_respects_high_contrast() -> Result<()> {
+        let normal = Tokens::default();
+        let shadows = frost_shadows(&normal);
+        assert_eq!(shadows.len(), 2);
+        let frost = normal.meniscus().frost;
+        assert_eq!(shadows[0], shadow_layer(frost.shadow.key));
+        assert_eq!(shadows[1], shadow_layer(frost.shadow.contact));
+
+        let mut hc = Tokens::default();
+        hc.set_preferences(crate::theme::Preferences {
+            high_contrast: true,
+            ..Default::default()
+        });
+        assert!(frost_shadows(&hc).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_segmented_with_highlighted_choice() -> Result<()> {
+        let tokens = Tokens::default();
+        let _ = segmented("seg-test", &tokens)
+            .with_choice("a", "A", true, |_, _, _| {})
+            .with_highlighted_choice("b", "B", false, true, |_, _, _| {})
+            .finish();
         Ok(())
     }
 }

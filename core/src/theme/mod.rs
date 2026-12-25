@@ -17,7 +17,7 @@ pub use color::{MIN_MARK_CONTRAST, MIN_TEXT_CONTRAST};
 pub use contrast::{Backdrop, BlurTone};
 pub use depth::{Card, Margin, Pointer};
 pub use meniscus::{Meniscus, Palette};
-pub use motion::{CubicBezier, DockMotion, DragMotion};
+pub use motion::{CubicBezier, DockMotion, DragMotion, Motion};
 pub use preferences::Preferences;
 pub use surface_tag::{BlurCapability, SurfaceOptics, SurfaceRegion, SurfaceTag};
 pub use tokens::{ControlState, MaterialType, RiverSlate, SeaGlassMaterial, Tokens};

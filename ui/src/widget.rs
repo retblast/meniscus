@@ -48,6 +48,7 @@ pub struct Widget {
     icon_content: Option<AnyElement>,
     metadata: Option<AnyElement>,
     action: Option<Action>,
+    compact: bool,
 }
 
 impl Widget {
@@ -60,7 +61,14 @@ impl Widget {
             icon_content: None,
             metadata: None,
             action: None,
+            compact: false,
         }
+    }
+
+    /// Use denser footer dimensions when `compact` is `true`.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
     }
 
     /// Set the circular Pebble icon. Calling this clears any previously set
@@ -132,7 +140,19 @@ impl Widget {
     pub fn build(self, tokens: &Tokens) -> Stateful<Div> {
         let ink = materials::to_rgba(tokens.colors.ink);
         let muted = metadata_ink(tokens);
-        let diameter = tokens.controls.target - 6.;
+        let height = if self.compact {
+            (tokens.controls.target - 6.).max(22.)
+        } else {
+            tokens.controls.target
+        };
+        let diameter = if self.compact {
+            height - 4.
+        } else {
+            tokens.controls.target - 6.
+        };
+        let pr = if self.compact { 8. } else { 10. };
+        let text_size = if self.compact { 11. } else { 12. };
+        let gap = if self.compact { px(6.) } else { px(8.) };
         let radius = diameter / 2.;
         let icon_size = (diameter * 0.62).clamp(12., 16.);
         let style = pebble::Style::circle();
@@ -213,7 +233,7 @@ impl Widget {
                 .flex_1()
                 .min_w(px(0.))
                 .truncate()
-                .text_size(px(12.))
+                .text_size(px(text_size))
                 .font_features(materials::tabular_numbers())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
@@ -226,10 +246,10 @@ impl Widget {
             .relative()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(gap)
             .pl(px(3.))
-            .pr(px(10.))
-            .h(px(tokens.controls.target))
+            .pr(px(pr))
+            .h(px(height))
             .flex_shrink_0()
             .rounded_full()
             .bg(fill(tokens))
@@ -313,6 +333,20 @@ mod tests {
             .icon(IconName::Info);
         assert!(icon.action.is_none());
         assert_eq!(icon.icon, Some(IconName::Info));
+    }
+
+    #[test]
+    fn test_ui_widget_compact_builder() {
+        let tokens = Tokens::default();
+        let default_widget = status("default-w", "Default").icon(IconName::Activity);
+        assert!(!default_widget.compact);
+        let compact_widget = status("compact-w", "Compact")
+            .compact(true)
+            .icon(IconName::Activity)
+            .metadata("42%");
+        assert!(compact_widget.compact);
+        let _ = default_widget.build(&tokens);
+        let _ = compact_widget.build(&tokens);
     }
 
     #[gpui::test]

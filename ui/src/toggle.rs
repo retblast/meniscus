@@ -13,6 +13,18 @@ pub fn row(
     on: bool,
     tokens: &Tokens,
 ) -> Stateful<gpui::Div> {
+    row_highlighted(id, label, on, false, tokens)
+}
+
+/// A toggle row with an optional keyboard-cursor highlight inside the tilted
+/// Pebble face, keeping `aria_toggled` tied to `on`.
+pub fn row_highlighted(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on: bool,
+    highlighted: bool,
+    tokens: &Tokens,
+) -> Stateful<gpui::Div> {
     let label = label.into();
     let id = id.into();
     let radius = pebble::Shape::Rounded.radius(tokens);
@@ -45,7 +57,7 @@ pub fn row(
             .gap_2()
             .rounded(px(radius))
             .child(pebble::face_layer(
-                Some(false),
+                Some(highlighted),
                 true,
                 pebble::Style::default(),
                 radius,
@@ -57,4 +69,16 @@ pub fn row(
             .into_any_element()
     });
     controls::focus_ring(control, radius, tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_toggle_row_highlighted_builds() {
+        let tokens = Tokens::default();
+        let _ = row("toggle-default", "Wi-Fi", true, &tokens);
+        let _ = row_highlighted("toggle-highlighted", "Bluetooth", false, true, &tokens);
+    }
 }
