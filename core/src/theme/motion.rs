@@ -350,7 +350,13 @@ impl Spring {
         zeta: f32,
         dt: f32,
     ) -> (f32, f32) {
-        if dt <= 0. || omega <= 0. {
+        if dt <= 0.
+            || omega <= 0.
+            || zeta < 0.
+            || !dt.is_finite()
+            || !omega.is_finite()
+            || !zeta.is_finite()
+        {
             return (position, velocity);
         }
         let disp = position - target;
@@ -544,6 +550,20 @@ mod tests {
             px
         };
         assert!((sample_at(60) - sample_at(240)).abs() < 1e-4);
+
+        // Non-finite and negative inputs return the state unchanged.
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, 22., 0.68, f32::NAN),
+            (0.5, 1.0)
+        );
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, 22., -0.5, 0.016),
+            (0.5, 1.0)
+        );
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, f32::INFINITY, 1.0, 0.016),
+            (0.5, 1.0)
+        );
 
         Ok(())
     }

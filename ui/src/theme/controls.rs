@@ -1619,7 +1619,7 @@ impl Pressure {
                         }
                     });
                 }
-                if following || amount != press.fade.target {
+                if following || amount != press.spring.target {
                     window.request_animation_frame();
                 }
                 let frame = PressVisual {
@@ -3563,6 +3563,65 @@ mod tests {
             .with_choice("a", "A", true, |_, _, _| {})
             .with_highlighted_choice("b", "B", false, true, |_, _, _| {})
             .finish();
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_press_spring_and_liquid_spring() -> Result<()> {
+        let start = Instant::now();
+        let mut spring = PressSpring::new(start, false);
+        spring.set_target(1., start);
+        let mut prev = 0_f32;
+        let mut t = start;
+        for _ in 0..30 {
+            t += Duration::from_millis(16);
+            let cur = spring.advance(t);
+            assert!(cur >= prev, "PressSpring must be monotonic: {cur} < {prev}");
+            assert!(cur <= 1.0001, "PressSpring must not overshoot: {cur}");
+            prev = cur;
+        }
+        assert_eq!(spring.position, 1.);
+        assert_eq!(spring.velocity, 0.);
+
+        // Mid-flight reversal preserves position without jumping.
+        let mut mid = PressSpring::new(start, false);
+        mid.set_target(1., start);
+        let at_rev = mid.advance(start + Duration::from_millis(45));
+        assert!(at_rev > 0.2 && at_rev < 0.9);
+        mid.set_target(0., start + Duration::from_millis(45));
+        assert_eq!(mid.position, at_rev);
+
+        // Reduced motion snaps immediately to the target.
+        let mut reduced = PressSpring::new(start, true);
+        reduced.set_target(1., start);
+        assert_eq!(reduced.position, 1.);
+        assert_eq!(reduced.velocity, 0.);
+        reduced.set_target(0., start);
+        assert_eq!(reduced.position, 0.);
+        assert_eq!(reduced.velocity, 0.);
+
+        // LiquidSpring::step settles cleanly and step_hard never overshoots.
+        let mut liquid = LiquidSpring::new(0., start);
+        let mut last = liquid.step(1., 0.016, false);
+        for _ in 0..60 {
+            last = liquid.step(1., 0.016, false);
+        }
+        assert!(last.settled);
+        assert_eq!(last.fraction, 1.);
+
+        let snapped = liquid.step(0., 0.016, true);
+        assert!(snapped.settled);
+        assert_eq!(snapped.fraction, 0.);
+
+        let mut hard = LiquidSpring::new(0., start);
+        let mut prev_h = 0_f32;
+        for _ in 0..40 {
+            let v = hard.step_hard(1., 0.016, false);
+            assert!(v.fraction >= prev_h);
+            assert!(v.fraction <= 1.0001);
+            prev_h = v.fraction;
+        }
+        assert_eq!(hard.current, 1.);
         Ok(())
     }
 }
