@@ -5,7 +5,7 @@ from `main` before loading a note. Load only the notes the task needs.
 
 | File | Read when |
 | --- | --- |
-| _(none yet)_ | Add a shared topic note here and a row in this table. |
+| [consumer-ui.md](consumer-ui.md) | Building or refactoring UI in any R-suite consumer app (`rweb`, `rterm`, `rshell`, `rcode`). Contains exact signatures, recipes, banned shortcuts, and field-name traps. |
 
 ## Shared references
 
@@ -17,11 +17,16 @@ These documents already hold shared rules. Load them as needed:
 - [docs/mocks/kit/README.md](../docs/mocks/kit/README.md) — shared HTML mock kit.
 - [PLAN.md](../PLAN.md) — Meniscus architecture and milestones.
 
-## Adding a note
+## Adding or updating a note
 
 Create `agents/<topic>.md`, then add a row to the table above. Keep the file
 short, concrete, and agnostic to the coding tool and model. Do not copy a
 shared note into an application repository.
+
+When a pull request changes any consumer-facing primitive, signature, token
+field, `IconName` variant, or HTML mock kit class, update
+[consumer-ui.md](consumer-ui.md) in the same pull request so downstream apps
+always copy current recipes.
 
 ## New application setup
 
