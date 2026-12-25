@@ -935,7 +935,7 @@
 			root.setProperty("--rs-grain-opacity", params.grain.toFixed(3));
 			root.setProperty("--rs-grain-blend", theme === "light" ? "multiply" : "overlay");
 			const sheenAlpha = theme === "light"
-				? (1 - params.roughness) * 0.72 + 0.18
+				? (1 - params.roughness) * 0.40 + 0.08
 				: (1 - params.roughness) * 0.30 + 0.03;
 			const falloffAlpha = theme === "light"
 				? (1 - params.roughness) * 0.16 + 0.04

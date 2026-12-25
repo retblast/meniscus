@@ -409,7 +409,7 @@ pub fn tab_item_styled(
         }
     };
     let bevel_shadow = BoxShadow {
-        color: to_rgba(river_slate.chamfer_light()).into(),
+        color: to_rgba(river_slate.chamfer_light_for(style.selected_face)).into(),
         offset: point(px(0.), px(1.)),
         blur_radius: px(0.),
         spread_radius: px(0.),
