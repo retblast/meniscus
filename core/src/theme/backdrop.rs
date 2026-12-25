@@ -34,20 +34,20 @@ impl Area {
     }
 
     pub const fn right(self) -> i32 {
-        self.x + self.width
+        self.x.saturating_add(self.width)
     }
 
     pub const fn bottom(self) -> i32 {
-        self.y + self.height
+        self.y.saturating_add(self.height)
     }
 
     /// Grow this rectangle by `by` px on every side.
     pub const fn grown(self, by: i32) -> Self {
         Self {
-            x: self.x - by,
-            y: self.y - by,
-            width: self.width + 2 * by,
-            height: self.height + 2 * by,
+            x: self.x.saturating_sub(by),
+            y: self.y.saturating_sub(by),
+            width: self.width.saturating_add(by.saturating_mul(2)),
+            height: self.height.saturating_add(by.saturating_mul(2)),
         }
     }
 
@@ -133,6 +133,9 @@ impl WallpaperFit {
     /// The size the image is drawn at on an output, both in logical px. The
     /// drawn image is centred on the output and clipped to it.
     pub fn drawn_size(self, output: [f32; 2], image: [f32; 2]) -> [f32; 2] {
+        if image[0] <= 0. || image[1] <= 0. {
+            return [0., 0.];
+        }
         let horizontal = output[0] / image[0];
         let vertical = output[1] / image[1];
         match self {
@@ -235,7 +238,9 @@ pub fn measure_backdrop(pixels: &[u8], width: u32, region: ImageRegion) -> Optio
     let mut greatest = [u8::MIN; 3];
     for row in top as usize..bottom as usize {
         let start = row.checked_mul(width)?;
-        let line = pixels.get((start + left) * 4..(start + right) * 4)?;
+        let from = start.checked_add(left)?.checked_mul(4)?;
+        let to = start.checked_add(right)?.checked_mul(4)?;
+        let line = pixels.get(from..to)?;
         for &[blue, green, red, alpha] in line.as_chunks::<4>().0 {
             if alpha != u8::MAX {
                 return None;

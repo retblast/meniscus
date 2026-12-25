@@ -50,6 +50,9 @@ impl RefractionBackdrop {
     ) -> Option<Arc<RenderImage>> {
         let [width, height] = size;
         let [band, shift, opacity, detail] = optics;
+        if !band.is_finite() || band <= 0. || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
         // Do not draw a sharp wallpaper behind another client. Fall back to
         // compositor blur across the whole face if any window overlaps it.
         let detail = if self.occlusions.is_empty() {
@@ -325,5 +328,52 @@ mod tests {
         let edge = edge.expect("edge image");
         assert_eq!(edge.size(0).width.0, 8);
         assert_eq!(edge.size(0).height.0, 8);
+    }
+
+    #[test]
+    fn test_ui_panel_refraction_edge_image_rejects_invalid_band_or_scale() {
+        let mut pixels = Vec::new();
+        for index in 0..16 {
+            pixels.extend_from_slice(&[index as u8, 40, 80, 255]);
+        }
+        let Some(wallpaper) = image::RgbaImage::from_raw(4, 4, pixels) else {
+            panic!("synthetic wallpaper pixels should match 4x4 RGBA");
+        };
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(wallpaper)]));
+        let backdrop = RefractionBackdrop {
+            wallpaper: image,
+            wallpaper_size: [4, 4],
+            fit: WallpaperFit::Fill,
+            output: [40, 30],
+            surface: Area::new(0, 0, 40, 30),
+            sample: Area::new(0, 0, 40, 30),
+            occlusions: Vec::new(),
+        };
+        let outline = [[0., 0.], [40., 0.], [40., 30.], [0., 30.]];
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [0., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [-1., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [f32::NAN, 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 0., [3., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], f32::NAN, [3., 2., 0.5, 0.4])
+                .is_none()
+        );
     }
 }

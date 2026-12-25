@@ -103,12 +103,35 @@ impl PreferenceOverlay {
 
     /// Save the sparse overlay atomically via a sibling temp file and rename.
     pub fn save_atomic(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
         let json = serde_json::to_vec_pretty(self)?;
         let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
         std::fs::create_dir_all(parent)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)?;
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("overlay.json");
+        let tmp = parent.join(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
+        let result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            file.write_all(&json)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, path)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -220,6 +243,12 @@ impl Policy {
         if let Some(value) = self.reduced_motion {
             local.reduced_motion = value;
         }
+        if let Some(value) = self.high_contrast {
+            local.high_contrast = value;
+        }
+        if let Some(value) = self.reduced_transparency {
+            local.reduced_transparency = value;
+        }
         local
     }
 
@@ -236,6 +265,42 @@ impl Policy {
     pub fn set_reduced_motion(&self, local: &mut Preferences, value: bool) -> Result<(), Managed> {
         self.can_edit_reduced_motion()?;
         local.reduced_motion = value;
+        Ok(())
+    }
+
+    /// Use the same check for the control and for every edit command.
+    pub fn can_edit_high_contrast(&self) -> Result<(), Managed> {
+        match self.high_contrast {
+            Some(_) => Err(Managed {
+                option: HIGH_CONTRAST_OPTION,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    pub fn set_high_contrast(&self, local: &mut Preferences, value: bool) -> Result<(), Managed> {
+        self.can_edit_high_contrast()?;
+        local.high_contrast = value;
+        Ok(())
+    }
+
+    /// Use the same check for the control and for every edit command.
+    pub fn can_edit_reduced_transparency(&self) -> Result<(), Managed> {
+        match self.reduced_transparency {
+            Some(_) => Err(Managed {
+                option: REDUCED_TRANSPARENCY_OPTION,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    pub fn set_reduced_transparency(
+        &self,
+        local: &mut Preferences,
+        value: bool,
+    ) -> Result<(), Managed> {
+        self.can_edit_reduced_transparency()?;
+        local.reduced_transparency = value;
         Ok(())
     }
 }
@@ -394,6 +459,55 @@ mod tests {
 
         overlay.revert_high_contrast();
         assert_eq!(overlay.high_contrast, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_policy_high_contrast_and_reduced_transparency() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let policy: Policy =
+            serde_json::from_str(r#"{"highContrast":true,"reducedTransparency":false}"#)?;
+        let mut local = Preferences {
+            high_contrast: false,
+            reduced_transparency: true,
+            ..Default::default()
+        };
+        let effective = policy.effective(local);
+        assert!(effective.high_contrast);
+        assert!(!effective.reduced_transparency);
+
+        assert_eq!(
+            policy.can_edit_high_contrast(),
+            Err(Managed {
+                option: HIGH_CONTRAST_OPTION
+            })
+        );
+        assert_eq!(
+            policy.set_high_contrast(&mut local, true),
+            Err(Managed {
+                option: HIGH_CONTRAST_OPTION
+            })
+        );
+        assert_eq!(
+            policy.can_edit_reduced_transparency(),
+            Err(Managed {
+                option: REDUCED_TRANSPARENCY_OPTION
+            })
+        );
+        assert_eq!(
+            policy.set_reduced_transparency(&mut local, false),
+            Err(Managed {
+                option: REDUCED_TRANSPARENCY_OPTION
+            })
+        );
+
+        let open = Policy::default();
+        assert!(open.can_edit_high_contrast().is_ok());
+        assert!(open.set_high_contrast(&mut local, true).is_ok());
+        assert!(local.high_contrast);
+        assert!(open.can_edit_reduced_transparency().is_ok());
+        assert!(open.set_reduced_transparency(&mut local, false).is_ok());
+        assert!(!local.reduced_transparency);
         Ok(())
     }
 }

@@ -333,9 +333,9 @@ mod tests {
                 .is_none()
         );
         assert!(
-            !SurfaceRegion::new(f32::NAN, 0., 10., 10., 0., SurfaceTag::Glass)
+            SurfaceRegion::new(f32::NAN, 0., 10., 10., 0., SurfaceTag::Glass)
                 .clipped([64., 40.])
-                .is_some()
+                .is_none()
         );
     }
 }

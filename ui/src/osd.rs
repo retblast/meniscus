@@ -155,9 +155,10 @@ impl OsdPresenter {
 
     /// Clear the notice immediately.
     pub fn clear(&mut self) {
-        self.notice = None;
         self.expires_at = None;
-        self.revision = self.revision.wrapping_add(1);
+        if self.notice.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Whether the notice changed since the last call.
@@ -519,6 +520,20 @@ mod tests {
         assert!(!osd.take_change());
         osd.clear();
         assert!(osd.take_change());
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_osd_presenter_clear_when_empty_does_not_report_change() -> Result<()> {
+        let mut osd = OsdPresenter::default();
+        osd.clear();
+        assert!(!osd.take_change());
+        osd.show("saved");
+        assert!(osd.take_change());
+        osd.clear();
+        assert!(osd.take_change());
+        osd.clear();
+        assert!(!osd.take_change());
         Ok(())
     }
 

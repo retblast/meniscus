@@ -170,10 +170,14 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   `wrong_self_convention`, and `manual_pattern_char_comparison`.
 - Report runtime diagnostics with `log::error!`, `warn!`, `info!`, or `debug!`.
   Reserve stdout/stderr printing for CLI output and test-mode results.
-- Keep blocking file, process, D-Bus, socket, and compositor work off the UI
-  thread. Bound queues and retries. Handle cancellation, stale replies, lost
-  services, and shutdown. Start threads with `std::thread::Builder::new().name(...)`
-  and propagate `io::Error` instead of panicking with `std::thread::spawn`.
+- The app must not lag. Be featureful and fast: do not trade responsiveness
+  for features, and do not stall input, layout, or paint.
+- Async by default where safe: if file, process, D-Bus, socket, font, image,
+  locale, or compositor work can run asynchronously without hurting
+  correctness, run it asynchronously off the UI thread. Bound queues and
+  retries. Handle cancellation, stale replies, lost services, and shutdown.
+  Start threads with `std::thread::Builder::new().name(...)` and propagate
+  `io::Error` instead of panicking with `std::thread::spawn`.
 - Notify the view (`cx.notify()`) after state changes. Do not repaint at idle.
 - Separate saved values from effective settings. Respect read-only policy.
   Never edit generated files in place. Validate before replacing live state.
@@ -374,7 +378,10 @@ from a library-only check.
 Keep [sekka](https://github.com/bitemyapp/sekka) (and its Rust compositor/toolkit
 stack, Aizome and Sukumo) in mind for rendering and system performance ideas:
 
-- Target tight frame budgets (Aizome aims for 4 ms per frame).
+- The app must not lag: stay featureful and fast, and keep frame time inside
+  tight budgets (Aizome aims for 4 ms per frame).
+- Run work asynchronously off the UI thread whenever it is safe to do so. Keep
+  UI callbacks non-blocking and coalesce or cancel stale background results.
 - Prefer opaque surfaces where possible to reduce overdraw and blur cost.
 - Use damage-only redraws: do not repaint at idle, and cache resolved token
   snapshots across renders instead of recomputing them every frame.

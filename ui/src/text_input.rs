@@ -56,12 +56,13 @@ impl Focusable for InputState {
 impl InputState {
     /// Creates an empty single-line input state.
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tokens = Tokens::default();
         Self {
             value: String::new(),
             placeholder: SharedString::default(),
-            placeholder_color: Tokens::default().colors.ink_3,
+            placeholder_color: tokens.colors.ink_3,
             masked: false,
-            cursor_color: Tokens::default().controls.text_cursor,
+            cursor_color: tokens.controls.text_cursor,
             blink_visible: true,
             blink_active: false,
             blink_task: None,

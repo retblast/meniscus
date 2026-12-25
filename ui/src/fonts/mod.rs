@@ -84,37 +84,64 @@ impl FontPreferences {
 
     /// Resolve family names and matched file paths through Fontconfig.
     pub fn resolve_fontconfig_with_files(&self) -> (Families, FontFiles) {
-        let families = self.resolve(|name| {
+        let lookup = |name: &str| {
             let output = std::process::Command::new("fc-match")
-                .args(["-f", "%{family[0]}", "--", name])
+                .args(["-f", "%{family[0]}\t%{file}", "--", name])
                 .output()
                 .ok()?;
-            let family = String::from_utf8(output.stdout).ok()?;
-            let generic = matches!(
-                name,
-                "system-ui" | "sans-serif" | "serif" | "monospace" | "emoji"
-            );
-            (output.status.success()
-                && !family.is_empty()
-                && (generic || family.eq_ignore_ascii_case(name)))
-            .then_some(family)
-        });
-        let file_for = |choice: &Option<String>, alias: &str, resolved: &str| {
-            let requested = choice.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            requested
-                .and_then(system_font_file)
-                .or_else(|| system_font_file(resolved))
-                .or_else(|| system_font_file(alias))
+            if !output.status.success() {
+                return None;
+            }
+            let stdout = String::from_utf8(output.stdout).ok()?;
+            parse_fc_match_output(&stdout, name)
+        };
+        let choose = |choice: &Option<String>, alias: &str| {
+            let matched = choice
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(lookup)
+                .or_else(|| lookup(alias));
+            match matched {
+                Some((family, file)) => (family, file),
+                None => (alias.to_owned(), None),
+            }
+        };
+        let (interface, interface_file) = choose(&self.interface, "system-ui");
+        let (serif, serif_file) = choose(&self.serif, "serif");
+        let (monospace, monospace_file) = choose(&self.monospace, "monospace");
+        let (emoji, emoji_file) = choose(&self.emoji, "emoji");
+        let families = Families {
+            interface,
+            serif,
+            monospace,
+            emoji,
         };
         let files = FontFiles {
-            interface: file_for(&self.interface, "system-ui", &families.interface),
-            serif: file_for(&self.serif, "serif", &families.serif),
-            monospace: file_for(&self.monospace, "monospace", &families.monospace),
-            emoji: file_for(&self.emoji, "emoji", &families.emoji)
-                .or_else(|| system_font_file(EMOJI_FONT_FAMILY)),
+            interface: interface_file,
+            serif: serif_file,
+            monospace: monospace_file,
+            emoji: emoji_file.or_else(|| system_font_file(EMOJI_FONT_FAMILY)),
         };
         (families, files)
     }
+}
+
+fn parse_fc_match_output(output: &str, name: &str) -> Option<(String, Option<PathBuf>)> {
+    let line = output.lines().next()?;
+    let (family, file) = match line.split_once('\t') {
+        Some((family, file)) => {
+            let file = file.trim();
+            (family, (!file.is_empty()).then(|| PathBuf::from(file)))
+        }
+        None => (line, None),
+    };
+    let generic = matches!(
+        name,
+        "system-ui" | "sans-serif" | "serif" | "monospace" | "emoji"
+    );
+    (!family.is_empty() && (generic || family.eq_ignore_ascii_case(name)))
+        .then(|| (family.to_owned(), file))
 }
 
 impl Families {
@@ -209,6 +236,29 @@ mod tests {
         assert_eq!(
             resolve_emoji_font_file(Some(&override_path)),
             Some(override_path)
+        );
+    }
+
+    #[test]
+    fn test_fonts_parse_fc_match_output() {
+        assert_eq!(
+            parse_fc_match_output("Inter\t/usr/share/fonts/Inter.ttf\n", "Inter"),
+            Some((
+                "Inter".to_owned(),
+                Some(PathBuf::from("/usr/share/fonts/Inter.ttf"))
+            ))
+        );
+        assert_eq!(
+            parse_fc_match_output("Noto Sans\t", "system-ui"),
+            Some(("Noto Sans".to_owned(), None))
+        );
+        assert_eq!(
+            parse_fc_match_output("Noto Sans", "system-ui"),
+            Some(("Noto Sans".to_owned(), None))
+        );
+        assert_eq!(
+            parse_fc_match_output("Fallback\t/usr/share/fonts/Fallback.ttf", "Missing"),
+            None
         );
     }
 }
