@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 const TAB_REVEAL_EXTENSION: f32 = 30.;
 const TAB_SCROLL_SPEED: f32 = 40.;
 const TAB_SCROLL_PAUSE: f32 = 0.6;
-const FOLDER_TAB_TILT: f32 = 0.35;
+pub(super) const FOLDER_TAB_TILT: f32 = 0.35;
 
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
@@ -366,11 +366,40 @@ pub fn tab_item_styled(
     style: TabStyle,
     tokens: &Tokens,
 ) -> impl IntoElement {
+    tab_item_styled_inner(
+        id,
+        label,
+        content,
+        selected,
+        Some(press),
+        on_select,
+        on_close,
+        close_label,
+        style,
+        tokens,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tab id, label, content, state, optional press, callbacks and style are explicit UI inputs"
+)]
+pub(super) fn tab_item_styled_inner(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    selected: bool,
+    press: Option<TabPress>,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: Option<TabCloseHandler>,
+    close_label: impl Into<SharedString>,
+    style: TabStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
     let tab_id: SharedString = id.into();
     let close_id = SharedString::from(format!("{tab_id}-close"));
     let close_label: SharedString = close_label.into();
     let radius = style.ear_radius;
-    let pressure = Pressure::projective(tokens);
     let padding = px(tokens.controls.lighting.press_offset + 2.);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -383,7 +412,6 @@ pub fn tab_item_styled(
     let padding_x = px(style.padding);
     let tab_gap = px(style.gap);
     let min_height = px(style.height);
-    let tab_progress = press.0.clone();
     let (_, tilt) = panel_press_params(tokens);
     let prefs = tokens.preferences();
 
@@ -472,11 +500,19 @@ pub fn tab_item_styled(
         })
         .on_click(on_select);
 
-    tab = pressure
-        .track_where(tab, false, |_, _, cx| {
-            !cx.default_global::<ButtonLightFocus>().control_down
-        })
-        .child(pressure.shade(radius, tokens, Some(press.0), None))
+    let tab_progress = if let Some(press) = press {
+        let pressure = Pressure::projective(tokens);
+        let progress = press.0.clone();
+        tab = pressure
+            .track_where(tab, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            })
+            .child(pressure.shade(radius, tokens, Some(press.0), None));
+        Some(progress)
+    } else {
+        None
+    };
+    tab = tab
         .child(super::compositor::surface_hint(radius, surface_tag, prefs))
         .child(content);
 
@@ -513,14 +549,16 @@ pub fn tab_item_styled(
     let tab = tab_focus_ring(tab, radius, tokens);
     projected_content(
         tab,
-        (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
-            pose: Box::new(move || tab_progress.get()),
-            depth: tokens.controls.lighting.press_offset,
-            tilt,
-            padding,
-            face: None,
-            tab_ear: true,
-        }),
+        tab_progress
+            .filter(|_| !prefs.reduced_motion && !prefs.high_contrast)
+            .map(|progress| ProjectedPressure {
+                pose: Box::new(move || progress.get()),
+                depth: tokens.controls.lighting.press_offset,
+                tilt,
+                padding,
+                face: None,
+                tab_ear: true,
+            }),
     )
 }
 
