@@ -6,9 +6,12 @@ binary=${1:-"$root/target/debug/meniscus-gallery"}
 test -x "$binary" || { echo "Build the gallery with cargo build --locked first." >&2; exit 1; }
 mkdir -p "$root/target"
 run=$(mktemp -d "$root/target/gallery-smoke.XXXXXX")
+# Keep Wayland/D-Bus sockets under a short path to stay below Linux's 108-byte limit.
+rt=$(mktemp -d /tmp/mg.XXXXXX)
+trap 'rm -rf "$rt"' EXIT
 echo "Evidence in $run"
-env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
-    LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run/absent" \
+env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$rt" LANG=C.UTF-8 \
+    LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$rt/absent" \
     WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
     ${MENISCUS_RENDER_NODE:+WLR_RENDER_DRM_DEVICE="$MENISCUS_RENDER_NODE"} \
     LIBSEAT_BACKEND=disabled timeout 90 dbus-run-session --config-file="$root/scripts/gallery-bus.conf" -- cage -- bash -euc '
@@ -20,8 +23,12 @@ env -i PATH="$PATH" HOME="$run" XDG_RUNTIME_DIR="$run" LANG=C.UTF-8 \
         test -s "$HOME/frames.jsonl" && break
         sleep 0.1
     done
-    sleep 1
+    sleep 1.5
     grim "$HOME/Buttons.png"
+    if [ "$(stat -c %s "$HOME/Buttons.png")" -lt 10000 ]; then
+        sleep 1
+        grim "$HOME/Buttons.png"
+    fi
     wtype -s 500 -k Tab -s 150 -k Tab -s 150 -k Return -s 500
     sleep 1
     grim "$HOME/Inputs.png"
