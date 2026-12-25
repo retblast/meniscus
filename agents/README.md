@@ -38,3 +38,6 @@ always copy current recipes.
    `retblast/meniscus/.github/workflows/agent-docs.yml@main`.
 4. Run `scripts/check-agent-docs` from meniscus against the new repository, or
    let the workflow check the shared layer block.
+5. Run `scripts/check-consumer-ui --repo <app-repo>` (add `--strict` in CI) to
+   catch raw clickable `div()`s, flat frost overlays, deprecated tab helpers,
+   and raw icon SVG paths in consumer chrome.

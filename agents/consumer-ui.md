@@ -370,6 +370,12 @@ Use the real kit classes (`mn-card`, `mn-pebble`, `mn-sea-field`, `mn-row`,
   `high_contrast`, `reduced_transparency`, and `reduced_motion`.
 - Keyboard and pointer activation tested; focus rings visible and restored on
   overlay dismissal.
+- Run the shared shortcut check against your app repository:
+  ```sh
+  ../meniscus/scripts/check-consumer-ui --repo . --strict
+  ```
+  Legitimate exceptions (such as a custom viewport canvas) can opt out on that
+  line with a `// meniscus-allow: <reason>` comment.
 
 ## 9. Keeping this guide current
 
