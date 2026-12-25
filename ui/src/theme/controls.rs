@@ -2106,15 +2106,24 @@ impl LiquidSpring {
                 settled: true,
             };
         }
-        let steps = (dt_secs * 60.).clamp(0.25, 4.);
-        let diff = target - self.current;
-        self.velocity = self.velocity * 0.72_f32.powf(steps) + diff * 0.16 * steps;
-        self.current = (self.current + self.velocity * steps).clamp(0., 1.);
-        let speed = (self.velocity.abs() / 0.045).clamp(0., 1.);
-        self.flow_phase = (self.flow_phase + self.velocity * 2.2 * steps).rem_euclid(1.);
+        // Calm meniscus underdamped spring (omega = 22, zeta = 0.68, ~5.4% overshoot).
+        // Exact closed-form stepping keeps behavior identical across 30-240 Hz.
+        let dt = dt_secs.clamp(0., 0.1);
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.current,
+            self.velocity,
+            target,
+            22.,
+            0.68,
+            dt,
+        );
+        self.current = next_pos.clamp(0., 1.);
+        self.velocity = next_vel;
+        let speed = (self.velocity.abs() / 2.7).clamp(0., 1.);
+        self.flow_phase = (self.flow_phase + self.velocity * 0.036 * dt * 60.).rem_euclid(1.);
         self.caustic_phase =
-            (self.caustic_phase + (0.008 + self.velocity.abs() * 1.6) * steps).rem_euclid(1.);
-        if (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008 {
+            (self.caustic_phase + (0.008 + self.velocity.abs() * 0.026) * dt * 60.).rem_euclid(1.);
+        if (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.008 {
             self.current = target;
             self.velocity = 0.;
             return LiquidVisual {
@@ -2156,15 +2165,18 @@ impl LiquidSpring {
                 settled: true,
             };
         }
-        // Exact critically damped solution: x'' + 2w x' + w^2 (x - target) = 0.
-        // From rest it approaches the target monotonically with no overshoot.
-        let omega = 18_f32;
+        // Exact critically damped solution (omega = 26, zeta = 1.0, ~224 ms settle).
         let dt = dt_secs.clamp(0., 0.1);
-        let offset = self.current - target;
-        let slope = self.velocity + omega * offset;
-        let decay = (-omega * dt).exp();
-        self.current = (target + (offset + slope * dt) * decay).clamp(0., 1.);
-        self.velocity = (slope - omega * (offset + slope * dt)) * decay;
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.current,
+            self.velocity,
+            target,
+            26.,
+            1.,
+            dt,
+        );
+        self.current = next_pos.clamp(0., 1.);
+        self.velocity = next_vel;
         let settled = (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008;
         if settled {
             self.current = target;
