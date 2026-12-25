@@ -409,9 +409,9 @@ pub fn tab_item_styled(
         }
     };
     let bevel_shadow = BoxShadow {
-        color: to_rgba(river_slate.bevel).into(),
+        color: to_rgba(river_slate.chamfer_light()).into(),
         offset: point(px(0.), px(1.)),
-        blur_radius: px(1.),
+        blur_radius: px(0.),
         spread_radius: px(0.),
         inset: true,
     };
@@ -607,7 +607,8 @@ pub fn tab_folder_styled(
     let ear_radius = style.ear_radius;
     let panel_radius = style.panel_radius;
     let foot_radius = style.foot_radius;
-    let (paper_top, paper_bottom) = stone_gradient(style.selected_face);
+    let river_slate = tokens.river_slate;
+    let (paper_top, paper_bottom) = stone_gradient(style.selected_face, &river_slate);
     let paper_edge = to_rgba(style.panel_edge);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -615,7 +616,6 @@ pub fn tab_folder_styled(
     let close_radius = style.close_radius;
     let selected_ink = to_rgba(style.selected_ink);
     let accent = to_rgba(tokens.accent);
-    let river_slate = tokens.river_slate;
     let inactive_face_color = if style.inactive_face.alpha > 0 {
         style.inactive_face
     } else {
@@ -633,23 +633,13 @@ pub fn tab_folder_styled(
     let inactive_edge = to_rgba(style.inactive_edge);
     let selected_edge = to_rgba(style.selected_edge);
     let tuck_shadow = BoxShadow {
-        color: to_rgba(river_slate.tuck).into(),
+        color: to_rgba(river_slate.tuck_shadow()).into(),
         offset: point(px(0.), px(-3.)),
         blur_radius: px(6.),
         spread_radius: px(0.),
         inset: true,
     };
-    let bevel_color = if style.selected_face.luminance() < 0.35 {
-        Color::new(
-            river_slate.bevel.red,
-            river_slate.bevel.green,
-            river_slate.bevel.blue,
-            (u16::from(river_slate.bevel.alpha) / 3).max(1) as u8,
-        )
-    } else {
-        river_slate.bevel
-    };
-    let top_bevel = to_rgba(bevel_color);
+    let top_bevel = to_rgba(river_slate.chamfer_light());
     let padding_x = px(style.padding);
     let tab_gap = px(style.gap);
     let tab_height = px(style.height);
