@@ -185,6 +185,20 @@ impl RiverSlate {
         Color::new(0xFF, 0xFF, 0xFF, alpha)
     }
 
+    /// Top inset highlight bevel color tuned for `face`.
+    ///
+    /// Dark custom faces (such as a `#242424` terminal tab) rendered under a
+    /// light theme scale the white bevel down so it stays subtle.
+    pub fn chamfer_light_for(&self, face: Color) -> Color {
+        let base = if face.luminance() < 0.35 && self.face.luminance() >= 0.35 {
+            self.bevel_strength / 3.0
+        } else {
+            self.bevel_strength
+        };
+        let alpha = (base.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color::new(0xFF, 0xFF, 0xFF, alpha)
+    }
+
     /// Bottom inset edge shade color scaled by `bevel_strength`.
     pub fn chamfer_shade(&self) -> Color {
         let scale = if self.face.luminance() < 0.35 {
@@ -1146,6 +1160,16 @@ mod tests {
         assert_eq!(dark_tokens.paper.background, dark_tokens.river_slate.face);
         assert_eq!(dark_tokens.paper.border, Some(dark.border));
         assert_eq!(dark_tokens.paper.text, dark.ink);
+
+        // Optical helper invariants: light bevel exceeds dark bevel, tuck is
+        // deeper in dark mode, and dark custom faces under light theme soften
+        // the white chamfer.
+        assert!(light.chamfer_light().alpha > dark.chamfer_light().alpha);
+        assert!(dark.tuck_shadow().alpha > light.tuck_shadow().alpha);
+        let dark_tab_on_light = light.chamfer_light_for(Color::from_rgb(0x24, 0x24, 0x24));
+        assert!(dark_tab_on_light.alpha < light.chamfer_light().alpha);
+        assert!(light.chamfer_shade().alpha > 0);
+        assert!(dark.chamfer_shade().alpha > 0);
 
         Ok(())
     }

@@ -639,7 +639,7 @@ pub fn tab_folder_styled(
         spread_radius: px(0.),
         inset: true,
     };
-    let top_bevel = to_rgba(river_slate.chamfer_light());
+    let top_bevel = to_rgba(river_slate.chamfer_light_for(style.selected_face));
     let padding_x = px(style.padding);
     let tab_gap = px(style.gap);
     let tab_height = px(style.height);

@@ -168,7 +168,7 @@ fn river_slate_grain_image(dark: bool) -> Option<Arc<RenderImage>> {
                 let alpha = (strength * preset.grain_intensity * 255.0).round() as u8;
                 pixels.extend_from_slice(&[value, value, value, alpha]);
             } else {
-                // Monochrome cool slate speckle for light mode.
+                // Monochrome cool slate speckle for light mode (BGRA for #1B262C).
                 let alpha = ((1.0 - n) * preset.grain_intensity * 255.0).round() as u8;
                 pixels.extend_from_slice(&[0x2C, 0x26, 0x1B, alpha]);
             }
@@ -192,87 +192,93 @@ pub(crate) fn river_slate_surface_layer(
     let dark = tokens.preferences().dark;
     let high_contrast = tokens.preferences().high_contrast;
     let power_saver = tokens.preferences().power_saver;
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            if high_contrast {
-                return;
-            }
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            if w <= 0. || h <= 0. {
-                return;
-            }
-            let corner = px(corner_radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-            let corners = Corners::all(corner);
-            if !power_saver
-                && slate.grain_intensity > 0.
-                && let Some(tile) = river_slate_grain_image(dark)
-            {
-                const TILE: f32 = 160.0;
-                let cols = (w / TILE).ceil() as i32;
-                let rows = (h / TILE).ceil() as i32;
-                let clip = gpui::ContentMask { bounds };
-                window.with_content_mask(Some(clip), |window| {
-                    for row in 0..rows {
-                        for col in 0..cols {
-                            let tile_bounds = Bounds {
-                                origin: point(
-                                    bounds.origin.x + px(col as f32 * TILE),
-                                    bounds.origin.y + px(row as f32 * TILE),
-                                ),
-                                size: gpui::size(px(TILE), px(TILE)),
-                            };
-                            let _ = window.paint_image(
-                                tile_bounds,
-                                tile_bounds,
-                                corners,
-                                tile.clone(),
-                                0,
-                                false,
-                            );
-                        }
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .rounded(px(corner_radius))
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    if high_contrast {
+                        return;
                     }
-                });
-            }
-            // Broad matte top-left grazing sheen and subtle opposite-corner shade.
-            let sheen_alpha = if dark {
-                (1.0 - slate.surface_roughness) * 0.30 + 0.03
-            } else {
-                (1.0 - slate.surface_roughness) * 0.72 + 0.18
-            };
-            let falloff_alpha = if dark {
-                (1.0 - slate.surface_roughness) * 0.24 + 0.06
-            } else {
-                (1.0 - slate.surface_roughness) * 0.16 + 0.04
-            };
-            paint_soft_light(
-                window,
-                bounds,
-                f32::from(corner),
-                SEA_GLASS_REST_LIGHT,
-                [w * 0.78, h * 0.66],
-                Rgba {
-                    a: sheen_alpha,
-                    ..to_rgba(Color::white())
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    if w <= 0. || h <= 0. {
+                        return;
+                    }
+                    let corner =
+                        px(corner_radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+                    if !power_saver
+                        && slate.grain_intensity > 0.
+                        && let Some(tile) = river_slate_grain_image(dark)
+                    {
+                        const TILE: f32 = 160.0;
+                        let cols = (w / TILE).ceil() as i32;
+                        let rows = (h / TILE).ceil() as i32;
+                        let clip = gpui::ContentMask { bounds };
+                        window.with_content_mask(Some(clip), |window| {
+                            for row in 0..rows {
+                                for col in 0..cols {
+                                    let tile_bounds = Bounds {
+                                        origin: point(
+                                            bounds.origin.x + px(col as f32 * TILE),
+                                            bounds.origin.y + px(row as f32 * TILE),
+                                        ),
+                                        size: gpui::size(px(TILE), px(TILE)),
+                                    };
+                                    let _ = window.paint_image(
+                                        tile_bounds,
+                                        tile_bounds,
+                                        Corners::default(),
+                                        tile.clone(),
+                                        0,
+                                        false,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    // Broad matte top-left grazing sheen and subtle opposite-corner shade.
+                    let sheen_alpha = if dark {
+                        (1.0 - slate.surface_roughness) * 0.30 + 0.03
+                    } else {
+                        (1.0 - slate.surface_roughness) * 0.40 + 0.08
+                    };
+                    let falloff_alpha = if dark {
+                        (1.0 - slate.surface_roughness) * 0.24 + 0.06
+                    } else {
+                        (1.0 - slate.surface_roughness) * 0.16 + 0.04
+                    };
+                    paint_soft_light(
+                        window,
+                        bounds,
+                        f32::from(corner),
+                        SEA_GLASS_REST_LIGHT,
+                        [w * 0.78, h * 0.66],
+                        Rgba {
+                            a: sheen_alpha,
+                            ..to_rgba(Color::white())
+                        },
+                    );
+                    paint_soft_light(
+                        window,
+                        bounds,
+                        f32::from(corner),
+                        [1.0 - SEA_GLASS_REST_LIGHT[0], 1.0 - SEA_GLASS_REST_LIGHT[1]],
+                        [w * 0.95, h * 0.85],
+                        Rgba {
+                            a: falloff_alpha,
+                            ..to_rgba(Color::from_rgb(0x1B, 0x26, 0x2C))
+                        },
+                    );
                 },
-            );
-            paint_soft_light(
-                window,
-                bounds,
-                f32::from(corner),
-                [1.0 - SEA_GLASS_REST_LIGHT[0], 1.0 - SEA_GLASS_REST_LIGHT[1]],
-                [w * 0.95, h * 0.85],
-                Rgba {
-                    a: falloff_alpha,
-                    ..to_rgba(Color::from_rgb(0x1B, 0x26, 0x2C))
-                },
-            );
-        },
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
+            )
+            .size_full(),
+        )
 }
 
 /// Opaque River Slate card for sustained reading or typing. Meniscus §2.2.
