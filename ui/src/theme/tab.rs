@@ -2601,10 +2601,7 @@ mod tests {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             std::sync::Arc::new(gpui::NoopTextSystem::new()),
             std::sync::Arc::new(crate::icons::Assets),
-            || {
-                gpui_wgpu::WgpuHeadlessRenderer::new()
-                    .map(|r| Some(Box::new(r) as Box<dyn gpui::PlatformHeadlessRenderer>))
-            },
+            || Ok(None),
         );
         let window = cx.open_window(gpui::size(px(500.), px(200.)), |_, cx| {
             cx.new(|_| OverflowView {
