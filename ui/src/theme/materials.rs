@@ -32,7 +32,8 @@ use crate::theme::optics::{
 };
 use crate::theme::tokens::{SelectionToken, Shape};
 use crate::theme::{
-    Color, ControlState, MaterialType, Opacity, SeaGlassMaterial, Tokens, controls, pebble,
+    Color, ControlState, MaterialType, Opacity, RiverSlate, SeaGlassMaterial, Tokens, controls,
+    pebble,
 };
 
 /// Use the installed suite roles, or the system UI font before initialization.
@@ -132,35 +133,184 @@ pub fn radius(kind: MaterialType, tokens: &Tokens) -> f32 {
     }
 }
 
-/// Gentle top-to-bottom stone tonal gradient for River Slate faces: slightly
-/// lighter at the top edge, slightly deeper at the bottom.
-pub(crate) fn stone_gradient(face: Color) -> (Rgba, Rgba) {
+/// Theme-tuned top-to-bottom stone tonal gradient for River Slate faces.
+pub(crate) fn stone_gradient(face: Color, slate: &RiverSlate) -> (Rgba, Rgba) {
     (
-        to_rgba(face.mix(Color::white(), 0.05)),
-        to_rgba(face.mix(Color::black(), 0.04)),
+        to_rgba(slate.gradient_top(face)),
+        to_rgba(slate.gradient_bottom(face)),
     )
+}
+
+/// Cached deterministic mineral grain tile for River Slate surfaces.
+///
+/// The light tile darkens subtly (multiply-like mineral speckle); the dark
+/// tile adds faint light/dark micro-variation to break up gradient banding.
+fn river_slate_grain_image(dark: bool) -> Option<Arc<RenderImage>> {
+    use std::sync::OnceLock;
+    static LIGHT: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
+    static DARK: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
+    let slot = if dark { &DARK } else { &LIGHT };
+    slot.get_or_init(|| {
+        const SIZE: u32 = 160;
+        let preset = RiverSlate::for_dark(dark);
+        let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+        let mut seed: u32 = 0x51a7e;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed as f32 / 4_294_967_296.0
+        };
+        for _ in 0..(SIZE * SIZE) {
+            let n = next() * 0.65 + next() * 0.35;
+            if dark {
+                let is_light = n > 0.5;
+                let value = if is_light { 0xFF } else { 0x00 };
+                let strength = (n - 0.5).abs() * 2.0;
+                let alpha = (strength * preset.grain_intensity * 255.0).round() as u8;
+                pixels.extend_from_slice(&[value, value, value, alpha]);
+            } else {
+                // Monochrome cool slate speckle for light mode (BGRA for #1B262C).
+                let alpha = ((1.0 - n) * preset.grain_intensity * 255.0).round() as u8;
+                pixels.extend_from_slice(&[0x2C, 0x26, 0x1B, alpha]);
+            }
+        }
+        image::RgbaImage::from_raw(SIZE, SIZE, pixels)
+            .map(|img| Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
+    })
+    .clone()
+}
+
+/// Paint the honed River Slate interior: cached mineral grain, broad matte
+/// grazing sheen, opposite-side falloff and two-sided chamfer bevels.
+///
+/// Solid fallbacks (`high_contrast`) keep the plain flat card; `power_saver`
+/// skips the mineral grain tile while preserving the calm gradient and bevel.
+pub(crate) fn river_slate_surface_layer(
+    corner_radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let slate = tokens.river_slate;
+    let dark = tokens.preferences().dark;
+    let high_contrast = tokens.preferences().high_contrast;
+    let power_saver = tokens.preferences().power_saver;
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .rounded(px(corner_radius))
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    if high_contrast {
+                        return;
+                    }
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    if w <= 0. || h <= 0. {
+                        return;
+                    }
+                    let corner =
+                        px(corner_radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+                    if !power_saver
+                        && slate.grain_intensity > 0.
+                        && let Some(tile) = river_slate_grain_image(dark)
+                    {
+                        const TILE: f32 = 160.0;
+                        let cols = (w / TILE).ceil() as i32;
+                        let rows = (h / TILE).ceil() as i32;
+                        let clip = gpui::ContentMask { bounds };
+                        window.with_content_mask(Some(clip), |window| {
+                            for row in 0..rows {
+                                for col in 0..cols {
+                                    let tile_bounds = Bounds {
+                                        origin: point(
+                                            bounds.origin.x + px(col as f32 * TILE),
+                                            bounds.origin.y + px(row as f32 * TILE),
+                                        ),
+                                        size: gpui::size(px(TILE), px(TILE)),
+                                    };
+                                    let _ = window.paint_image(
+                                        tile_bounds,
+                                        tile_bounds,
+                                        Corners::default(),
+                                        tile.clone(),
+                                        0,
+                                        false,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    // Broad matte top-left grazing sheen and subtle opposite-corner shade.
+                    let sheen_alpha = if dark {
+                        (1.0 - slate.surface_roughness) * 0.30 + 0.03
+                    } else {
+                        (1.0 - slate.surface_roughness) * 0.40 + 0.08
+                    };
+                    let falloff_alpha = if dark {
+                        (1.0 - slate.surface_roughness) * 0.24 + 0.06
+                    } else {
+                        (1.0 - slate.surface_roughness) * 0.16 + 0.04
+                    };
+                    paint_soft_light(
+                        window,
+                        bounds,
+                        f32::from(corner),
+                        SEA_GLASS_REST_LIGHT,
+                        [w * 0.78, h * 0.66],
+                        Rgba {
+                            a: sheen_alpha,
+                            ..to_rgba(Color::white())
+                        },
+                    );
+                    paint_soft_light(
+                        window,
+                        bounds,
+                        f32::from(corner),
+                        [1.0 - SEA_GLASS_REST_LIGHT[0], 1.0 - SEA_GLASS_REST_LIGHT[1]],
+                        [w * 0.95, h * 0.85],
+                        Rgba {
+                            a: falloff_alpha,
+                            ..to_rgba(Color::from_rgb(0x1B, 0x26, 0x2C))
+                        },
+                    );
+                },
+            )
+            .size_full(),
+        )
 }
 
 /// Opaque River Slate card for sustained reading or typing. Meniscus §2.2.
 pub fn paper_card(tokens: &Tokens) -> Div {
     let paper = tokens.meniscus().paper;
     let prefs = tokens.preferences();
+    let slate = tokens.river_slate;
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Paper, tokens);
-    let (top, bottom) = stone_gradient(tokens.river_slate.face);
+    let (top, bottom) = stone_gradient(slate.face, &slate);
+    let corner = radius(MaterialType::Paper, tokens);
     let mut shadows = vec![
         controls::shadow_layer(paper.shadow.key),
         controls::shadow_layer(paper.shadow.contact),
     ];
     if !prefs.high_contrast {
         shadows.push(BoxShadow {
-            color: to_rgba(tokens.river_slate.bevel).into(),
+            color: to_rgba(slate.chamfer_light()).into(),
             offset: point(px(0.), px(1.)),
-            blur_radius: px(1.),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: true,
+        });
+        shadows.push(BoxShadow {
+            color: to_rgba(slate.chamfer_shade()).into(),
+            offset: point(px(0.), px(-1.)),
+            blur_radius: px(0.),
             spread_radius: px(0.),
             inset: true,
         });
     }
     div()
+        .relative()
         .when(prefs.high_contrast, |card| card.bg(fill))
         .when(!prefs.high_contrast, |card| {
             card.bg(linear_gradient(
@@ -168,10 +318,11 @@ pub fn paper_card(tokens: &Tokens) -> Div {
                 linear_color_stop(top, 0.),
                 linear_color_stop(bottom, 1.),
             ))
+            .child(river_slate_surface_layer(corner, tokens))
         })
         .border_1()
-        .border_color(edge.unwrap_or_else(|| to_rgba(tokens.river_slate.border)))
-        .rounded(px(radius(MaterialType::Paper, tokens)))
+        .border_color(edge.unwrap_or_else(|| to_rgba(slate.border)))
+        .rounded(px(corner))
         .shadow(shadows)
         .text_color(ink)
 }

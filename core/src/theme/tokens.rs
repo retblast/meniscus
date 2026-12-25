@@ -103,6 +103,24 @@ pub struct RiverSlate {
 
     /// Soft bottom inset tuck shadow for inactive tabs.
     pub tuck: Color,
+
+    /// Matte honed roughness, `0..=1` (higher = softer, broader sheen).
+    pub surface_roughness: f32,
+
+    /// Subtle mineral grain tile opacity, `0..=1`.
+    pub grain_intensity: f32,
+
+    /// Fractional white mix for the top edge of the stone gradient.
+    pub top_lift: f32,
+
+    /// Fractional black mix for the bottom edge of the stone gradient.
+    pub bottom_shade: f32,
+
+    /// Strength of the top chamfer bevel and bottom inner edge shade, `0..=1`.
+    pub bevel_strength: f32,
+
+    /// Alpha strength of the recessed inactive tab tuck shadow, `0..=1`.
+    pub tuck_depth: f32,
 }
 
 impl RiverSlate {
@@ -117,6 +135,12 @@ impl RiverSlate {
             inactive_border: Color::from_rgb(0xCF, 0xD8, 0xDD),
             inactive_ink: Color::from_rgb(0x4E, 0x5B, 0x64),
             tuck: Color::new(0x1B, 0x26, 0x2C, 0x30),
+            surface_roughness: 0.58,
+            grain_intensity: 0.055,
+            top_lift: 0.35,
+            bottom_shade: 0.09,
+            bevel_strength: 0.78,
+            tuck_depth: 0.24,
         }
     }
 
@@ -131,12 +155,65 @@ impl RiverSlate {
             inactive_border: Color::from_rgb(0x26, 0x2F, 0x36),
             inactive_ink: Color::from_rgb(0x9A, 0xA8, 0xB2),
             tuck: Color::new(0x00, 0x00, 0x00, 0x66),
+            surface_roughness: 0.72,
+            grain_intensity: 0.036,
+            top_lift: 0.04,
+            bottom_shade: 0.07,
+            bevel_strength: 0.26,
+            tuck_depth: 0.40,
         }
     }
 
     /// Resolve the preset for the active light or dark theme.
     pub const fn for_dark(dark: bool) -> Self {
         if dark { Self::dark() } else { Self::light() }
+    }
+
+    /// Top stop of the stone tonal gradient for `face`.
+    pub fn gradient_top(&self, face: Color) -> Color {
+        face.mix(Color::white(), self.top_lift)
+    }
+
+    /// Bottom stop of the stone tonal gradient for `face`.
+    pub fn gradient_bottom(&self, face: Color) -> Color {
+        face.mix(Color::black(), self.bottom_shade)
+    }
+
+    /// Top inset highlight bevel color scaled by `bevel_strength`.
+    pub fn chamfer_light(&self) -> Color {
+        let alpha = (self.bevel_strength.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color::new(0xFF, 0xFF, 0xFF, alpha)
+    }
+
+    /// Top inset highlight bevel color tuned for `face`.
+    ///
+    /// Dark custom faces (such as a `#242424` terminal tab) rendered under a
+    /// light theme scale the white bevel down so it stays subtle.
+    pub fn chamfer_light_for(&self, face: Color) -> Color {
+        let base = if face.luminance() < 0.35 && self.face.luminance() >= 0.35 {
+            self.bevel_strength / 3.0
+        } else {
+            self.bevel_strength
+        };
+        let alpha = (base.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color::new(0xFF, 0xFF, 0xFF, alpha)
+    }
+
+    /// Bottom inset edge shade color scaled by `bevel_strength`.
+    pub fn chamfer_shade(&self) -> Color {
+        let scale = if self.face.luminance() < 0.35 {
+            0.58
+        } else {
+            0.22
+        };
+        let alpha = (self.bevel_strength.clamp(0.0, 1.0) * scale * 255.0).round() as u8;
+        Color::new(0x1B, 0x26, 0x2C, alpha)
+    }
+
+    /// Recessed inactive tab tuck shadow color scaled by `tuck_depth`.
+    pub fn tuck_shadow(&self) -> Color {
+        let alpha = (self.tuck_depth.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color::new(self.tuck.red, self.tuck.green, self.tuck.blue, alpha)
     }
 
     /// Tint the stone faces lightly with the active accent while keeping the
@@ -1059,6 +1136,16 @@ mod tests {
             assert!(distance > 0 && distance <= 40, "accent tint {face:?}");
             assert_eq!(tokens.river_slate.border, preset.border);
             assert!(tokens.paper.text.contrast_ratio(tokens.paper.background) >= MIN_TEXT_CONTRAST);
+            let top = tokens.river_slate.gradient_top(face);
+            let bottom = tokens.river_slate.gradient_bottom(face);
+            assert!(
+                tokens.paper.text.contrast_ratio(top) >= MIN_TEXT_CONTRAST,
+                "ink contrast on river slate top stop {top:?}"
+            );
+            assert!(
+                tokens.paper.text.contrast_ratio(bottom) >= MIN_TEXT_CONTRAST,
+                "ink contrast on river slate bottom stop {bottom:?}"
+            );
             assert!(
                 tokens
                     .river_slate
@@ -1073,6 +1160,16 @@ mod tests {
         assert_eq!(dark_tokens.paper.background, dark_tokens.river_slate.face);
         assert_eq!(dark_tokens.paper.border, Some(dark.border));
         assert_eq!(dark_tokens.paper.text, dark.ink);
+
+        // Optical helper invariants: light bevel exceeds dark bevel, tuck is
+        // deeper in dark mode, and dark custom faces under light theme soften
+        // the white chamfer.
+        assert!(light.chamfer_light().alpha > dark.chamfer_light().alpha);
+        assert!(dark.tuck_shadow().alpha > light.tuck_shadow().alpha);
+        let dark_tab_on_light = light.chamfer_light_for(Color::from_rgb(0x24, 0x24, 0x24));
+        assert!(dark_tab_on_light.alpha < light.chamfer_light().alpha);
+        assert!(light.chamfer_shade().alpha > 0);
+        assert!(dark.chamfer_shade().alpha > 0);
 
         Ok(())
     }

@@ -1,0 +1,1076 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Meniscus — River Slate Material Lab</title>
+	<link rel="stylesheet" href="kit/tokens.css" />
+	<style>
+		:root {
+			color-scheme: light;
+			--rs-bg: #d9e1e6;
+			--rs-bg-2: #c7d2d9;
+			--rs-ui-ink: #232b30;
+			--rs-ui-ink-2: #4e5b64;
+			--rs-ui-line: rgba(27, 38, 44, 0.14);
+			--rs-ui-surface: rgba(255, 255, 255, 0.56);
+			--rs-ui-surface-strong: rgba(255, 255, 255, 0.78);
+			--rs-light-x: 0.24;
+			--rs-light-y: 0.16;
+			--rs-grain-url: none;
+		}
+
+		body[data-theme="dark"] {
+			color-scheme: dark;
+			--rs-bg: #11161a;
+			--rs-bg-2: #182026;
+			--rs-ui-ink: #e6ecef;
+			--rs-ui-ink-2: #9aa8b2;
+			--rs-ui-line: rgba(255, 255, 255, 0.12);
+			--rs-ui-surface: rgba(28, 35, 41, 0.72);
+			--rs-ui-surface-strong: rgba(34, 42, 49, 0.9);
+		}
+
+		* {
+			box-sizing: border-box;
+		}
+
+		html, body {
+			margin: 0;
+			min-height: 100%;
+			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+			color: var(--rs-ui-ink);
+			background:
+				radial-gradient(circle at 18% 14%, rgba(112, 160, 184, 0.28), transparent 46%),
+				radial-gradient(circle at 82% 86%, rgba(84, 118, 134, 0.24), transparent 48%),
+				linear-gradient(155deg, var(--rs-bg), var(--rs-bg-2));
+			transition: background 220ms ease, color 180ms ease;
+		}
+
+		body[data-theme="dark"] {
+			background:
+				radial-gradient(circle at 18% 14%, rgba(62, 108, 130, 0.24), transparent 46%),
+				radial-gradient(circle at 82% 86%, rgba(36, 62, 74, 0.34), transparent 50%),
+				linear-gradient(155deg, var(--rs-bg), var(--rs-bg-2));
+		}
+
+		.shell {
+			max-width: 1120px;
+			margin: 0 auto;
+			padding: 28px 20px 44px;
+			display: grid;
+			gap: 20px;
+		}
+
+		header {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: flex-end;
+			justify-content: space-between;
+			gap: 14px;
+		}
+
+		.title-block h1 {
+			margin: 0 0 4px;
+			font-size: 22px;
+			font-weight: 650;
+			letter-spacing: -0.02em;
+		}
+
+		.title-block p {
+			margin: 0;
+			font-size: 13px;
+			color: var(--rs-ui-ink-2);
+			line-height: 1.45;
+		}
+
+		.badge {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			font-size: 11.5px;
+			font-weight: 600;
+			letter-spacing: 0.02em;
+			text-transform: uppercase;
+			padding: 4px 9px;
+			border-radius: 999px;
+			border: 1px solid var(--rs-ui-line);
+			background: var(--rs-ui-surface);
+			color: var(--rs-ui-ink-2);
+		}
+
+		.toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 10px;
+			align-items: center;
+			padding: 12px 14px;
+			border-radius: 14px;
+			border: 1px solid var(--rs-ui-line);
+			background: var(--rs-ui-surface);
+			backdrop-filter: blur(14px);
+		}
+
+		.group {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding-right: 10px;
+			border-right: 1px solid var(--rs-ui-line);
+		}
+
+		.group:last-child {
+			padding-right: 0;
+			border-right: none;
+		}
+
+		.group-label {
+			font-size: 11px;
+			font-weight: 600;
+			letter-spacing: 0.03em;
+			text-transform: uppercase;
+			color: var(--rs-ui-ink-2);
+			margin-right: 2px;
+		}
+
+		button.pill {
+			appearance: none;
+			border: 1px solid var(--rs-ui-line);
+			background: var(--rs-ui-surface-strong);
+			color: var(--rs-ui-ink);
+			font: inherit;
+			font-size: 12.5px;
+			font-weight: 550;
+			padding: 5px 11px;
+			border-radius: 999px;
+			cursor: pointer;
+			transition: transform 100ms ease, border-color 140ms ease, background 140ms ease;
+		}
+
+		button.pill:hover {
+			border-color: var(--rs-accent, #3584e4);
+		}
+
+		button.pill:active {
+			transform: scale(0.97);
+		}
+
+		button.pill[aria-pressed="true"] {
+			background: var(--rs-accent, #3584e4);
+			border-color: transparent;
+			color: #ffffff;
+		}
+
+		.swatch {
+			width: 20px;
+			height: 20px;
+			border-radius: 999px;
+			border: 2px solid transparent;
+			cursor: pointer;
+			padding: 0;
+			background: var(--sw);
+			box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+		}
+
+		.swatch[aria-pressed="true"] {
+			border-color: #ffffff;
+			box-shadow: 0 0 0 2px var(--rs-ui-ink);
+		}
+
+		.grid-compare {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 18px;
+		}
+
+		@media (max-width: 820px) {
+			.grid-compare {
+				grid-template-columns: 1fr;
+			}
+		}
+
+		.stage-col {
+			display: grid;
+			gap: 10px;
+			align-content: start;
+		}
+
+		.col-head {
+			display: flex;
+			align-items: baseline;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 0 2px;
+		}
+
+		.col-head h2 {
+			margin: 0;
+			font-size: 13.5px;
+			font-weight: 650;
+		}
+
+		.col-head span {
+			font-size: 11.5px;
+			color: var(--rs-ui-ink-2);
+			font-variant-numeric: tabular-nums;
+		}
+
+		/* --- Current River Slate (mirrors ui/src/theme/materials.rs paper_card) --- */
+		.slate-card {
+			position: relative;
+			border-radius: var(--mn-radius-container);
+			padding: 20px 22px;
+			overflow: hidden;
+			font-size: 13.5px;
+			line-height: 1.55;
+			color: var(--rs-ink);
+			box-shadow:
+				0 10px 30px rgba(0, 0, 0, 0.2),
+				0 2px 6px rgba(0, 0, 0, 0.14);
+		}
+
+		body[data-theme="dark"] .slate-card {
+			box-shadow:
+				0 14px 36px rgba(0, 0, 0, 0.48),
+				0 2px 8px rgba(0, 0, 0, 0.34);
+		}
+
+		.slate-current {
+			background: linear-gradient(180deg, var(--rs-cur-top), var(--rs-cur-bottom));
+			border: 1px solid var(--rs-border);
+			box-shadow:
+				0 10px 30px rgba(0, 0, 0, 0.2),
+				0 2px 6px rgba(0, 0, 0, 0.14),
+				inset 0 1px 1px var(--rs-bevel-raw);
+		}
+
+		body[data-contrast="high"] .slate-current {
+			background: var(--rs-face);
+			border-color: var(--rs-ink);
+			box-shadow: none;
+		}
+
+		/* --- Proposed Honed River Slate --- */
+		.slate-proposed {
+			border: 1px solid transparent;
+			background:
+				linear-gradient(180deg, var(--rs-prop-top), var(--rs-prop-bottom)) padding-box,
+				linear-gradient(180deg, var(--rs-edge-top), var(--rs-edge-bottom)) border-box;
+			box-shadow:
+				0 12px 32px rgba(0, 0, 0, 0.22),
+				0 2px 6px rgba(0, 0, 0, 0.15),
+				inset 0 1px 0 var(--rs-chamfer-light),
+				inset 0 -1px 0 var(--rs-chamfer-shade);
+		}
+
+		.slate-proposed::before {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			pointer-events: none;
+			background-image: var(--rs-grain-url);
+			background-repeat: repeat;
+			background-size: 160px 160px;
+			opacity: var(--rs-grain-opacity, 0.06);
+			mix-blend-mode: var(--rs-grain-blend, multiply);
+		}
+
+		.slate-proposed::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			pointer-events: none;
+			background:
+				radial-gradient(
+					ellipse 78% 66% at calc(var(--rs-light-x) * 100%) calc(var(--rs-light-y) * 100%),
+					rgba(255, 255, 255, var(--rs-sheen-alpha, 0.36)) 0%,
+					rgba(255, 255, 255, calc(var(--rs-sheen-alpha, 0.36) * 0.38)) 38%,
+					rgba(255, 255, 255, 0) 72%
+				),
+				radial-gradient(
+					ellipse 95% 85% at calc((1 - var(--rs-light-x)) * 100%) calc((1 - var(--rs-light-y)) * 100%),
+					rgba(27, 38, 44, var(--rs-falloff-alpha, 0.06)) 0%,
+					rgba(27, 38, 44, 0) 68%
+				);
+		}
+
+		body[data-contrast="high"] .slate-proposed {
+			background: var(--rs-face);
+			border: 2px solid var(--rs-ink);
+			box-shadow: none;
+		}
+
+		body[data-contrast="high"] .slate-proposed::before,
+		body[data-contrast="high"] .slate-proposed::after {
+			display: none;
+		}
+
+		body[data-power="saver"] .slate-proposed::before {
+			display: none;
+		}
+
+		.slate-inner {
+			position: relative;
+			z-index: 1;
+			display: grid;
+			gap: 12px;
+		}
+
+		.slate-kicker {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			font-size: 11.5px;
+			font-weight: 600;
+			letter-spacing: 0.02em;
+			color: var(--rs-inactive-ink);
+			font-variant-numeric: tabular-nums;
+		}
+
+		.slate-card h3 {
+			margin: 0;
+			font-size: 16px;
+			font-weight: 650;
+			letter-spacing: -0.015em;
+		}
+
+		.slate-card p {
+			margin: 0;
+		}
+
+		.slate-meta {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			padding-top: 10px;
+			border-top: 1px solid var(--rs-divider);
+			font-size: 12px;
+			color: var(--rs-inactive-ink);
+			font-variant-numeric: tabular-nums;
+		}
+
+		.mono {
+			font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+			font-size: 12px;
+		}
+
+		/* --- Folder Tabs + Sea Glass Companion --- */
+		.lower-grid {
+			display: grid;
+			grid-template-columns: 1.35fr 1fr;
+			gap: 18px;
+		}
+
+		@media (max-width: 900px) {
+			.lower-grid {
+				grid-template-columns: 1fr;
+			}
+		}
+
+		.panel-box {
+			border-radius: 16px;
+			border: 1px solid var(--rs-ui-line);
+			background: var(--rs-ui-surface);
+			backdrop-filter: blur(14px);
+			padding: 16px 18px;
+			display: grid;
+			gap: 14px;
+			align-content: start;
+		}
+
+		.folder-wrap {
+			display: grid;
+		}
+
+		.tab-strip {
+			display: flex;
+			align-items: flex-end;
+			gap: 6px;
+			padding-left: 10px;
+			position: relative;
+			z-index: 2;
+		}
+
+		.tab-btn {
+			appearance: none;
+			position: relative;
+			font: inherit;
+			font-size: 12.5px;
+			font-weight: 600;
+			padding: 8px 16px 9px;
+			border-radius: 10px 10px 0 0;
+			border: 1px solid var(--rs-inactive-border);
+			border-bottom: none;
+			background: var(--rs-inactive-face);
+			color: var(--rs-inactive-ink);
+			cursor: pointer;
+			box-shadow:
+				inset 0 -3px 6px var(--rs-tuck-color),
+				inset 0 1px 0 var(--rs-chamfer-light-soft);
+			transition: background 140ms ease, color 140ms ease;
+		}
+
+		.tab-btn[aria-selected="true"] {
+			background:
+				linear-gradient(180deg, var(--rs-prop-top), var(--rs-prop-mid)) padding-box,
+				linear-gradient(180deg, var(--rs-edge-top), var(--rs-edge-mid)) border-box;
+			border-color: transparent;
+			color: var(--rs-ink);
+			margin-bottom: -1px;
+			padding-bottom: 10px;
+			box-shadow: inset 0 1px 0 var(--rs-chamfer-light);
+		}
+
+		.tab-btn[aria-selected="true"]::before {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			pointer-events: none;
+			background-image: var(--rs-grain-url);
+			background-size: 160px 160px;
+			opacity: var(--rs-grain-opacity, 0.06);
+			mix-blend-mode: var(--rs-grain-blend, multiply);
+		}
+
+		body[data-contrast="high"] .tab-btn {
+			background: var(--rs-inactive-face);
+			border: 2px solid var(--rs-inactive-border);
+			border-bottom: none;
+			box-shadow: none;
+		}
+
+		body[data-contrast="high"] .tab-btn[aria-selected="true"] {
+			background: var(--rs-face);
+			border-color: var(--rs-ink);
+		}
+
+		body[data-contrast="high"] .tab-btn::before,
+		body[data-power="saver"] .tab-btn::before {
+			display: none;
+		}
+
+		.folder-sheet {
+			border-top-left-radius: 14px;
+			border-top-right-radius: 14px;
+			padding: 16px 18px;
+		}
+
+		.companion-stage {
+			position: relative;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 14px;
+			padding: 14px 16px;
+			border-radius: 14px;
+			background:
+				linear-gradient(135deg, rgba(58, 114, 138, 0.34), rgba(142, 184, 198, 0.22)),
+				repeating-linear-gradient(
+					45deg,
+					rgba(255, 255, 255, 0.06) 0 12px,
+					rgba(0, 0, 0, 0.04) 12px 24px
+				);
+			border: 1px solid var(--rs-ui-line);
+		}
+
+		.pebble-demo {
+			position: relative;
+			min-width: 122px;
+			height: 46px;
+			border-radius: 999px;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			font-size: 13px;
+			font-weight: 600;
+			color: #f6fafc;
+			background: radial-gradient(
+				ellipse at calc(var(--rs-light-x) * 100%) calc(var(--rs-light-y) * 100%),
+				rgba(130, 158, 174, 0.54) 0%,
+				rgba(92, 118, 134, 0.42) 60%,
+				rgba(64, 88, 102, 0.62) 100%
+			);
+			backdrop-filter: blur(12px) saturate(1.2);
+			border: 1px solid rgba(255, 255, 255, 0.28);
+			box-shadow:
+				inset 0 1px 1px rgba(255, 255, 255, 0.36),
+				inset 0 -3px 8px rgba(20, 34, 42, 0.24),
+				0 6px 16px rgba(0, 0, 0, 0.18);
+		}
+
+		.companion-note {
+			font-size: 12px;
+			line-height: 1.45;
+			color: var(--rs-ui-ink-2);
+		}
+
+		/* --- Sliders & Readouts --- */
+		.controls-grid {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 10px 14px;
+		}
+
+		@media (max-width: 560px) {
+			.controls-grid {
+				grid-template-columns: 1fr;
+			}
+		}
+
+		.slider-row {
+			display: grid;
+			gap: 4px;
+		}
+
+		.slider-head {
+			display: flex;
+			justify-content: space-between;
+			font-size: 12px;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.slider-head label {
+			font-weight: 550;
+		}
+
+		.slider-head output {
+			color: var(--rs-ui-ink-2);
+		}
+
+		input[type="range"] {
+			width: 100%;
+			accent-color: var(--rs-accent, #3584e4);
+			cursor: pointer;
+		}
+
+		.contrast-strip {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 8px;
+		}
+
+		.contrast-chip {
+			padding: 8px 10px;
+			border-radius: 10px;
+			border: 1px solid var(--rs-ui-line);
+			background: var(--rs-ui-surface-strong);
+			font-size: 11.5px;
+			font-variant-numeric: tabular-nums;
+			display: grid;
+			gap: 2px;
+		}
+
+		.contrast-chip strong {
+			font-size: 13.5px;
+		}
+
+		.pass {
+			color: #1b7d3b;
+		}
+
+		body[data-theme="dark"] .pass {
+			color: #5fd188;
+		}
+
+		.fail {
+			color: #c01c28;
+		}
+
+		pre.preset-out {
+			margin: 0;
+			padding: 11px 13px;
+			border-radius: 10px;
+			border: 1px solid var(--rs-ui-line);
+			background: rgba(16, 22, 26, 0.88);
+			color: #dce6ec;
+			font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+			font-size: 11.5px;
+			line-height: 1.5;
+			overflow-x: auto;
+		}
+	</style>
+</head>
+<body data-theme="light" data-contrast="normal" data-power="normal">
+	<main class="shell">
+		<header>
+			<div class="title-block">
+				<h1>River Slate — Material Lab</h1>
+				<p>Side-by-side comparison of current <span class="mono">RiverSlate</span> swatches vs. honed stone with grain, chamfered edge, and shared cursor light.</p>
+			</div>
+			<div class="badge">HTML Mock · Meniscus Reference</div>
+		</header>
+
+		<section class="toolbar" aria-label="Theme and fallback controls">
+			<div class="group" role="group" aria-label="Theme">
+				<span class="group-label">Theme</span>
+				<button class="pill" id="btn-light" type="button" aria-pressed="true">Light</button>
+				<button class="pill" id="btn-dark" type="button" aria-pressed="false">Dark</button>
+			</div>
+
+			<div class="group" role="group" aria-label="Accent mix">
+				<span class="group-label">Accent (5%)</span>
+				<button class="swatch" type="button" data-accent="#3584e4" style="--sw:#3584e4" title="Ocean" aria-label="Ocean accent" aria-pressed="true"></button>
+				<button class="swatch" type="button" data-accent="#5f8c74" style="--sw:#5f8c74" title="Sage" aria-label="Sage accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#b56576" style="--sw:#b56576" title="Rose" aria-label="Rose accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#b98346" style="--sw:#b98346" title="Amber" aria-label="Amber accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="none" style="--sw:#8d99a1" title="Neutral" aria-label="Neutral accent" aria-pressed="false"></button>
+			</div>
+
+			<div class="group" role="group" aria-label="Fallbacks">
+				<span class="group-label">Modes</span>
+				<button class="pill" id="btn-hc" type="button" aria-pressed="false">High contrast</button>
+				<button class="pill" id="btn-ps" type="button" aria-pressed="false">Power saver</button>
+				<button class="pill" id="btn-rm" type="button" aria-pressed="false">Reduced motion</button>
+			</div>
+
+			<div class="group" style="margin-left:auto">
+				<button class="pill" id="btn-reset" type="button">Reset preset</button>
+			</div>
+		</section>
+
+		<section class="grid-compare" aria-label="Current versus proposed River Slate">
+			<div class="stage-col">
+				<div class="col-head">
+					<h2>Current River Slate</h2>
+					<span>stone_gradient (+5% / -4%) · flat 1px border</span>
+				</div>
+				<article class="slate-card slate-current" id="card-current">
+					<div class="slate-inner">
+						<div class="slate-kicker">
+							<span>MATERIAL :: PAPER</span>
+							<span id="cur-hex">#E9EEF0</span>
+						</div>
+						<h3>Reading Surface</h3>
+						<p>Opaque mineral backing built for sustained reading and typing. No backdrop blur, no refraction, and no chromatic fringe — calm contrast keeps long lines effortless to scan.</p>
+						<div class="slate-meta">
+							<span>Face: flat linear gradient</span>
+							<span>·</span>
+							<span>Edge: 1px solid border</span>
+							<span>·</span>
+							<span>Grain: none</span>
+						</div>
+					</div>
+				</article>
+			</div>
+
+			<div class="stage-col">
+				<div class="col-head">
+					<h2>Proposed Honed River Slate</h2>
+					<span>grain tile · chamfer edge · broad matte sheen</span>
+				</div>
+				<article class="slate-card slate-proposed" id="card-proposed">
+					<div class="slate-inner">
+						<div class="slate-kicker">
+							<span>MATERIAL :: RIVER SLATE v2</span>
+							<span id="prop-hex">#E9EEF0</span>
+						</div>
+						<h3>Reading Surface</h3>
+						<p>Opaque mineral backing built for sustained reading and typing. Move your pointer across the page to watch the broad matte sheen track the same global light as the sea-glass pebble below.</p>
+						<div class="slate-meta">
+							<span>Face: honed tone + cached noise</span>
+							<span>·</span>
+							<span>Edge: chamfered gradient</span>
+							<span>·</span>
+							<span>Light: shared matte wash</span>
+						</div>
+					</div>
+				</article>
+			</div>
+		</section>
+
+		<section class="lower-grid">
+			<div class="panel-box">
+				<div class="col-head">
+					<h2>Folder Tabs + Sea Glass Companion</h2>
+					<span>Active sheet merges seamlessly; inactive tabs tuck in</span>
+				</div>
+
+				<div class="folder-wrap">
+					<div class="tab-strip" role="tablist" aria-label="Document tabs">
+						<button class="tab-btn" role="tab" type="button" aria-selected="true" data-tab="notes">notes.md</button>
+						<button class="tab-btn" role="tab" type="button" aria-selected="false" data-tab="tokens">tokens.rs</button>
+						<button class="tab-btn" role="tab" type="button" aria-selected="false" data-tab="optics">optics.rs</button>
+					</div>
+					<div class="slate-card slate-proposed folder-sheet" id="tab-panel">
+						<div class="slate-inner">
+							<h3 id="tab-title">notes.md</h3>
+							<p id="tab-body">The active tab ear shares the top chamfer, tonal slope, and cached mineral grain with the sheet underneath. Inactive tabs drop behind with a tuned inset tuck shadow.</p>
+						</div>
+					</div>
+				</div>
+
+				<div class="companion-stage">
+					<div class="pebble-demo" aria-hidden="true">Sea Glass</div>
+					<div class="companion-note">
+						<strong>One shared light source:</strong> move your pointer anywhere in the viewport. Both the translucent Sea Glass pebble and the opaque River Slate slab catch the same light angle at different roughnesses.
+					</div>
+				</div>
+			</div>
+
+			<div class="panel-box">
+				<div class="col-head">
+					<h2>Proposed Optical Parameters</h2>
+					<span>Live tuning</span>
+				</div>
+
+				<div class="controls-grid">
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-roughness">surface_roughness</label><output id="o-roughness">0.58</output></div>
+						<input id="s-roughness" type="range" min="0.15" max="1" step="0.01" value="0.58" />
+					</div>
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-grain">grain_intensity</label><output id="o-grain">0.055</output></div>
+						<input id="s-grain" type="range" min="0" max="0.12" step="0.005" value="0.055" />
+					</div>
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-top">top_lift</label><output id="o-top">0.350</output></div>
+						<input id="s-top" type="range" min="0" max="0.5" step="0.01" value="0.35" />
+					</div>
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-bottom">bottom_shade</label><output id="o-bottom">0.090</output></div>
+						<input id="s-bottom" type="range" min="0" max="0.2" step="0.005" value="0.09" />
+					</div>
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-bevel">bevel_strength</label><output id="o-bevel">0.60</output></div>
+						<input id="s-bevel" type="range" min="0" max="1" step="0.02" value="0.6" />
+					</div>
+					<div class="slider-row">
+						<div class="slider-head"><label for="s-tuck">tuck_depth</label><output id="o-tuck">0.20</output></div>
+						<input id="s-tuck" type="range" min="0" max="0.6" step="0.02" value="0.2" />
+					</div>
+				</div>
+
+				<div class="contrast-strip" aria-label="Ink contrast ratios">
+					<div class="contrast-chip"><span>Top stop</span><strong id="c-top">--</strong></div>
+					<div class="contrast-chip"><span>Base face</span><strong id="c-mid">--</strong></div>
+					<div class="contrast-chip"><span>Bottom stop</span><strong id="c-bot">--</strong></div>
+				</div>
+
+				<pre class="preset-out" id="preset-out"></pre>
+			</div>
+		</section>
+	</main>
+
+	<script>
+		const PRESETS = {
+			light: {
+				face: "#e9eef0",
+				border: "#c5d1d8",
+				ink: "#232b30",
+				bevelRaw: "rgba(255, 255, 255, 0.60)",
+				inactiveFace: "#dce3e7",
+				inactiveBorder: "#cfd8dd",
+				inactiveInk: "#4e5b64",
+				tuckBase: [27, 38, 44],
+				divider: "rgba(35, 43, 48, 0.12)",
+				params: {
+					roughness: 0.58,
+					grain: 0.055,
+					top: 0.35,
+					bottom: 0.09,
+					bevel: 0.78,
+					tuck: 0.24,
+				},
+			},
+			dark: {
+				face: "#20262b",
+				border: "#323d45",
+				ink: "#e6ecef",
+				bevelRaw: "rgba(255, 255, 255, 0.18)",
+				inactiveFace: "#181d21",
+				inactiveBorder: "#262f36",
+				inactiveInk: "#9aa8b2",
+				tuckBase: [0, 0, 0],
+				divider: "rgba(230, 236, 239, 0.12)",
+				params: {
+					roughness: 0.72,
+					grain: 0.036,
+					top: 0.04,
+					bottom: 0.07,
+					bevel: 0.26,
+					tuck: 0.40,
+				},
+			},
+		};
+
+		const TAB_CONTENT = {
+			notes: {
+				title: "notes.md",
+				body: "The active tab ear shares the top chamfer, tonal slope, and cached mineral grain with the sheet underneath. Inactive tabs drop behind with a tuned inset tuck shadow.",
+			},
+			tokens: {
+				title: "tokens.rs",
+				body: "Moving top_lift, bottom_shade, bevel_strength, grain_intensity, and tuck_depth into RiverSlate lets dark mode avoid ad-hoc alpha hacks inside tab.rs.",
+			},
+			optics: {
+				title: "optics.rs",
+				body: "One cached monochrome grain RenderImage tile and one shared paint_river_slate_texture helper cover paper cards, tabs, and opaque fallback surfaces with zero per-frame allocations.",
+			},
+		};
+
+		let theme = "light";
+		let accent = "#3584e4";
+		let highContrast = false;
+		let powerSaver = false;
+		let reducedMotion = false;
+		let params = { ...PRESETS.light.params };
+
+		function hexToRgb(hex) {
+			const clean = hex.replace("#", "");
+			return [
+				parseInt(clean.slice(0, 2), 16),
+				parseInt(clean.slice(2, 4), 16),
+				parseInt(clean.slice(4, 6), 16),
+			];
+		}
+
+		function rgbToHex([r, g, b]) {
+			return "#" + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+		}
+
+		function mix(a, b, t) {
+			return [
+				a[0] + (b[0] - a[0]) * t,
+				a[1] + (b[1] - a[1]) * t,
+				a[2] + (b[2] - a[2]) * t,
+			];
+		}
+
+		function relLuminance([r, g, b]) {
+			const srgb = [r, g, b].map((v) => {
+				const c = v / 255;
+				return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+			});
+			return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
+		}
+
+		function contrastRatio(c1, c2) {
+			const l1 = relLuminance(c1);
+			const l2 = relLuminance(c2);
+			return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+		}
+
+		function buildGrainTile() {
+			const size = 160;
+			const canvas = document.createElement("canvas");
+			canvas.width = size;
+			canvas.height = size;
+			const ctx = canvas.getContext("2d");
+			const img = ctx.createImageData(size, size);
+			// Deterministic fine mineral speckle
+			let seed = 0x51a7e;
+			const next = () => {
+				seed = (seed * 1664525 + 1013904223) >>> 0;
+				return seed / 4294967296;
+			};
+			for (let i = 0; i < img.data.length; i += 4) {
+				const n = Math.floor((next() * 0.65 + next() * 0.35) * 255);
+				img.data[i] = n;
+				img.data[i + 1] = n;
+				img.data[i + 2] = n;
+				img.data[i + 3] = 255;
+			}
+			ctx.putImageData(img, 0, 0);
+			document.documentElement.style.setProperty("--rs-grain-url", `url(${canvas.toDataURL("image/png")})`);
+		}
+
+		function updateReadout(elId, ratio) {
+			const el = document.getElementById(elId);
+			el.textContent = `${ratio.toFixed(2)}:1`;
+			el.className = ratio >= 4.5 ? "pass" : "fail";
+		}
+
+		function applyState() {
+			const preset = PRESETS[theme];
+			const accentRgb = accent === "none" ? null : hexToRgb(accent);
+			const baseFace = accentRgb ? mix(hexToRgb(preset.face), accentRgb, 0.05) : hexToRgb(preset.face);
+			const baseInactiveFace = accentRgb ? mix(hexToRgb(preset.inactiveFace), accentRgb, 0.05) : hexToRgb(preset.inactiveFace);
+			const borderRgb = hexToRgb(preset.border);
+			const inkRgb = hexToRgb(preset.ink);
+
+			const white = [255, 255, 255];
+			const black = [0, 0, 0];
+
+			// Current fixed gradient (+5% white / -4% black)
+			const curTop = mix(baseFace, white, 0.05);
+			const curBot = mix(baseFace, black, 0.04);
+
+			// Proposed parameterized gradient
+			const propTop = mix(baseFace, white, params.top);
+			const propMid = mix(propTop, baseFace, 0.45);
+			const propBot = mix(baseFace, black, params.bottom);
+
+			// Chamfered edge gradient
+			const edgeTop = mix(borderRgb, white, theme === "light" ? 0.32 : 0.14);
+			const edgeMid = borderRgb;
+			const edgeBot = mix(borderRgb, black, theme === "light" ? 0.10 : 0.24);
+
+			const root = document.documentElement.style;
+			document.body.dataset.theme = theme;
+			document.body.dataset.contrast = highContrast ? "high" : "normal";
+			document.body.dataset.power = powerSaver ? "saver" : "normal";
+
+			root.setProperty("--rs-accent", accent === "none" ? "#607386" : accent);
+			root.setProperty("--rs-face", rgbToHex(baseFace));
+			root.setProperty("--rs-border", preset.border);
+			root.setProperty("--rs-ink", preset.ink);
+			root.setProperty("--rs-bevel-raw", preset.bevelRaw);
+			root.setProperty("--rs-inactive-face", rgbToHex(baseInactiveFace));
+			root.setProperty("--rs-inactive-border", preset.inactiveBorder);
+			root.setProperty("--rs-inactive-ink", preset.inactiveInk);
+			root.setProperty("--rs-divider", preset.divider);
+
+			root.setProperty("--rs-cur-top", rgbToHex(curTop));
+			root.setProperty("--rs-cur-bottom", rgbToHex(curBot));
+			root.setProperty("--rs-prop-top", rgbToHex(propTop));
+			root.setProperty("--rs-prop-mid", rgbToHex(propMid));
+			root.setProperty("--rs-prop-bottom", rgbToHex(propBot));
+			root.setProperty("--rs-edge-top", rgbToHex(edgeTop));
+			root.setProperty("--rs-edge-mid", rgbToHex(edgeMid));
+			root.setProperty("--rs-edge-bottom", rgbToHex(edgeBot));
+
+			root.setProperty("--rs-grain-opacity", params.grain.toFixed(3));
+			root.setProperty("--rs-grain-blend", theme === "light" ? "multiply" : "overlay");
+			const sheenAlpha = theme === "light"
+				? (1 - params.roughness) * 0.40 + 0.08
+				: (1 - params.roughness) * 0.30 + 0.03;
+			const falloffAlpha = theme === "light"
+				? (1 - params.roughness) * 0.16 + 0.04
+				: (1 - params.roughness) * 0.24 + 0.06;
+			root.setProperty("--rs-sheen-alpha", sheenAlpha.toFixed(3));
+			root.setProperty("--rs-falloff-alpha", falloffAlpha.toFixed(3));
+			root.setProperty("--rs-chamfer-light", `rgba(255, 255, 255, ${params.bevel.toFixed(2)})`);
+			root.setProperty("--rs-chamfer-light-soft", `rgba(255, 255, 255, ${(params.bevel * 0.45).toFixed(2)})`);
+			const shadeAlpha = theme === "light" ? params.bevel * 0.22 : params.bevel * 0.58;
+			root.setProperty("--rs-chamfer-shade", `rgba(27, 38, 44, ${shadeAlpha.toFixed(2)})`);
+			const [tr, tg, tb] = preset.tuckBase;
+			root.setProperty("--rs-tuck-color", `rgba(${tr}, ${tg}, ${tb}, ${params.tuck.toFixed(2)})`);
+
+			document.getElementById("cur-hex").textContent = rgbToHex(baseFace);
+			document.getElementById("prop-hex").textContent = rgbToHex(baseFace);
+
+			// Contrast checks across the proposed gradient
+			updateReadout("c-top", contrastRatio(inkRgb, propTop));
+			updateReadout("c-mid", contrastRatio(inkRgb, baseFace));
+			updateReadout("c-bot", contrastRatio(inkRgb, propBot));
+
+			// Sync slider outputs
+			document.getElementById("s-roughness").value = params.roughness;
+			document.getElementById("o-roughness").textContent = params.roughness.toFixed(2);
+			document.getElementById("s-grain").value = params.grain;
+			document.getElementById("o-grain").textContent = params.grain.toFixed(3);
+			document.getElementById("s-top").value = params.top;
+			document.getElementById("o-top").textContent = params.top.toFixed(3);
+			document.getElementById("s-bottom").value = params.bottom;
+			document.getElementById("o-bottom").textContent = params.bottom.toFixed(3);
+			document.getElementById("s-bevel").value = params.bevel;
+			document.getElementById("o-bevel").textContent = params.bevel.toFixed(2);
+			document.getElementById("s-tuck").value = params.tuck;
+			document.getElementById("o-tuck").textContent = params.tuck.toFixed(2);
+
+			// Rust struct preview
+			document.getElementById("preset-out").textContent =
+`// Proposed RiverSlate::${theme}() tuning
+surface_roughness: ${params.roughness.toFixed(2)},
+grain_intensity:   ${params.grain.toFixed(3)},
+top_lift:          ${params.top.toFixed(3)},
+bottom_shade:      ${params.bottom.toFixed(3)},
+bevel_strength:    ${params.bevel.toFixed(2)},
+tuck_depth:        ${params.tuck.toFixed(2)},`;
+
+			if (reducedMotion) {
+				root.setProperty("--rs-light-x", "0.24");
+				root.setProperty("--rs-light-y", "0.16");
+			}
+		}
+
+		// Wire controls
+		document.getElementById("btn-light").addEventListener("click", () => {
+			theme = "light";
+			params = { ...PRESETS.light.params };
+			document.getElementById("btn-light").setAttribute("aria-pressed", "true");
+			document.getElementById("btn-dark").setAttribute("aria-pressed", "false");
+			applyState();
+		});
+
+		document.getElementById("btn-dark").addEventListener("click", () => {
+			theme = "dark";
+			params = { ...PRESETS.dark.params };
+			document.getElementById("btn-dark").setAttribute("aria-pressed", "true");
+			document.getElementById("btn-light").setAttribute("aria-pressed", "false");
+			applyState();
+		});
+
+		for (const sw of document.querySelectorAll(".swatch")) {
+			sw.addEventListener("click", () => {
+				for (const other of document.querySelectorAll(".swatch")) {
+					other.setAttribute("aria-pressed", "false");
+				}
+				sw.setAttribute("aria-pressed", "true");
+				accent = sw.dataset.accent;
+				applyState();
+			});
+		}
+
+		for (const [id, setter] of [
+			["btn-hc", (v) => { highContrast = v; }],
+			["btn-ps", (v) => { powerSaver = v; }],
+			["btn-rm", (v) => { reducedMotion = v; }],
+		]) {
+			const btn = document.getElementById(id);
+			btn.addEventListener("click", () => {
+				const next = btn.getAttribute("aria-pressed") !== "true";
+				btn.setAttribute("aria-pressed", String(next));
+				setter(next);
+				applyState();
+			});
+		}
+
+		document.getElementById("btn-reset").addEventListener("click", () => {
+			params = { ...PRESETS[theme].params };
+			applyState();
+		});
+
+		for (const [id, key] of [
+			["s-roughness", "roughness"],
+			["s-grain", "grain"],
+			["s-top", "top"],
+			["s-bottom", "bottom"],
+			["s-bevel", "bevel"],
+			["s-tuck", "tuck"],
+		]) {
+			document.getElementById(id).addEventListener("input", (e) => {
+				params[key] = parseFloat(e.target.value);
+				applyState();
+			});
+		}
+
+		for (const tab of document.querySelectorAll(".tab-btn")) {
+			tab.addEventListener("click", () => {
+				for (const other of document.querySelectorAll(".tab-btn")) {
+					other.setAttribute("aria-selected", "false");
+				}
+				tab.setAttribute("aria-selected", "true");
+				const data = TAB_CONTENT[tab.dataset.tab];
+				document.getElementById("tab-title").textContent = data.title;
+				document.getElementById("tab-body").textContent = data.body;
+			});
+		}
+
+		// Shared global light sweep
+		window.addEventListener("pointermove", (e) => {
+			if (reducedMotion || highContrast) return;
+			const x = Math.max(0.05, Math.min(0.95, e.clientX / window.innerWidth));
+			const y = Math.max(0.05, Math.min(0.95, e.clientY / window.innerHeight));
+			document.documentElement.style.setProperty("--rs-light-x", x.toFixed(3));
+			document.documentElement.style.setProperty("--rs-light-y", y.toFixed(3));
+		}, { passive: true });
+
+		buildGrainTile();
+		applyState();
+	</script>
+</body>
+</html>
