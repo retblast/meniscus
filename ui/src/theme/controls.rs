@@ -1955,44 +1955,19 @@ fn level_shadow_layer(layer: ShadowLayer) -> BoxShadow {
     }
 }
 
-/// Paint drop shadows only in the four strips outside `bounds`, so a shadow
-/// never darkens the translucent interior of a panel, button, or track.
+/// Paint outer-only drop shadows using GPUI's rounded-rect cutout shadow
+/// pass, so a shadow never darkens the translucent interior of a panel, button,
+/// or track and has smooth rounded corners.
 pub(super) fn paint_outer_drop_shadows(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     corners: Corners<Pixels>,
     shadows: &[BoxShadow],
 ) {
-    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) || shadows.is_empty() {
         return;
     }
-    let reach = shadows
-        .iter()
-        .filter(|shadow| !shadow.inset)
-        .map(|shadow| {
-            let blur = f32::from(shadow.blur_radius).abs();
-            let x = f32::from(shadow.offset.x).abs();
-            let y = f32::from(shadow.offset.y).abs();
-            let spread = f32::from(shadow.spread_radius).abs();
-            px(3. * blur + x.max(y) + spread)
-        })
-        .fold(px(0.), Pixels::max);
-    if reach <= px(0.) {
-        return;
-    }
-    let outer = bounds.dilate(reach);
-    let horizontal = size(outer.size.width, reach);
-    let vertical = size(reach, bounds.size.height);
-    for strip in [
-        Bounds::new(outer.origin, horizontal),
-        Bounds::new(point(outer.left(), bounds.bottom()), horizontal),
-        Bounds::new(point(outer.left(), bounds.top()), vertical),
-        Bounds::new(point(bounds.right(), bounds.top()), vertical),
-    ] {
-        window.with_content_mask(Some(gpui::ContentMask { bounds: strip }), |window| {
-            window.paint_drop_shadows(bounds, corners, shadows);
-        });
-    }
+    window.paint_outer_drop_shadows(bounds, corners, shadows);
 }
 
 /// Clip the shadow to the outside so that it cannot darken the translucent
@@ -2078,7 +2053,7 @@ impl Element for OuterShadow {
     ) {
         let corners =
             Corners::all(px(self.radius).min(bounds.size.height.min(bounds.size.width) / 2.));
-        window.paint_drop_shadows(bounds, corners, &self.shadows);
+        paint_outer_drop_shadows(window, bounds, corners, &self.shadows);
         self.child.paint(window, cx);
     }
 }
