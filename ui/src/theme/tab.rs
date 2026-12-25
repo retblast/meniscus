@@ -1548,16 +1548,21 @@ fn paint_tab_polygon(
     color: Rgba,
     stroke: bool,
 ) {
-    let pts: Vec<_> = points
+    let mut pts: Vec<_> = points
         .iter()
         .map(|&[x, y]| origin + point(px(x), px(y)))
         .collect();
     let mut path = if stroke {
+        // Rotate so the open stroke runs bottom-left -> top-left -> top -> top-right -> bottom-right,
+        // leaving the bottom edge open where the inactive tab meets the panel.
+        if !pts.is_empty() {
+            pts.rotate_right(1);
+        }
         PathBuilder::stroke(px(1.))
     } else {
         PathBuilder::fill()
     };
-    path.add_polygon(&pts, true);
+    path.add_polygon(&pts, !stroke);
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }

@@ -193,6 +193,7 @@ pub struct ProjectiveControl {
     full_width: bool,
     gap: Option<Pixels>,
     text_sm: bool,
+    interactive: bool,
     children: Vec<AnyElement>,
     on_click: Option<ProjectiveHandler>,
 }
@@ -219,12 +220,24 @@ pub fn projective_control(
         full_width: false,
         gap: None,
         text_sm: false,
+        interactive: true,
         children: Vec::new(),
         on_click: None,
     }
 }
 
 impl ProjectiveControl {
+    /// Set whether the control accepts pointer/keyboard interaction.
+    ///
+    /// Defaults to `true` so callers attaching `.on_click` after building keep
+    /// working. Passive controls can set `false` to skip the default
+    /// `Role::Button`, focus stop, hover mark, and press tilt while blocking
+    /// presses from depressing the panel behind them.
+    pub fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
     /// Set the accessible label.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
@@ -317,11 +330,13 @@ impl ProjectiveControl {
             full_width,
             gap,
             text_sm,
+            interactive,
             children,
             on_click,
         } = self;
         let selected = state == ControlState::Selected;
         let enabled = state != ControlState::Disabled;
+        let interactive = enabled && interactive;
         let bar = tokens.draws_on_bar();
         let shape = if bar || selected {
             pebble::Shape::Chip
@@ -336,9 +351,10 @@ impl ProjectiveControl {
             ink: Some(to_color(ink)),
             shape,
         };
+        let resolved_role = role.or_else(|| interactive.then_some(Role::Button));
         let mut base = div()
             .id(id)
-            .role(role.unwrap_or(Role::Button))
+            .when_some(resolved_role, |control, role| control.role(role))
             .relative()
             .when(full_width, |control| control.w_full())
             .min_h(px(tokens.controls.target))
@@ -355,13 +371,13 @@ impl ProjectiveControl {
             .when_some(aria_selected, |control, selected| {
                 control.aria_selected(selected)
             });
-        if enabled {
+        if interactive {
             base = base
                 .focusable()
                 .tab_index(0)
                 .hover(|style| style.text_bg(pebble::HOVER_MARK));
         }
-        let control = pebble::attach_face(base, radius, tokens, enabled, move |layer| {
+        let control = pebble::attach_face(base, radius, tokens, interactive, move |layer| {
             div()
                 .relative()
                 .when(full_width, |inner| inner.w_full())
@@ -382,13 +398,15 @@ impl ProjectiveControl {
                 .children(children)
                 .into_any_element()
         });
-        if enabled {
+        if interactive {
             let control = controls::focus_ring(control, radius, tokens);
             if let Some(handler) = on_click {
                 control.on_click(move |event, window, cx| handler(event, window, cx))
             } else {
                 control
             }
+        } else if enabled {
+            controls::block_panel_press(control)
         } else {
             controls::block_panel_press(control.opacity(0.5))
         }
