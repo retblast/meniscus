@@ -145,7 +145,7 @@ impl Widget {
         let gap = px(gap_px);
         let radius = diameter / 2.;
         let icon_size = (diameter * 0.62).clamp(12., 16.);
-        let style = pebble::Style::circle();
+        let style = pebble::Style::circle().raised(tokens);
         let (circle_content, circle_action): (AnyElement, Option<Action>) = match self.action {
             Some(mut action) => {
                 let content = action.content.take().unwrap_or_else(|| {

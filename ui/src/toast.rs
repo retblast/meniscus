@@ -188,10 +188,31 @@ impl ToastPresence {
     }
 }
 
+/// Direction a toast slides in from (and exits toward).
+///
+/// The hosting application chooses the direction matching where it anchors
+/// the toast surface on screen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ToastDirection {
+    /// Slide in from the right edge (default).
+    #[default]
+    FromRight,
+
+    /// Slide in from the left edge.
+    FromLeft,
+
+    /// Slide up from the bottom edge.
+    FromBottom,
+
+    /// Slide down from the top edge.
+    FromTop,
+}
+
 /// Offset and opacity for the toast card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastPose {
     pub offset_x: f32,
+    pub offset_y: f32,
     pub opacity: f32,
 }
 
@@ -202,6 +223,7 @@ pub struct ToastMotion {
     pub reduced: bool,
     pub enter: CubicBezier,
     pub leave: CubicBezier,
+    pub direction: ToastDirection,
 }
 
 impl ToastMotion {
@@ -217,21 +239,37 @@ impl ToastMotion {
             reduced,
             enter: motion.ease_out,
             leave: motion.ease_in_out,
+            direction: ToastDirection::default(),
         }
     }
 
-    /// The toast slides in from the right and fades; under reduced motion it
-    /// crossfades in place.
+    /// Set the slide direction supplied by the hosting application.
+    pub fn with_direction(mut self, direction: ToastDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// The toast slides along [`Self::direction`] and fades; under reduced
+    /// motion it crossfades in place.
     pub fn pose(&self, presence: f32, leaving: bool, travel: f32) -> ToastPose {
         if self.reduced {
             return ToastPose {
                 offset_x: 0.,
+                offset_y: 0.,
                 opacity: presence,
             };
         }
         let ease = if leaving { self.leave } else { self.enter };
+        let offset = travel * (1. - ease.ease(presence));
+        let (offset_x, offset_y) = match self.direction {
+            ToastDirection::FromRight => (offset, 0.),
+            ToastDirection::FromLeft => (-offset, 0.),
+            ToastDirection::FromBottom => (0., offset),
+            ToastDirection::FromTop => (0., -offset),
+        };
         ToastPose {
-            offset_x: travel * (1. - ease.ease(presence)),
+            offset_x,
+            offset_y,
             opacity: presence,
         }
     }
@@ -387,7 +425,7 @@ impl ToastRenderer {
                 div()
                     .absolute()
                     .left(px(f32::from(layout.card.left()) + pose.offset_x))
-                    .top(layout.card.top())
+                    .top(px(f32::from(layout.card.top()) + pose.offset_y))
                     .w(layout.card.size.width)
                     .h(layout.card.size.height)
                     .opacity(pose.opacity)
@@ -476,6 +514,7 @@ mod tests {
             motion.pose(0., false, 12.),
             ToastPose {
                 offset_x: 12.,
+                offset_y: 0.,
                 opacity: 0.
             }
         );
@@ -489,9 +528,37 @@ mod tests {
             motion.pose(0.5, true, 12.),
             ToastPose {
                 offset_x: 0.,
+                offset_y: 0.,
                 opacity: 0.5
             }
         );
+        // App-supplied slide directions map travel to the matching axis/sign.
+        for (direction, expected_x, expected_y) in [
+            (ToastDirection::FromRight, 12., 0.),
+            (ToastDirection::FromLeft, -12., 0.),
+            (ToastDirection::FromBottom, 0., 12.),
+            (ToastDirection::FromTop, 0., -12.),
+        ] {
+            let dir_motion = ToastMotion::new(&tokens).with_direction(direction);
+            assert_eq!(
+                dir_motion.pose(0., false, 12.),
+                ToastPose {
+                    offset_x: expected_x,
+                    offset_y: expected_y,
+                    opacity: 0.
+                }
+            );
+            assert_eq!(
+                ToastMotion::new(&reduced)
+                    .with_direction(direction)
+                    .pose(0.5, true, 12.),
+                ToastPose {
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    opacity: 0.5
+                }
+            );
+        }
         Ok(())
     }
 
@@ -513,6 +580,7 @@ mod tests {
             entering,
             ToastPose {
                 offset_x: 12.,
+                offset_y: 0.,
                 opacity: 0.
             }
         );
@@ -525,6 +593,7 @@ mod tests {
             settled,
             ToastPose {
                 offset_x: 0.,
+                offset_y: 0.,
                 opacity: 1.
             }
         );
@@ -574,6 +643,7 @@ mod tests {
             reduced.pose(0.5, true, 12.),
             ToastPose {
                 offset_x: 0.,
+                offset_y: 0.,
                 opacity: 0.5
             }
         );
@@ -618,6 +688,7 @@ mod tests {
         let window = cx.add_window(|_, _| ToastView {
             pose: ToastPose {
                 offset_x: 12.,
+                offset_y: 0.,
                 opacity: 0.5,
             },
         });

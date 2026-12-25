@@ -255,8 +255,15 @@ because a workaround previously lived in `rshell` or `rterm`.
     (`radii.button`) for multi-line tiles; `Style::circle()` and
     `Style::rounded()` are the ergonomic constructors. `Shape::Circle` enforces
     a fixed 1:1 target square and does not grow into an oval; `button::icon_button`
-    uses Circle. Keep one face, pointer light, focus ring and tilt pipeline
-    across shapes; do not add a separate Utility, Droplet or Row face.
+    uses Circle (use `button::button` / `Shape::Capsule` for multi-element
+    content such as an icon plus counter so nothing clips). Ordinary idle
+    Pebbles stay transparent/backgroundless; important buttons that should draw
+    attention (Widget circular actions, workspace numbers, calendar today) opt
+    into the resting sea-glass background and texture with `Style::raised(tokens)`.
+    In solid/opaque fallbacks, tint hover, press and selection toward
+    `tokens.accent` while leaving idle backgroundless Pebbles transparent. Keep
+    one face, pointer light, focus ring and tilt pipeline across shapes; do not
+    add a separate Utility, Droplet or Row face.
   - **Widget** is the flush status pill for live ambient readouts on a panel
     or bar (MPRIS, System Sensors). Use `widget::status` / `widget::Widget` /
     `widget::pill`: a flat, slightly darker tinted stadium pill with no carved

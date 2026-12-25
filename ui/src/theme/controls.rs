@@ -1268,9 +1268,78 @@ pub(super) struct Pressure {
 }
 
 #[derive(Clone, Copy)]
+struct PressSpring {
+    position: f32,
+    velocity: f32,
+    target: f32,
+    updated: Instant,
+    reduced: bool,
+}
+
+impl PressSpring {
+    /// Critically damped hard-glass press response (omega = 40, zeta = 1.0).
+    /// Matches `PopoverMotion::trigger_spring` with zero overshoot.
+    const OMEGA: f32 = 40.;
+    const ZETA: f32 = 1.;
+
+    fn new(now: Instant, reduced: bool) -> Self {
+        Self {
+            position: 0.,
+            velocity: 0.,
+            target: 0.,
+            updated: now,
+            reduced,
+        }
+    }
+
+    fn set_target(&mut self, target: f32, now: Instant) {
+        self.advance(now);
+        self.target = target;
+        if self.reduced {
+            self.position = target;
+            self.velocity = 0.;
+        }
+    }
+
+    fn advance(&mut self, now: Instant) -> f32 {
+        let dt = now.saturating_duration_since(self.updated).as_secs_f32();
+        self.updated = now;
+        if self.reduced || (self.position == self.target && self.velocity == 0.) {
+            if self.reduced {
+                self.position = self.target;
+                self.velocity = 0.;
+            }
+            return self.position;
+        }
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.position,
+            self.velocity,
+            self.target,
+            Self::OMEGA,
+            Self::ZETA,
+            dt,
+        );
+        if (next_pos - self.target).abs() < 0.0008 && next_vel.abs() < 0.008 {
+            self.position = self.target;
+            self.velocity = 0.;
+        } else {
+            self.position = next_pos;
+            self.velocity = next_vel;
+        }
+        self.position
+    }
+
+    fn sample(self, now: Instant) -> f32 {
+        let mut copy = self;
+        copy.advance(now)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct PressureState {
     bounds: Bounds<Pixels>,
     fade: HoverFade,
+    spring: PressSpring,
     position: Point<Pixels>,
     origin: Point<Pixels>,
     pointer: Point<Pixels>,
@@ -1340,6 +1409,7 @@ impl PressureState {
             target,
             started: now,
         };
+        self.spring.set_target(target, now);
     }
 }
 
@@ -1367,8 +1437,6 @@ impl Pressure {
 
     pub(super) fn projection(&self, tokens: &Tokens, padding: Pixels) -> Option<ProjectedPressure> {
         let state = self.state.clone();
-        let duration = self.duration;
-        let ease = self.ease;
         (!tokens.preferences().reduced_motion && !tokens.preferences().high_contrast).then_some(
             ProjectedPressure {
                 pose: Box::new(move || {
@@ -1378,7 +1446,7 @@ impl Pressure {
                         .map_or_else(PressVisual::default, |state| {
                             let state = state.get();
                             PressVisual {
-                                amount: state.fade.eased(Instant::now(), duration, ease),
+                                amount: state.spring.sample(Instant::now()),
                                 position: state.position,
                                 origin: state.origin,
                                 pressed_at: state.pressed_at,
@@ -1499,6 +1567,7 @@ impl Pressure {
                                     target: 0.,
                                     started: Instant::now(),
                                 },
+                                spring: PressSpring::new(Instant::now(), reduced),
                                 position: Point::default(),
                                 origin: Point::default(),
                                 pointer: Point::default(),
@@ -1508,10 +1577,11 @@ impl Pressure {
                         });
                         let mut pressed = state.get();
                         pressed.bounds = bounds;
+                        pressed.spring.reduced = reduced;
                         let now = Instant::now();
                         let following = !reduced && pressed.follow_contact(now, duration, ease);
+                        let amount = pressed.spring.advance(now);
                         state.set(pressed);
-                        let amount = pressed.fade.eased(now, duration, ease);
                         if let Some(visual) = &visual {
                             visual.set(PressVisual {
                                 amount,
@@ -1549,7 +1619,7 @@ impl Pressure {
                         }
                     });
                 }
-                if following || amount != press.fade.target {
+                if following || amount != press.spring.target {
                     window.request_animation_frame();
                 }
                 let frame = PressVisual {
@@ -1827,8 +1897,6 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
     let follow = !tokens.preferences().reduced_motion && !tokens.preferences().high_contrast;
     let offset = tokens.controls.lighting.press_offset;
     let sink = tokens.controls.lighting.press_sink;
-    let duration = tokens.motion.durations.micro;
-    let ease = tokens.motion.ease_out;
     RecessedContent {
         child: content.into_any_element(),
         offset: move |bounds: Bounds<Pixels>, window: &Window, cx: &mut App| {
@@ -1841,7 +1909,7 @@ pub fn press_content<C: IntoElement>(content: C, tokens: &Tokens) -> impl IntoEl
             {
                 let state = state.get();
                 if state.bounds.contains(&bounds.center()) && !focus.projective {
-                    let amount = state.fade.eased(Instant::now(), duration, ease);
+                    let amount = state.spring.sample(Instant::now());
                     let visual = PressVisual {
                         amount,
                         position: state.position,
@@ -2106,15 +2174,24 @@ impl LiquidSpring {
                 settled: true,
             };
         }
-        let steps = (dt_secs * 60.).clamp(0.25, 4.);
-        let diff = target - self.current;
-        self.velocity = self.velocity * 0.72_f32.powf(steps) + diff * 0.16 * steps;
-        self.current = (self.current + self.velocity * steps).clamp(0., 1.);
-        let speed = (self.velocity.abs() / 0.045).clamp(0., 1.);
-        self.flow_phase = (self.flow_phase + self.velocity * 2.2 * steps).rem_euclid(1.);
+        // Calm meniscus underdamped spring (omega = 22, zeta = 0.68, ~5.4% overshoot).
+        // Exact closed-form stepping keeps behavior identical across 30-240 Hz.
+        let dt = dt_secs.clamp(0., 0.1);
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.current,
+            self.velocity,
+            target,
+            22.,
+            0.68,
+            dt,
+        );
+        self.current = next_pos.clamp(0., 1.);
+        self.velocity = next_vel;
+        let speed = (self.velocity.abs() / 2.7).clamp(0., 1.);
+        self.flow_phase = (self.flow_phase + self.velocity * 0.036 * dt * 60.).rem_euclid(1.);
         self.caustic_phase =
-            (self.caustic_phase + (0.008 + self.velocity.abs() * 1.6) * steps).rem_euclid(1.);
-        if (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008 {
+            (self.caustic_phase + (0.008 + self.velocity.abs() * 0.026) * dt * 60.).rem_euclid(1.);
+        if (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.008 {
             self.current = target;
             self.velocity = 0.;
             return LiquidVisual {
@@ -2156,15 +2233,18 @@ impl LiquidSpring {
                 settled: true,
             };
         }
-        // Exact critically damped solution: x'' + 2w x' + w^2 (x - target) = 0.
-        // From rest it approaches the target monotonically with no overshoot.
-        let omega = 18_f32;
+        // Exact critically damped solution (omega = 26, zeta = 1.0, ~224 ms settle).
         let dt = dt_secs.clamp(0., 0.1);
-        let offset = self.current - target;
-        let slope = self.velocity + omega * offset;
-        let decay = (-omega * dt).exp();
-        self.current = (target + (offset + slope * dt) * decay).clamp(0., 1.);
-        self.velocity = (slope - omega * (offset + slope * dt)) * decay;
+        let (next_pos, next_vel) = meniscus_core::theme::motion::Spring::step_damped(
+            self.current,
+            self.velocity,
+            target,
+            26.,
+            1.,
+            dt,
+        );
+        self.current = next_pos.clamp(0., 1.);
+        self.velocity = next_vel;
         let settled = (target - self.current).abs() < 0.0008 && self.velocity.abs() < 0.0008;
         if settled {
             self.current = target;
@@ -2494,14 +2574,10 @@ fn droplet_glint(
             };
             let visual = pressure
                 .as_ref()
-                .and_then(|(pressure, duration)| {
+                .and_then(|(pressure, _)| {
                     let pressed = pressure.borrow().as_ref()?.get();
                     Some(PressVisual {
-                        amount: pressed.fade.eased(
-                            Instant::now(),
-                            *duration,
-                            press_motion.ease_out,
-                        ),
+                        amount: pressed.spring.sample(Instant::now()),
                         position: pressed.position,
                         origin: pressed.origin,
                         pressed_at: pressed.pressed_at,
@@ -2781,6 +2857,7 @@ mod tests {
         let mut pressure = PressureState {
             bounds,
             fade: HoverFade::new(0., 0., now),
+            spring: PressSpring::new(now, false),
             position: Point::default(),
             pointer: Point::default(),
             contact: None,
@@ -3486,6 +3563,65 @@ mod tests {
             .with_choice("a", "A", true, |_, _, _| {})
             .with_highlighted_choice("b", "B", false, true, |_, _, _| {})
             .finish();
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_press_spring_and_liquid_spring() -> Result<()> {
+        let start = Instant::now();
+        let mut spring = PressSpring::new(start, false);
+        spring.set_target(1., start);
+        let mut prev = 0_f32;
+        let mut t = start;
+        for _ in 0..30 {
+            t += Duration::from_millis(16);
+            let cur = spring.advance(t);
+            assert!(cur >= prev, "PressSpring must be monotonic: {cur} < {prev}");
+            assert!(cur <= 1.0001, "PressSpring must not overshoot: {cur}");
+            prev = cur;
+        }
+        assert_eq!(spring.position, 1.);
+        assert_eq!(spring.velocity, 0.);
+
+        // Mid-flight reversal preserves position without jumping.
+        let mut mid = PressSpring::new(start, false);
+        mid.set_target(1., start);
+        let at_rev = mid.advance(start + Duration::from_millis(45));
+        assert!(at_rev > 0.2 && at_rev < 0.9);
+        mid.set_target(0., start + Duration::from_millis(45));
+        assert_eq!(mid.position, at_rev);
+
+        // Reduced motion snaps immediately to the target.
+        let mut reduced = PressSpring::new(start, true);
+        reduced.set_target(1., start);
+        assert_eq!(reduced.position, 1.);
+        assert_eq!(reduced.velocity, 0.);
+        reduced.set_target(0., start);
+        assert_eq!(reduced.position, 0.);
+        assert_eq!(reduced.velocity, 0.);
+
+        // LiquidSpring::step settles cleanly and step_hard never overshoots.
+        let mut liquid = LiquidSpring::new(0., start);
+        let mut last = liquid.step(1., 0.016, false);
+        for _ in 0..60 {
+            last = liquid.step(1., 0.016, false);
+        }
+        assert!(last.settled);
+        assert_eq!(last.fraction, 1.);
+
+        let snapped = liquid.step(0., 0.016, true);
+        assert!(snapped.settled);
+        assert_eq!(snapped.fraction, 0.);
+
+        let mut hard = LiquidSpring::new(0., start);
+        let mut prev_h = 0_f32;
+        for _ in 0..40 {
+            let v = hard.step_hard(1., 0.016, false);
+            assert!(v.fraction >= prev_h);
+            assert!(v.fraction <= 1.0001);
+            prev_h = v.fraction;
+        }
+        assert_eq!(hard.current, 1.);
         Ok(())
     }
 }

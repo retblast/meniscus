@@ -164,9 +164,16 @@ let tile = pebble::button_with_style(
 ```
 
 `pebble::Style::rounded()` and `pebble::Style::circle()` are the ergonomic
-constructors for multi-line tiles and 1:1 actions. `button::styled` accepts the
+constructors for multi-line tiles and 1:1 actions. Ordinary idle Pebbles stay
+transparent and backgroundless; important buttons that should call attention to
+themselves (such as Widget circular controls, workspace numbers, and today in
+the calendar) are drawn with their sea-glass background and texture using
+`pebble::Style::raised(tokens)`. Solid/opaque fallbacks tint hover, press, and
+selection toward `tokens.accent` while keeping idle backgroundless Pebbles
+transparent. `button::styled` accepts the
 same `Style`; `button::icon_button` uses the Circle shape and enforces a 1:1
-square hit target. A multi-line tile grows its height with its content instead
+square hit target (use `button::button` / `Shape::Capsule` when a button shows
+both an icon and a counter). A multi-line tile grows its height with its content instead
 of being locked to the single-line target height. `Shape::Chip` remains only
 as a compatibility alias for the compact chip radius.
 

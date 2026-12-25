@@ -334,6 +334,61 @@ impl Spring {
     pub fn damping_coefficient(&self) -> f32 {
         2. * self.damping
     }
+
+    /// Advance a unit-mass damped harmonic oscillator by `dt` seconds using
+    /// the exact closed-form analytical solution for
+    /// `x'' + 2 * zeta * omega * x' + omega^2 * (x - target) = 0`.
+    ///
+    /// Unlike semi-implicit Euler, this step is unconditionally stable at any
+    /// frame rate or stall duration and produces identical motion across
+    /// 30, 60, 120, 144 and 240 Hz displays.
+    pub fn step_damped(
+        position: f32,
+        velocity: f32,
+        target: f32,
+        omega: f32,
+        zeta: f32,
+        dt: f32,
+    ) -> (f32, f32) {
+        if dt <= 0.
+            || omega <= 0.
+            || zeta < 0.
+            || !dt.is_finite()
+            || !omega.is_finite()
+            || !zeta.is_finite()
+        {
+            return (position, velocity);
+        }
+        let disp = position - target;
+        if (zeta - 1.).abs() < 1e-6 {
+            let decay = (-omega * dt).exp();
+            let slope = velocity + omega * disp;
+            let next_pos = target + (disp + slope * dt) * decay;
+            let next_vel = (slope - omega * (disp + slope * dt)) * decay;
+            (next_pos, next_vel)
+        } else if zeta < 1. {
+            let wd = omega * (1. - zeta * zeta).sqrt();
+            let decay = (-zeta * omega * dt).exp();
+            let c1 = disp;
+            let c2 = (velocity + zeta * omega * disp) / wd;
+            let (sin_t, cos_t) = (wd * dt).sin_cos();
+            let next_pos = target + decay * (c1 * cos_t + c2 * sin_t);
+            let next_vel = decay
+                * ((c2 * wd - zeta * omega * c1) * cos_t - (c1 * wd + zeta * omega * c2) * sin_t);
+            (next_pos, next_vel)
+        } else {
+            let root = (zeta * zeta - 1.).sqrt();
+            let r1 = -omega * (zeta - root);
+            let r2 = -omega * (zeta + root);
+            let c2 = (velocity - r1 * disp) / (r2 - r1);
+            let c1 = disp - c2;
+            let e1 = (r1 * dt).exp();
+            let e2 = (r2 * dt).exp();
+            let next_pos = target + c1 * e1 + c2 * e2;
+            let next_vel = c1 * r1 * e1 + c2 * r2 * e2;
+            (next_pos, next_vel)
+        }
+    }
 }
 
 // endregion: --- Spring
@@ -437,6 +492,78 @@ mod tests {
         ]
         .map(|duration| duration.as_millis());
         assert_eq!(millis, [90, 160, 260, 420, 600]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_motion_step_damped_is_stable_and_matches_material_classes() -> Result<()> {
+        // Hard critically damped spring (zeta = 1.0): zero overshoot at every refresh rate.
+        for hz in [30_usize, 60, 120, 240] {
+            let dt = 1. / hz as f32;
+            let (mut x, mut v) = (0., 0.);
+            let mut peak = 0_f32;
+            for _ in 0..hz {
+                (x, v) = Spring::step_damped(x, v, 1., 40., 1., dt);
+                peak = peak.max(x);
+            }
+            assert!(
+                peak <= 1.0001,
+                "critical spring must not overshoot at {hz} Hz, got {peak}"
+            );
+            assert!(
+                (x - 1.).abs() < 1e-4,
+                "critical spring must settle at {hz} Hz, got {x}"
+            );
+        }
+
+        // Underdamped calm meniscus (omega = 22, zeta = 0.68): ~5.4% overshoot.
+        let dt = 1. / 240.;
+        let (mut x, mut v) = (0., 0.);
+        let mut peak = 0_f32;
+        for _ in 0..240 {
+            (x, v) = Spring::step_damped(x, v, 1., 22., 0.68, dt);
+            peak = peak.max(x);
+        }
+        let overshoot = (peak - 1.) * 100.;
+        assert!(
+            (5.0..=6.0).contains(&overshoot),
+            "expected ~5.4% calm meniscus overshoot, got {overshoot:.2}%"
+        );
+
+        // Overdamped spring (zeta = 1.2): monotonic approach with zero overshoot.
+        let (mut x, mut v) = (0., 0.);
+        let mut peak = 0_f32;
+        for _ in 0..240 {
+            (x, v) = Spring::step_damped(x, v, 1., 24., 1.2, dt);
+            peak = peak.max(x);
+        }
+        assert!(peak <= 1.0001);
+
+        // Frame-rate independence: 60 Hz and 240 Hz match closely at t = 0.1s.
+        let sample_at = |hz: usize| {
+            let step = 1. / hz as f32;
+            let (mut px, mut pv) = (0., 0.);
+            for _ in 0..(hz / 10) {
+                (px, pv) = Spring::step_damped(px, pv, 1., 22., 0.68, step);
+            }
+            px
+        };
+        assert!((sample_at(60) - sample_at(240)).abs() < 1e-4);
+
+        // Non-finite and negative inputs return the state unchanged.
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, 22., 0.68, f32::NAN),
+            (0.5, 1.0)
+        );
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, 22., -0.5, 0.016),
+            (0.5, 1.0)
+        );
+        assert_eq!(
+            Spring::step_damped(0.5, 1.0, 1.0, f32::INFINITY, 1.0, 0.016),
+            (0.5, 1.0)
+        );
 
         Ok(())
     }

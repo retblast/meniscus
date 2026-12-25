@@ -470,6 +470,11 @@ fn month_grid_interactive(
                             .when(is_today, |column| {
                                 column.child(div().size(px(4.)).rounded_full().bg(today_ink))
                             });
+                        let style = if is_today && !is_selected {
+                            pebble::Style::default().raised(tokens)
+                        } else {
+                            pebble::Style::default()
+                        };
                         let mut button = pebble::control_with_face(
                             format!("calendar-day-{}", day.day()),
                             label,
@@ -477,7 +482,7 @@ fn month_grid_interactive(
                             None,
                             Some(is_selected),
                             true,
-                            pebble::Style::default(),
+                            style,
                             Role::GridCell,
                             radius,
                             px(0.),
