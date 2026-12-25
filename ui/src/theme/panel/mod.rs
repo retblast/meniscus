@@ -78,6 +78,32 @@ pub fn emerge_depth_opacity(progress: f32, reduced_motion: bool) -> f32 {
     smooth(phase(t, 0.0, 0.55))
 }
 
+/// Compute the depth layer opacity for a panel frame.
+///
+/// While an emerge outline blob is present, cross-dissolve through
+/// [`emerge_depth_opacity`]. Once no outline is present, follow
+/// [`emerge_progress`] directly.
+fn panel_depth_opacity(progress: f32, reduced_motion: bool, has_emerge_outline: bool) -> f32 {
+    if has_emerge_outline {
+        emerge_depth_opacity(progress, reduced_motion)
+    } else {
+        emerge_progress(progress, reduced_motion)
+    }
+}
+
+/// Returns whether a rendered panel should install projective press tracking.
+///
+/// Mid-emerge panels ignore press tilt until the outline is gone and progress
+/// has reached `1.0`. High contrast also disables press tilt.
+fn panel_press_enabled(
+    progress: f32,
+    reduced_motion: bool,
+    has_emerge_outline: bool,
+    high_contrast: bool,
+) -> bool {
+    !high_contrast && !has_emerge_outline && emerge_progress(progress, reduced_motion) >= 1.0
+}
+
 /// Translucent frost panel that clips content to its emerging card bounds.
 pub fn frost_panel(
     id: impl Into<SharedString>,
@@ -265,7 +291,8 @@ impl PanelRenderer {
         );
         let progress = visuals.progress;
         let reduced = visuals.reduced_motion;
-        let depth_opacity = emerge_depth_opacity(progress, reduced);
+        let has_emerge_outline = visuals.emerge_outline.is_some();
+        let depth_opacity = panel_depth_opacity(progress, reduced, has_emerge_outline);
         let blob_opacity = 1. - depth_opacity;
         let content_opacity = page_opacity(
             emerge_progress(progress, reduced),
@@ -283,7 +310,12 @@ impl PanelRenderer {
             .p(px(1.))
             .occlude();
         let faded_content = div().opacity(content_opacity).child(panel_content);
-        let (content, press) = if !tokens.preferences().high_contrast {
+        let (content, press) = if panel_press_enabled(
+            progress,
+            reduced,
+            has_emerge_outline,
+            tokens.preferences().high_contrast,
+        ) {
             let (content, press) =
                 controls::press_panel(content_control, faded_content, card, shape.radius, tokens);
             (content, Some(press))
@@ -393,5 +425,21 @@ mod tests {
         assert_eq!((full.r, full.g, full.b), (base.r, base.g, base.b));
         assert!((mid.a - 0.4).abs() < 1e-6);
         assert!((full.a - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_panel_depth_opacity_and_press_gate() {
+        assert_eq!(panel_depth_opacity(0.25, false, false), 0.25);
+        assert_eq!(
+            panel_depth_opacity(0.25, false, true),
+            emerge_depth_opacity(0.25, false)
+        );
+        assert_eq!(panel_depth_opacity(0.25, true, false), 1.0);
+
+        assert!(!panel_press_enabled(0.5, false, false, false));
+        assert!(!panel_press_enabled(1.0, false, true, false));
+        assert!(!panel_press_enabled(1.0, false, false, true));
+        assert!(panel_press_enabled(1.0, false, false, false));
+        assert!(panel_press_enabled(0.3, true, false, false));
     }
 }

@@ -137,6 +137,7 @@ impl Well {
                 .w_full()
                 .px(px(slider.well_inset))
                 .pt(px(slider.well_top))
+                .pb(px(slider.well_top))
                 .flex()
                 .flex_col()
                 .rounded(px(radius))

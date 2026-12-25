@@ -201,7 +201,10 @@ impl Widget {
         let control = if let Some(action) = circle_action {
             let control = controls::focus_ring(control, radius, tokens);
             let handler = action.on_click;
-            control.on_click(move |event, window, cx| handler(event, window, cx))
+            control.on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                handler(event, window, cx);
+            })
         } else {
             controls::block_panel_press(control)
         };

@@ -773,8 +773,8 @@ mod tests {
     }
 
     #[test]
-    fn test_pebble_shapes_have_distinct_corner_radii()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn test_pebble_shape_radii_and_box_sizes() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
         let tokens = Tokens::default();
         assert_eq!(Shape::Capsule.radius(&tokens), tokens.controls.target / 2.);
         assert_eq!(Shape::Circle.radius(&tokens), tokens.controls.target / 2.);

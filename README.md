@@ -140,7 +140,8 @@ to choose, required states, and boundaries when porting `rshell` or `rterm`.
 - **Button ARIA:** `button::button`, `button::icon_button`, `button::styled`,
   `button::droplet` and `button::droplet_with_icon` take `selected: Option<bool>`
   and `enabled: bool`. Use `None` for momentary actions and `Some(bool)` only
-  for toggles. `button::icon_button` uses the compact chip shape.
+  for toggles. `button::icon_button` uses `Style::circle()` (1:1 circle) and
+  `pebble::control_with_face`.
 - **Tabs:** `tab::TabStyle` owns the paper-tab face, ink, edges, shadow, radii,
   padding and close content (including dark terminal surfaces). `tab_folder`
   and `tab_folder_styled` build one connected sheet whose entries may carry

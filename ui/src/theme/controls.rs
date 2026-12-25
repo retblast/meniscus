@@ -2054,7 +2054,7 @@ impl Element for OuterShadow {
     ) {
         let corners =
             Corners::all(px(self.radius).min(bounds.size.height.min(bounds.size.width) / 2.));
-        paint_outer_drop_shadows(window, bounds, corners, &self.shadows);
+        window.paint_drop_shadows(bounds, corners, &self.shadows);
         self.child.paint(window, cx);
     }
 }

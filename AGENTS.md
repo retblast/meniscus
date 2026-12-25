@@ -299,10 +299,12 @@ because a workaround previously lived in `rshell` or `rterm`.
   background. Keep subtle hover and press feedback on selected controls.
 - **Momentary vs toggle buttons:** `button::button`, `button::icon_button`,
   `button::styled`, `button::droplet` and `button::droplet_with_icon` take
-  `selected: Option<bool>` and `enabled: bool` and forward them to
-  `pebble::button_with_style`. Use `None` for momentary actions; `Some(bool)` is
-  only for a real toggle. Toast close is momentary. `button::icon_button` uses
-  the compact chip shape.
+  `selected: Option<bool>` and `enabled: bool`. `button::button`,
+  `button::styled`, `button::droplet` and `button::droplet_with_icon` forward
+  them to `pebble::button_with_style`; `button::icon_button` uses
+  `Style::circle()` (1:1 circle) and `pebble::control_with_face`. Use `None`
+  for momentary actions; `Some(bool)` is only for a real toggle. Toast close is
+  momentary.
 - **Panel emerge animation:** `PanelRenderer` and the frost panel builders must
   not hard-swap at `progress == 1.0`. Cross-dissolve the emerging blob into
   the final depth, shadows, rim and content; warm refraction for the final card

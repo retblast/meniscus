@@ -248,6 +248,18 @@ impl Row {
         }
     }
 
+    fn hover_mark(interactive: bool) -> bool {
+        interactive
+    }
+
+    fn face_selected(interactive: bool, selected: bool) -> Option<bool> {
+        if interactive || selected {
+            Some(selected)
+        } else {
+            None
+        }
+    }
+
     /// Build the row element with resolved tokens.
     pub fn build(self, tokens: &Tokens) -> AnyElement {
         let state = if self.disabled {
@@ -304,8 +316,13 @@ impl Row {
                 })
             });
 
+        let interactive = press_wrap == RowPress::Projective;
         let mut base = if enabled {
-            let base = base.hover(|style| style.text_bg(pebble::HOVER_MARK));
+            let base = if Self::hover_mark(interactive) {
+                base.hover(|style| style.text_bg(pebble::HOVER_MARK))
+            } else {
+                base
+            };
             if let Some(handle) = focus_handle {
                 base.track_focus(&handle)
             } else if self.focusable {
@@ -395,7 +412,6 @@ impl Row {
         let content = content
             .when_some(hint, |row, text| row.child(text))
             .when_some(trailing, |row, text| row.child(text));
-        let interactive = press_wrap == RowPress::Projective;
         let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
             div()
                 .relative()
@@ -408,7 +424,7 @@ impl Row {
                 .gap_2()
                 .when(stacked, |row| row.gap(px(6.)))
                 .child(pebble::face_layer(
-                    Some(selected),
+                    Self::face_selected(interactive, selected),
                     enabled,
                     pebble::Style::rounded(),
                     radius,
@@ -499,5 +515,15 @@ mod tests {
         assert!(default.full_width);
         assert!(!default.stacked);
         let _ = default.build(&tokens);
+    }
+
+    #[test]
+    fn test_ui_row_passive_skips_hover_and_unselected_face() {
+        assert!(!Row::hover_mark(false));
+        assert!(Row::hover_mark(true));
+        assert_eq!(Row::face_selected(false, false), None);
+        assert_eq!(Row::face_selected(false, true), Some(true));
+        assert_eq!(Row::face_selected(true, false), Some(false));
+        assert_eq!(Row::face_selected(true, true), Some(true));
     }
 }
