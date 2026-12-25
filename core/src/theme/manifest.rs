@@ -1138,9 +1138,15 @@ fn validate_droplet(droplet: &Droplet) -> Result<()> {
             });
         }
     }
-    if rim_light.hairline.alpha == 255 || pressed.shadow.color.alpha == 255 {
+    if rim_light.hairline.alpha == 255 {
         return Err(Error::BrokenRule {
             key: "droplet.rim_light.hairline",
+            rule: "a hairline or shadow must be translucent",
+        });
+    }
+    if pressed.shadow.color.alpha == 255 {
+        return Err(Error::BrokenRule {
+            key: "droplet.pressed.shadow.color",
             rule: "a hairline or shadow must be translucent",
         });
     }

@@ -10,7 +10,6 @@
 //! `first_weekday`, `week-1stday`, `abday` and `mon` queries.
 //! `AgendaState::read_khal` / [`read_khal_agenda`] read upcoming events from
 //! `khal list --json`, with a bounded command lifetime.
-use std::collections::HashSet;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -164,8 +163,7 @@ impl AgendaState {
 /// capped at 12 entries. Repeated occurrences of a recurring event stay
 /// distinct because both `uid` and `start` are part of the dedupe key.
 pub fn parse_khal_agenda(output: &str) -> meniscus_core::Result<Vec<CalendarEvent>> {
-    let mut seen = HashSet::new();
-    let mut events = Vec::new();
+    let mut events: Vec<CalendarEvent> = Vec::new();
     let arrays = serde_json::Deserializer::from_str(output).into_iter::<serde_json::Value>();
     for array in arrays {
         let array = array.map_err(|error| {
@@ -175,18 +173,22 @@ pub fn parse_khal_agenda(output: &str) -> meniscus_core::Result<Vec<CalendarEven
             continue;
         };
         for item in items {
-            let title = item
-                .get("title")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
             let uid = item
                 .get("uid")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
+                .unwrap_or_default();
             let start = item
                 .get("start-long")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if events
+                .iter()
+                .any(|event| event.uid == uid && event.start == start)
+            {
+                continue;
+            }
+            let title = item
+                .get("title")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
@@ -195,16 +197,14 @@ pub fn parse_khal_agenda(output: &str) -> meniscus_core::Result<Vec<CalendarEven
                 Some(serde_json::Value::String(value)) => value.eq_ignore_ascii_case("true"),
                 _ => false,
             };
-            if seen.insert((uid.clone(), start.clone())) {
-                events.push(CalendarEvent {
-                    title,
-                    uid,
-                    start,
-                    all_day,
-                });
-                if events.len() == 12 {
-                    return Ok(events);
-                }
+            events.push(CalendarEvent {
+                title,
+                uid: uid.to_owned(),
+                start: start.to_owned(),
+                all_day,
+            });
+            if events.len() == 12 {
+                return Ok(events);
             }
         }
     }
@@ -246,48 +246,61 @@ fn run_bounded(program: &str, args: &[&str], timeout: Duration) -> meniscus_core
     let err = read_pipe("meniscus-calendar-stderr".into(), child.stderr.take());
     let (out, err) = match (out, err) {
         (Ok(out), Ok(err)) => (out, err),
-        (Err(error), _) | (_, Err(error)) => {
+        (out, err) => {
             let _ = child.kill();
             let _ = child.wait();
+            let error = match (out, err) {
+                (Err(error), Ok(err)) => {
+                    let _ = join_pipe(err);
+                    error
+                }
+                (Ok(out), Err(error)) => {
+                    let _ = join_pipe(out);
+                    error
+                }
+                (Err(error), Err(_)) => error,
+                (Ok(_), Ok(_)) => unreachable!(),
+            };
             return Err(error.into());
         }
     };
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(Some(status)),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    break None;
+                    break Ok(None);
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(error.into());
+                break Err(error);
             }
         }
     };
+    let out_bytes = join_pipe(out);
+    let err_bytes = join_pipe(err);
     match status {
-        Some(status) if status.success() => {
-            let bytes = out
-                .and_then(|handle| handle.join().ok())
-                .unwrap_or_default();
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(Some(status)) if status.success() => {
+            Ok(String::from_utf8_lossy(&out_bytes).into_owned())
         }
-        Some(_) => {
-            let bytes = err
-                .and_then(|handle| handle.join().ok())
-                .unwrap_or_default();
-            Err(meniscus_core::Error::custom(
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ))
-        }
-        None => Err(meniscus_core::Error::custom(format!("{program} timed out"))),
+        Ok(Some(_)) => Err(meniscus_core::Error::custom(
+            String::from_utf8_lossy(&err_bytes).into_owned(),
+        )),
+        Ok(None) => Err(meniscus_core::Error::custom(format!("{program} timed out"))),
+        Err(error) => Err(error.into()),
     }
+}
+
+fn join_pipe(handle: Option<std::thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
+    handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default()
 }
 
 fn read_pipe(

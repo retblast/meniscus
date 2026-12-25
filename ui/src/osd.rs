@@ -155,9 +155,10 @@ impl OsdPresenter {
 
     /// Clear the notice immediately.
     pub fn clear(&mut self) {
-        self.notice = None;
         self.expires_at = None;
-        self.revision = self.revision.wrapping_add(1);
+        if self.notice.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Whether the notice changed since the last call.
@@ -168,17 +169,17 @@ impl OsdPresenter {
     }
 }
 
-/// How far the pill has emerged: 0 behind the bar, 1 in place.
+/// Shared presence animation state: 0 hidden, 1 visible.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Presence {
+pub(crate) struct PresenceState {
     from: f32,
     target: f32,
     started: Instant,
 }
 
-impl Presence {
-    /// A pill that starts behind the bar and comes out.
-    pub fn entering(now: Instant) -> Self {
+impl PresenceState {
+    /// Start hidden and head toward visible.
+    pub(crate) fn entering(now: Instant) -> Self {
         Self {
             from: 0.,
             target: 1.,
@@ -186,8 +187,17 @@ impl Presence {
         }
     }
 
+    /// Already resting fully visible.
+    pub(crate) fn visible(now: Instant) -> Self {
+        Self {
+            from: 1.,
+            target: 1.,
+            started: now,
+        }
+    }
+
     /// The presence at `now`, when a full move takes `duration`.
-    pub fn at(&self, now: Instant, duration: Duration) -> f32 {
+    pub(crate) fn at(&self, now: Instant, duration: Duration) -> f32 {
         let distance = (self.target - self.from).abs();
         let full = duration.as_secs_f32() * distance;
         if full <= 0. {
@@ -197,8 +207,8 @@ impl Presence {
         self.from + (self.target - self.from) * (elapsed / full).min(1.)
     }
 
-    /// Head for `target` from wherever the pill is at `now`.
-    pub fn turn(&mut self, target: f32, now: Instant, duration: Duration) {
+    /// Head for `target` from wherever the surface is at `now`.
+    pub(crate) fn turn(&mut self, target: f32, now: Instant, duration: Duration) {
         if self.target != target {
             *self = Self {
                 from: self.at(now, duration),
@@ -208,12 +218,45 @@ impl Presence {
         }
     }
 
-    pub fn target(&self) -> f32 {
+    pub(crate) fn target(&self) -> f32 {
         self.target
     }
 
-    pub fn leaving(&self) -> bool {
+    pub(crate) fn leaving(&self) -> bool {
         self.target == 0.
+    }
+}
+
+/// How far the pill has emerged: 0 behind the bar, 1 in place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Presence {
+    state: PresenceState,
+}
+
+impl Presence {
+    /// A pill that starts behind the bar and comes out.
+    pub fn entering(now: Instant) -> Self {
+        Self {
+            state: PresenceState::entering(now),
+        }
+    }
+
+    /// The presence at `now`, when a full move takes `duration`.
+    pub fn at(&self, now: Instant, duration: Duration) -> f32 {
+        self.state.at(now, duration)
+    }
+
+    /// Head for `target` from wherever the pill is at `now`.
+    pub fn turn(&mut self, target: f32, now: Instant, duration: Duration) {
+        self.state.turn(target, now, duration);
+    }
+
+    pub fn target(&self) -> f32 {
+        self.state.target()
+    }
+
+    pub fn leaving(&self) -> bool {
+        self.state.leaving()
     }
 }
 
@@ -519,6 +562,20 @@ mod tests {
         assert!(!osd.take_change());
         osd.clear();
         assert!(osd.take_change());
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_osd_presenter_clear_when_empty_does_not_report_change() -> Result<()> {
+        let mut osd = OsdPresenter::default();
+        osd.clear();
+        assert!(!osd.take_change());
+        osd.show("saved");
+        assert!(osd.take_change());
+        osd.clear();
+        assert!(osd.take_change());
+        osd.clear();
+        assert!(!osd.take_change());
         Ok(())
     }
 

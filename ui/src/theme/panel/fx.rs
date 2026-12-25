@@ -50,6 +50,9 @@ impl RefractionBackdrop {
     ) -> Option<Arc<RenderImage>> {
         let [width, height] = size;
         let [band, shift, opacity, detail] = optics;
+        if !band.is_finite() || band <= 0. || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
         // Do not draw a sharp wallpaper behind another client. Fall back to
         // compositor blur across the whole face if any window overlaps it.
         let detail = if self.occlusions.is_empty() {
@@ -75,11 +78,38 @@ impl RefractionBackdrop {
         let mut image = image::RgbaImage::new(width, height);
         let mut crossings = Vec::new();
         let mut nearest = vec![(band * band, [0., 0.]); width as usize];
-        for y in 0..height {
+        // Bucket edges by their Y-interval expanded by `band` so each row only
+        // visits edges that can produce a crossing or fall within `band`.
+        let mut row_edges: Vec<Vec<usize>> = vec![Vec::new(); height as usize];
+        if height > 0 {
+            for (edge_index, (&[_ax, ay], &[_bx, by])) in outline
+                .iter()
+                .zip(outline.iter().cycle().skip(1))
+                .enumerate()
+            {
+                let low = (ay.min(by) - band) * scale - 0.5;
+                let high = (ay.max(by) + band) * scale - 0.5;
+                if high < 0. {
+                    continue;
+                }
+                let start_row = low.floor().max(0.) as usize;
+                let end_row = (high.ceil().max(0.) as usize).min(height as usize - 1);
+                if start_row <= end_row {
+                    for bucket in &mut row_edges[start_row..=end_row] {
+                        bucket.push(edge_index);
+                    }
+                }
+            }
+        }
+        let edge_count = outline.len();
+        for (y, bucket) in row_edges.iter().enumerate() {
+            let y = y as u32;
             let py = (y as f32 + 0.5) / scale;
             crossings.clear();
             nearest.fill((band * band, [0., 0.]));
-            for (&[ax, ay], &[bx, by]) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+            for &edge_index in bucket {
+                let [ax, ay] = outline[edge_index];
+                let [bx, by] = outline[(edge_index + 1) % edge_count];
                 let (dx, dy) = (bx - ax, by - ay);
                 if (ay <= py && py < by) || (by <= py && py < ay) {
                     crossings.push(ax + (py - ay) / dy * dx);
@@ -325,5 +355,52 @@ mod tests {
         let edge = edge.expect("edge image");
         assert_eq!(edge.size(0).width.0, 8);
         assert_eq!(edge.size(0).height.0, 8);
+    }
+
+    #[test]
+    fn test_ui_panel_refraction_edge_image_rejects_invalid_band_or_scale() {
+        let mut pixels = Vec::new();
+        for index in 0..16 {
+            pixels.extend_from_slice(&[index as u8, 40, 80, 255]);
+        }
+        let Some(wallpaper) = image::RgbaImage::from_raw(4, 4, pixels) else {
+            panic!("synthetic wallpaper pixels should match 4x4 RGBA");
+        };
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(wallpaper)]));
+        let backdrop = RefractionBackdrop {
+            wallpaper: image,
+            wallpaper_size: [4, 4],
+            fit: WallpaperFit::Fill,
+            output: [40, 30],
+            surface: Area::new(0, 0, 40, 30),
+            sample: Area::new(0, 0, 40, 30),
+            occlusions: Vec::new(),
+        };
+        let outline = [[0., 0.], [40., 0.], [40., 30.], [0., 30.]];
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [0., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [-1., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 1., [f32::NAN, 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], 0., [3., 2., 0.5, 0.4])
+                .is_none()
+        );
+        assert!(
+            backdrop
+                .edge_image(&outline, [8, 8], f32::NAN, [3., 2., 0.5, 0.4])
+                .is_none()
+        );
     }
 }

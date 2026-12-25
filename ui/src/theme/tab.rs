@@ -27,6 +27,19 @@ const TAB_SCROLL_SPEED: f32 = 40.;
 const TAB_SCROLL_PAUSE: f32 = 0.6;
 pub(super) const FOLDER_TAB_TILT: f32 = 0.35;
 
+fn next_title_scroll_offset(window: &Window, hover_started: Option<Instant>, overflow: f32) -> f32 {
+    window.request_animation_frame();
+    let elapsed = hover_started
+        .map(|start| Instant::now().duration_since(start).as_secs_f32())
+        .unwrap_or(0.);
+    crate::theme::tab_group::title_scroll_offset(
+        elapsed,
+        overflow,
+        TAB_SCROLL_SPEED,
+        TAB_SCROLL_PAUSE,
+    )
+}
+
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
 /// `TabStyle` carries every surface decision so an application can style a
@@ -768,16 +781,7 @@ pub fn tab_folder_styled(
                 label = label.w(px(label_width)).overflow_hidden();
             }
             if scrolling {
-                window.request_animation_frame();
-                let elapsed = hover_started
-                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
-                    .unwrap_or(0.);
-                let offset = crate::theme::tab_group::title_scroll_offset(
-                    elapsed,
-                    overflow,
-                    TAB_SCROLL_SPEED,
-                    TAB_SCROLL_PAUSE,
-                );
+                let offset = next_title_scroll_offset(window, hover_started, overflow);
                 label = label.child(
                     div()
                         .flex_none()
@@ -1042,16 +1046,7 @@ pub fn tab_folder_styled(
                     pane_content.child(div().flex_none().child(crate::icons::icon(icon, ink)));
             }
             let label_content: AnyElement = if scrolling {
-                window.request_animation_frame();
-                let elapsed = hover_started
-                    .map(|start| Instant::now().duration_since(start).as_secs_f32())
-                    .unwrap_or(0.);
-                let offset = crate::theme::tab_group::title_scroll_offset(
-                    elapsed,
-                    overflow,
-                    TAB_SCROLL_SPEED,
-                    TAB_SCROLL_PAUSE,
-                );
+                let offset = next_title_scroll_offset(window, hover_started, overflow);
                 div()
                     .flex()
                     .flex_1()

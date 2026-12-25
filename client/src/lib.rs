@@ -71,11 +71,31 @@ async fn run(tx: Sender<AppearanceSnapshot>) {
     let mut delay = INITIAL_RETRY;
     let mut state = AppearanceState::default();
     while !tx.is_closed() {
-        if let Err(error) = listen(&tx, &mut state, &mut delay).await {
-            state.mark_disconnected();
+        let outcome = futures_lite::future::or(
+            async { Some(listen(&tx, &mut state, &mut delay).await) },
+            async {
+                tx.closed().await;
+                None
+            },
+        )
+        .await;
+        let Some(result) = outcome else {
+            break;
+        };
+        state.mark_disconnected();
+        if let Err(error) = result {
             debug!("Meniscus appearance bus unavailable: {error}");
         }
-        Timer::after(delay).await;
+        if tx.is_closed() {
+            break;
+        }
+        futures_lite::future::or(
+            async {
+                Timer::after(delay).await;
+            },
+            tx.closed(),
+        )
+        .await;
         delay = (delay * 2).min(MAX_RETRY);
     }
 }
@@ -99,7 +119,7 @@ async fn listen(
         .build();
     let mut stream = MessageStream::for_match_rule(rule, &bus, None).await?;
 
-    if let Ok(reply) = bus
+    match bus
         .call_method(
             Some(APPEARANCE_INTERFACE),
             APPEARANCE_PATH,
@@ -108,18 +128,37 @@ async fn listen(
             &(),
         )
         .await
-        && let Ok(raw) = reply.body().deserialize::<String>()
     {
-        ingest(raw.as_str(), state, tx);
+        Ok(reply) => match reply.body().deserialize::<String>() {
+            Ok(raw) => {
+                *delay = INITIAL_RETRY;
+                if !ingest_inner(raw.as_str(), state, tx) {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                warn!("Failed to deserialize {APPEARANCE_INTERFACE} GetSnapshot reply: {error}");
+            }
+        },
+        Err(error) => {
+            debug!("{APPEARANCE_INTERFACE} GetSnapshot call failed: {error}");
+        }
     }
 
-    *delay = INITIAL_RETRY;
     while let Some(message) = stream.next().await {
         let Ok(message) = message else {
             break;
         };
-        if let Ok(raw) = message.body().deserialize::<String>() {
-            ingest(raw.as_str(), state, tx);
+        match message.body().deserialize::<String>() {
+            Ok(raw) => {
+                *delay = INITIAL_RETRY;
+                if !ingest_inner(raw.as_str(), state, tx) {
+                    break;
+                }
+            }
+            Err(error) => {
+                warn!("Failed to deserialize {APPEARANCE_INTERFACE} Changed signal: {error}");
+            }
         }
     }
     Ok(())
@@ -130,16 +169,27 @@ async fn listen(
 /// Invalid JSON is logged and ignored. Stale or unsupported snapshots are
 /// rejected by [`AppearanceState::apply`].
 pub fn ingest(raw: &str, state: &mut AppearanceState, tx: &Sender<AppearanceSnapshot>) {
+    let _ = ingest_inner(raw, state, tx);
+}
+
+/// Returns `false` when the subscriber receiver has been dropped.
+fn ingest_inner(raw: &str, state: &mut AppearanceState, tx: &Sender<AppearanceSnapshot>) -> bool {
+    if tx.is_closed() {
+        debug!("Appearance subscriber dropped");
+        return false;
+    }
     let snapshot = match serde_json::from_str::<AppearanceSnapshot>(raw) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             warn!("Ignored invalid {APPEARANCE_INTERFACE} snapshot: {error}");
-            return;
+            return true;
         }
     };
     if state.apply(snapshot) && tx.force_send(snapshot).is_err() {
         debug!("Appearance subscriber dropped");
+        return false;
     }
+    true
 }
 
 #[cfg(test)]
@@ -189,6 +239,21 @@ mod tests {
         assert!(!state.is_connected());
         assert!(rx.try_recv().is_err());
         Ok(())
+    }
+
+    #[test]
+    fn test_client_appearance_ingest_handles_dropped_receiver() {
+        // -- Setup & Fixtures
+        let (tx, rx) = channel();
+        drop(rx);
+        let mut state = AppearanceState::default();
+        let payload = r#"{"version":1,"generation":1,"reducedMotion":true,"highContrast":false,"reducedTransparency":false,"powerSaver":false}"#;
+
+        // -- Exec & Check
+        assert!(!ingest_inner(payload, &mut state, &tx));
+        assert!(!state.is_connected());
+        ingest(payload, &mut state, &tx);
+        assert!(!state.is_connected());
     }
 
     #[test]
