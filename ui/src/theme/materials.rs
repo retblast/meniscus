@@ -242,16 +242,13 @@ pub(crate) fn river_slate_surface_layer(
                             }
                         });
                     }
-                    // Broad matte top-left grazing sheen and subtle opposite-corner shade.
+                    // Broad matte top-left grazing sheen. The vertical stone
+                    // gradient carries the bottom darkening without an extra
+                    // low-alpha dark radial gradient that can band in 8-bit.
                     let sheen_alpha = if dark {
                         (1.0 - slate.surface_roughness) * 0.30 + 0.03
                     } else {
                         (1.0 - slate.surface_roughness) * 0.40 + 0.08
-                    };
-                    let falloff_alpha = if dark {
-                        (1.0 - slate.surface_roughness) * 0.24 + 0.06
-                    } else {
-                        (1.0 - slate.surface_roughness) * 0.16 + 0.04
                     };
                     paint_soft_light(
                         window,
@@ -262,17 +259,6 @@ pub(crate) fn river_slate_surface_layer(
                         Rgba {
                             a: sheen_alpha,
                             ..to_rgba(Color::white())
-                        },
-                    );
-                    paint_soft_light(
-                        window,
-                        bounds,
-                        f32::from(corner),
-                        [1.0 - SEA_GLASS_REST_LIGHT[0], 1.0 - SEA_GLASS_REST_LIGHT[1]],
-                        [w * 0.95, h * 0.85],
-                        Rgba {
-                            a: falloff_alpha,
-                            ..to_rgba(Color::from_rgb(0x1B, 0x26, 0x2C))
                         },
                     );
                 },
