@@ -3,21 +3,25 @@
 //! Applications supply tab groups, pane labels, optional icons and callbacks.
 //! Meniscus owns the responsive width calculation, overflow window and arrows,
 //! drag reorder hook, Alt-hover reveal, title marquee and tab styling.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, IntoElement, Render, Role, SharedString,
-    TextRun, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Context, ElementId, FontWeight, IntoElement, MouseButton, Render, Role,
+    SharedString, TextRun, Window, div, prelude::*, px, rgb,
 };
 
 use crate::icons::{self, IconName};
-use crate::theme::controls;
+use crate::theme::controls::{
+    self, ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, projected_content,
+};
 use crate::theme::pebble;
 
 use super::Tokens;
-use super::tab::{TabCloseHandler, TabPress, TabSelectHandler, TabStyle, tab_item_styled};
+use super::tab::{
+    FOLDER_TAB_TILT, TabCloseHandler, TabSelectHandler, TabStyle, tab_item_styled_inner,
+};
 
 /// Geometry constants for the grouped tab strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -499,6 +503,25 @@ fn dynamic_title_extra(text_width: f32, base_label_width: f32, ratio: f32, headr
     (needed * ratio.clamp(0., 1.)).min(headroom.max(0.))
 }
 
+fn grouped_tab_projection(
+    pose: Rc<Cell<PressVisual>>,
+    tokens: &Tokens,
+) -> Option<ProjectedPressure> {
+    let prefs = tokens.preferences();
+    if prefs.reduced_motion || prefs.high_contrast {
+        return None;
+    }
+    let depth = tokens.controls.lighting.panel_press_offset;
+    Some(ProjectedPressure {
+        pose: Box::new(move || pose.get()),
+        depth,
+        tilt: FOLDER_TAB_TILT,
+        padding: px(depth + 2.),
+        face: None,
+        tab_ear: true,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct GroupSizing {
     total_width: f32,
@@ -670,6 +693,9 @@ pub fn grouped_tabs(
         } else {
             crate::theme::SurfaceTag::Frost
         };
+        let group_pressure = Pressure::projective(tokens);
+        let group_press = Rc::new(Cell::new(PressVisual::default()));
+        let pose_progress = group_press.clone();
         let mut row = div()
             .id(ElementId::from(SharedString::from(format!(
                 "grouped-tab-{}",
@@ -698,7 +724,15 @@ pub fn grouped_tabs(
                 surface_tag,
                 tokens.preferences(),
             ))
-            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+            .capture_any_mouse_down(|_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = false;
+            });
+        row = group_pressure
+            .track_where(row, false, |_, _, cx| {
+                !cx.default_global::<ButtonLightFocus>().control_down
+            })
+            .child(group_pressure.shade(style.ear_radius, tokens, Some(group_press), None));
 
         if let Some(reorder) = on_reorder.clone() {
             let target = group_id.clone();
@@ -838,12 +872,12 @@ pub fn grouped_tabs(
             } else {
                 style.close_size
             };
-            let tab_item = tab_item_styled(
+            let tab_item = tab_item_styled_inner(
                 format!("grouped-pane-{}", pane_id),
                 pane_label,
                 label_element.into_any_element(),
                 pane_active,
-                TabPress::default(),
+                None,
                 on_select,
                 on_close,
                 close_label,
@@ -916,6 +950,10 @@ pub fn grouped_tabs(
                                 .focusable()
                                 .tab_index(0)
                                 .child(icons::sized_icon(IconName::X, 16., color))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.default_global::<ButtonLightFocus>().control_down = true;
+                                    cx.stop_propagation();
+                                })
                                 .on_click(move |event, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(on_close) = &on_close_group {
@@ -926,7 +964,10 @@ pub fn grouped_tabs(
                 );
             row = row.child(close_group);
         }
-        group_elements.push(row.into_any_element());
+        group_elements.push(
+            projected_content(row, grouped_tab_projection(pose_progress, tokens))
+                .into_any_element(),
+        );
     }
 
     let modifiers_notify = on_reveal_change.clone();
@@ -1089,5 +1130,45 @@ mod tests {
             0.
         );
         assert_eq!(title_scroll_offset(1., 0., 40., pause), 0.);
+    }
+
+    #[test]
+    fn test_tab_group_grouped_tab_projection_respects_preferences() {
+        let normal = Tokens::new(
+            crate::theme::Meniscus::default(),
+            crate::theme::Preferences::default(),
+        );
+        let mut visual = PressVisual::default();
+        visual.amount = 0.5;
+        let pose = Rc::new(Cell::new(visual));
+        let projection = grouped_tab_projection(pose.clone(), &normal);
+        assert!(projection.is_some());
+        if let Some(projection) = projection {
+            assert!(projection.tab_ear);
+            assert_eq!(projection.tilt, FOLDER_TAB_TILT);
+            assert_eq!(
+                projection.depth,
+                normal.controls.lighting.panel_press_offset
+            );
+            assert_eq!((projection.pose)().amount, 0.5);
+        }
+
+        let reduced = Tokens::new(
+            crate::theme::Meniscus::default(),
+            crate::theme::Preferences {
+                reduced_motion: true,
+                ..crate::theme::Preferences::default()
+            },
+        );
+        assert!(grouped_tab_projection(pose.clone(), &reduced).is_none());
+
+        let high_contrast = Tokens::new(
+            crate::theme::Meniscus::default(),
+            crate::theme::Preferences {
+                high_contrast: true,
+                ..crate::theme::Preferences::default()
+            },
+        );
+        assert!(grouped_tab_projection(pose, &high_contrast).is_none());
     }
 }
