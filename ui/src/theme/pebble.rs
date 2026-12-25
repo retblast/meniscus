@@ -119,6 +119,51 @@ impl Style {
     pub fn capsule() -> Self {
         Self::default().with_shape(Shape::Capsule)
     }
+
+    /// Show the shared sea-glass background and texture at rest to call
+    /// attention to this Pebble (for example, Widget actions, workspace
+    /// numbers, and today in the calendar).
+    pub fn raised(self, tokens: &Tokens) -> Self {
+        self.with_fill(
+            tokens
+                .ambient
+                .background
+                .with_opacity(tokens.controls.lighting.level_well),
+        )
+    }
+}
+
+/// Resolve the solid opaque fallback fill for a Pebble using the active
+/// tint/accent colour. Idle backgroundless Pebbles remain transparent.
+pub(super) fn opaque_fallback_fill(
+    fill: Option<Rgba>,
+    solid_base: Rgba,
+    accent: Rgba,
+    selected: bool,
+    hovered: bool,
+    pressed: bool,
+) -> Option<Rgba> {
+    if fill.is_none() && !selected && !hovered && !pressed {
+        return None;
+    }
+    let base = fill
+        .map(|color| Rgba { a: 1., ..color })
+        .unwrap_or(solid_base);
+    let accent = Rgba { a: 1., ..accent };
+    let resolved = if selected && pressed {
+        blend_toward(base, accent, 0.30)
+    } else if selected && hovered {
+        blend_toward(base, accent, 0.26)
+    } else if selected {
+        blend_toward(base, accent, 0.22)
+    } else if pressed {
+        blend_toward(base, accent, 0.14)
+    } else if hovered {
+        blend_toward(base, accent, 0.08)
+    } else {
+        base
+    };
+    Some(resolved)
 }
 
 /// CSS color-mix in sRGB interpolates premultiplied channels.
@@ -595,6 +640,7 @@ pub(crate) fn face_layer(
     let hover_face = face(ControlState::Hovered, tokens);
     let press_face = face(ControlState::Pressed, tokens);
     let solid_fill = to_rgba(tokens.fallbacks.utility);
+    let accent_color = to_rgba(tokens.accent);
     let edge_color = to_rgba(tokens.fallbacks.edge);
     let solid_fallback = tokens.uses_solid_fallbacks();
     canvas(
@@ -652,6 +698,19 @@ pub(crate) fn face_layer(
             };
             let active = press.amount.clamp(0., 1.);
             let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
+            if solid_fallback && !prefs.high_contrast {
+                if let Some(resolved) = opaque_fallback_fill(
+                    fill,
+                    solid_fill,
+                    accent_color,
+                    selected == Some(true),
+                    hovered,
+                    active > 0.,
+                ) {
+                    window.paint_quad(gpui::fill(bounds, resolved).corner_radii(corner));
+                }
+                return;
+            }
             if let Some(fill) = fill {
                 if !solid_fallback {
                     window.paint_drop_shadows(
@@ -675,12 +734,6 @@ pub(crate) fn face_layer(
                     window.paint_quad(
                         outline(bounds, edge_color, BorderStyle::Solid).corner_radii(corner),
                     );
-                }
-                return;
-            }
-            if solid_fallback {
-                if fill.is_none() && (selected == Some(true) || hovered || active > 0.) {
-                    window.paint_quad(gpui::fill(bounds, solid_fill).corner_radii(corner));
                 }
                 return;
             }
@@ -817,5 +870,51 @@ mod tests {
         assert!(thick[0].blur_radius > light[0].blur_radius);
         assert!(thick[1].spread_radius > light[1].spread_radius);
         Ok(())
+    }
+
+    #[test]
+    fn test_pebble_raised_style_and_opaque_fallback_use_accent() {
+        let tokens = Tokens::default();
+        let raised = Style::circle().raised(&tokens);
+        assert_eq!(raised.shape, Shape::Circle);
+        assert!(raised.fill.is_some());
+
+        let base = to_rgba(tokens.fallbacks.utility);
+        let accent = to_rgba(tokens.accent);
+        // Idle backgroundless buttons stay transparent even in opaque fallback.
+        assert_eq!(
+            opaque_fallback_fill(None, base, accent, false, false, false),
+            None
+        );
+        let hovered = opaque_fallback_fill(None, base, accent, false, true, false);
+        let pressed = opaque_fallback_fill(None, base, accent, false, false, true);
+        let selected = opaque_fallback_fill(None, base, accent, true, false, false);
+        let selected_pressed = opaque_fallback_fill(None, base, accent, true, false, true);
+        assert_eq!(
+            hovered,
+            Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.08))
+        );
+        assert_eq!(
+            pressed,
+            Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.14))
+        );
+        assert_eq!(
+            selected,
+            Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.22))
+        );
+        assert_eq!(
+            selected_pressed,
+            Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.30))
+        );
+        // Raised buttons keep their opaque base fill at rest and tint on selection.
+        let fill = raised.fill.map(to_rgba);
+        assert_eq!(
+            opaque_fallback_fill(fill, base, accent, false, false, false).map(|c| c.a),
+            Some(1.)
+        );
+        assert_ne!(
+            opaque_fallback_fill(fill, base, accent, false, false, false),
+            opaque_fallback_fill(fill, base, accent, true, false, false)
+        );
     }
 }
