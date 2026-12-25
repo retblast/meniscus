@@ -724,7 +724,10 @@ pub fn grouped_tabs(
                 surface_tag,
                 tokens.preferences(),
             ))
-            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+            .capture_any_mouse_down(|_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = false;
+            });
         row = group_pressure
             .track_where(row, false, |_, _, cx| {
                 !cx.default_global::<ButtonLightFocus>().control_down
