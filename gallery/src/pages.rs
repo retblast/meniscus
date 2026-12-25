@@ -364,9 +364,9 @@ impl Gallery {
     pub(super) fn typography(&self, probe: &Probe, tokens: &Tokens, cx: &App) -> Div {
         let families = cx.global::<meniscus_ui::fonts::Families>();
         let text = self.sample_input.read(cx).value().to_string();
-        let mut card = probe
+        let mut rows = probe
             .group(
-                materials::paper_card(tokens),
+                div(),
                 &[
                     "type-interface",
                     "type-serif",
@@ -374,7 +374,6 @@ impl Gallery {
                     "type-emoji",
                 ],
             )
-            .p_4()
             .flex()
             .flex_col()
             .gap_3();
@@ -398,14 +397,14 @@ impl Gallery {
                     .child(sample)
                     .into_any_element()
             };
-            card = card.child(
+            rows = rows.child(
                 row()
                     .justify_between()
                     .child(format!("{role} · {family}"))
                     .child(preview),
             );
         }
-        card
+        materials::paper_card(tokens).p_4().child(rows)
     }
 
     pub(super) fn tabs_page(
