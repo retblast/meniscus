@@ -22,22 +22,26 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Background, BorderStyle, Bounds, BoxShadow, ClickEvent,
     Corners, DispatchPhase, Div, DragMoveEvent, Element, ElementId, Global, GlobalElementId, Hsla,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Stateful, Toggled, WeakFocusHandle,
-    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, quad, relative,
-    rgb, rgba, size, transparent_black,
+    Pixels, Point, RenderImage, Rgba, Role, ScrollHandle, SharedString, Stateful, Toggled,
+    WeakFocusHandle, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
+    px, quad, relative, rgb, rgba, size, transparent_black,
 };
 
+use crate::theme::depth::{self, Card, Margin};
 use crate::theme::materials::{
     SurfaceLight, THUMB_REST, ThumbLight, bar_edge, blend_toward, lit_edge, paint_soft_light,
-    radius, resolve_style, to_rgba,
+    radius, resolve_style, to_color, to_rgba,
 };
-use crate::theme::meniscus::{FocusRing, InputFocus, Segmented, ShadowLayer, Slider, Toggle};
+use crate::theme::meniscus::{
+    FocusRing, InputFocus, Segmented, Shadow, ShadowLayer, Slider, Toggle,
+};
 use crate::theme::motion::Motion;
 use crate::theme::optics::sea_glass_fill;
 use crate::theme::tokens::FocusToken;
@@ -1988,14 +1992,116 @@ fn level_shadow(layer: ShadowLayer, radius: f32) -> impl IntoElement {
     .size_full()
 }
 
+const OUTER_SHADOW_CACHE_LIMIT: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OuterShadowKey {
+    width_bits: u32,
+    height_bits: u32,
+    radius_bits: u32,
+    size: [u32; 2],
+    scale_bits: u32,
+    layers: [(u32, u32, crate::theme::color::Color); 2],
+}
+
+struct CachedOuterShadow {
+    key: OuterShadowKey,
+    image: Arc<RenderImage>,
+}
+
+thread_local! {
+    static OUTER_SHADOW_CACHE: RefCell<Vec<CachedOuterShadow>> = const { RefCell::new(Vec::new()) };
+}
+
+fn shadow_from_box_shadows(shadows: &[BoxShadow]) -> Option<Shadow> {
+    let mut layers = shadows
+        .iter()
+        .filter(|shadow| !shadow.inset && shadow.color.a > 0.)
+        .map(|shadow| ShadowLayer {
+            sigma: (f32::from(shadow.blur_radius).abs() * 0.5).max(0.),
+            y: f32::from(shadow.offset.y),
+            color: to_color(shadow.color.into()),
+        });
+    let key = layers.next()?;
+    let contact = layers.next().unwrap_or(ShadowLayer {
+        sigma: 0.,
+        y: 0.,
+        color: to_color(transparent_black().into()),
+    });
+    Some(Shadow { key, contact })
+}
+
+fn outer_shadow_image(
+    width: f32,
+    height: f32,
+    radius: f32,
+    shadow: &Shadow,
+    scale: f32,
+    window: &mut Window,
+) -> Option<(Margin, Arc<RenderImage>)> {
+    let margin = Margin::from_shadow(shadow);
+    let surface_w = width + margin.left + margin.right;
+    let surface_h = height + margin.top + margin.bottom;
+    let size = [surface_w, surface_h].map(|side| (side * scale).ceil().max(0.) as u32);
+    if size.contains(&0) {
+        return None;
+    }
+    let key = OuterShadowKey {
+        width_bits: width.to_bits(),
+        height_bits: height.to_bits(),
+        radius_bits: radius.to_bits(),
+        size,
+        scale_bits: scale.to_bits(),
+        layers: [shadow.key, shadow.contact]
+            .map(|layer| (layer.sigma.to_bits(), layer.y.to_bits(), layer.color)),
+    };
+    if let Some(cached) = OUTER_SHADOW_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|entry| entry.key == key)
+            .map(|entry| Arc::clone(&entry.image))
+    }) {
+        return Some((margin, cached));
+    }
+    let card = Card {
+        left: margin.left,
+        top: margin.top,
+        width,
+        height,
+        radius,
+        pointer: None,
+    };
+    let mut pixels = depth::shadow_pixels(&card.outline(), size, scale, shadow, || true)?;
+    for row in pixels.chunks_exact_mut(size[0] as usize * 4) {
+        for pixel in row.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+    }
+    let rgba_image = image::RgbaImage::from_raw(size[0], size[1], pixels)?;
+    let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba_image)]));
+    OUTER_SHADOW_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= OUTER_SHADOW_CACHE_LIMIT {
+            let evicted = cache.remove(0);
+            let _ = window.drop_image(evicted.image);
+        }
+        cache.push(CachedOuterShadow {
+            key,
+            image: Arc::clone(&image),
+        });
+    });
+    Some((margin, image))
+}
+
 struct OuterShadow {
     child: AnyElement,
     radius: f32,
     shadows: Vec<BoxShadow>,
 }
 
-/// Wrap an element so its drop shadows are clipped to the area outside its
-/// bounds before the child paints its translucent face.
+/// Wrap an element so its drop shadows are painted as a cached outer-only
+/// rounded-rect image before the child paints its translucent face.
 pub(super) fn outer_drop_shadows(
     child: impl IntoElement,
     radius: f32,
@@ -2052,9 +2158,37 @@ impl Element for OuterShadow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let corners =
-            Corners::all(px(self.radius).min(bounds.size.height.min(bounds.size.width) / 2.));
-        window.paint_drop_shadows(bounds, corners, &self.shadows);
+        if bounds.size.width > px(0.)
+            && bounds.size.height > px(0.)
+            && let Some(shadow) = shadow_from_box_shadows(&self.shadows)
+        {
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            let radius = self.radius.min(width.min(height) * 0.5);
+            let scale = window.scale_factor();
+            if let Some((margin, image)) =
+                outer_shadow_image(width, height, radius, &shadow, scale, window)
+            {
+                let image_bounds = Bounds::new(
+                    point(
+                        bounds.origin.x - px(margin.left),
+                        bounds.origin.y - px(margin.top),
+                    ),
+                    size(
+                        bounds.size.width + px(margin.left + margin.right),
+                        bounds.size.height + px(margin.top + margin.bottom),
+                    ),
+                );
+                let _ = window.paint_image(
+                    image_bounds,
+                    image_bounds,
+                    Corners::default(),
+                    image,
+                    0,
+                    false,
+                );
+            }
+        }
         self.child.paint(window, cx);
     }
 }
@@ -3459,6 +3593,46 @@ mod tests {
         assert_eq!(centred.rotate_x.0, 0.);
         assert_eq!(centred.rotate_y.0, 0.);
         assert!((f32::from(centred.recession) - 4. * 0.35).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_outer_shadow_has_transparent_interior() -> Result<()> {
+        let box_shadows = vec![BoxShadow {
+            color: rgba(0x0000_0040).into(),
+            offset: point(px(0.), px(6.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        }];
+        let shadow = shadow_from_box_shadows(&box_shadows).ok_or("expected outer shadow")?;
+        assert!((shadow.key.sigma - 8.).abs() < 1e-5);
+        assert!((shadow.key.y - 6.).abs() < 1e-5);
+        let margin = Margin::from_shadow(&shadow);
+        let width = 80.;
+        let height = 60.;
+        let card = Card {
+            left: margin.left,
+            top: margin.top,
+            width,
+            height,
+            radius: 14.,
+            pointer: None,
+        };
+        let size = [
+            (width + margin.left + margin.right).ceil() as u32,
+            (height + margin.top + margin.bottom).ceil() as u32,
+        ];
+        let pixels = depth::shadow_pixels(&card.outline(), size, 1., &shadow, || true)
+            .ok_or("expected shadow pixels")?;
+        let center_x = (margin.left + width * 0.5) as usize;
+        let center_y = (margin.top + height * 0.5) as usize;
+        let center_idx = (center_y * size[0] as usize + center_x) * 4;
+        assert_eq!(pixels[center_idx + 3], 0);
+        let below_x = center_x;
+        let below_y = (margin.top + height + 2.) as usize;
+        let below_idx = (below_y * size[0] as usize + below_x) * 4;
+        assert!(pixels[below_idx + 3] > 0);
         Ok(())
     }
 }
