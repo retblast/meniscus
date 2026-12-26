@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Discover all repositories where the consumer-sync GitHub App is installed
+# and invoke scripts/notify-consumers per installation with a short-lived token.
+set -euo pipefail
+
+target_sha=""
+summary=""
+dry_run=false
+self_repo=${GITHUB_REPOSITORY:-retblast/meniscus}
+
+usage() {
+	cat <<'EOF'
+Usage: notify-consumers-app [--sha <commit>] [--summary <text>] [--dry-run]
+
+Requires CONSUMER_SYNC_APP_ID and CONSUMER_SYNC_PRIVATE_KEY in the environment.
+Lists every installation of the GitHub App, mints a short-lived Issues:write
+token per installation, discovers non-archived repositories (excluding
+GITHUB_REPOSITORY), and runs scripts/notify-consumers against each batch.
+EOF
+}
+
+while (($# > 0)); do
+	case $1 in
+		--sha)
+			[[ $# -ge 2 ]] || { echo "Missing value for --sha" >&2; exit 2; }
+			target_sha=$2
+			shift 2
+			;;
+		--summary)
+			[[ $# -ge 2 ]] || { echo "Missing value for --summary" >&2; exit 2; }
+			summary=$2
+			shift 2
+			;;
+		--dry-run)
+			dry_run=true
+			shift
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		*)
+			echo "Unknown argument: $1" >&2
+			usage >&2
+			exit 2
+			;;
+	esac
+done
+
+: "${CONSUMER_SYNC_APP_ID:?CONSUMER_SYNC_APP_ID is required}"
+: "${CONSUMER_SYNC_PRIVATE_KEY:?CONSUMER_SYNC_PRIVATE_KEY is required}"
+
+if [[ -z $target_sha ]]; then
+	target_sha=$(git rev-parse HEAD)
+fi
+if [[ ! $target_sha =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+	echo "Invalid --sha value: $target_sha (expected 7-40 hex characters)" >&2
+	exit 2
+fi
+
+b64url() {
+	openssl base64 -A | tr '+/' '-_' | tr -d '='
+}
+
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$tmp_dir"' EXIT
+
+key_file=$tmp_dir/app.pem
+printf '%s\n' "$CONSUMER_SYNC_PRIVATE_KEY" >"$key_file"
+chmod 600 "$key_file"
+
+now=$(date +%s)
+iat=$((now - 60))
+exp=$((now + 540))
+header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$iat" "$exp" "$CONSUMER_SYNC_APP_ID" | b64url)
+signature=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$key_file" | b64url)
+jwt="${header}.${payload}.${signature}"
+
+api_get() {
+	local token=$1 url=$2
+	curl -fsSL \
+		-H "Authorization: Bearer $token" \
+		-H "Accept: application/vnd.github+json" \
+		-H "X-GitHub-Api-Version: 2022-11-28" \
+		"$url"
+}
+
+api_get_installation_ids() {
+	local page=1 ids
+	while :; do
+		ids=$(
+			api_get "$jwt" "https://api.github.com/app/installations?per_page=100&page=${page}" \
+				| jq -r '.[].id'
+		)
+		[[ -n $ids ]] || break
+		printf '%s\n' "$ids"
+		page=$((page + 1))
+	done
+}
+
+install_ids=$(api_get_installation_ids)
+if [[ -z $install_ids ]]; then
+	echo "No GitHub App installations found."
+	exit 0
+fi
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+failed=0
+
+while IFS= read -r install_id; do
+	[[ -n $install_id ]] || continue
+
+	inst_token=$(
+		curl -fsSL -X POST \
+			-H "Authorization: Bearer $jwt" \
+			-H "Accept: application/vnd.github+json" \
+			-H "X-GitHub-Api-Version: 2022-11-28" \
+			-d '{"permissions":{"issues":"write"}}' \
+			"https://api.github.com/app/installations/${install_id}/access_tokens" \
+			| jq -r '.token // empty'
+	)
+	if [[ -z $inst_token ]]; then
+		echo "Failed to mint installation token for installation $install_id" >&2
+		failed=1
+		continue
+	fi
+	if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+		echo "::add-mask::$inst_token"
+	fi
+
+	repos_file=$tmp_dir/repos-${install_id}.txt
+	: >"$repos_file"
+	page=1
+	while :; do
+		page_json=$(
+			api_get "$inst_token" "https://api.github.com/installation/repositories?per_page=100&page=${page}"
+		)
+		count=$(jq -r '.repositories | length' <<<"$page_json")
+		((count > 0)) || break
+		jq -r --arg self "$self_repo" '
+			.repositories[]
+			| select(.archived == false and .disabled == false and .has_issues == true and .full_name != $self)
+			| .full_name
+		' <<<"$page_json" >>"$repos_file"
+		((count == 100)) || break
+		page=$((page + 1))
+	done
+
+	if [[ ! -s $repos_file ]]; then
+		echo "Installation $install_id has no eligible consumer repositories."
+		continue
+	fi
+
+	args=(--repos-file "$repos_file" --sha "$target_sha")
+	if [[ -n $summary ]]; then
+		args+=(--summary "$summary")
+	fi
+	if [[ $dry_run == true ]]; then
+		args+=(--dry-run)
+	fi
+
+	if ! GH_TOKEN="$inst_token" bash "$script_dir/notify-consumers" "${args[@]}"; then
+		echo "Sync had failures for installation $install_id" >&2
+		failed=1
+	fi
+done <<<"$install_ids"
+
+exit "$failed"
