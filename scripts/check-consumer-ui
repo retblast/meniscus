@@ -84,6 +84,11 @@ check_pattern \
     "Use meniscus_ui::icons::IconName instead of raw icon SVG paths." \
     '"icons/[^"]+\.svg"'
 
+check_pattern \
+    "configure-window-no-split" \
+    "Pass overlay_split: true for glass windows and wrap the root in panel::window_shell (annotate strictly opaque windows with meniscus-allow:)." \
+    'configure_window\([^)]*,\s*false\)'
+
 if ((findings == 0)); then
     echo "Consumer UI check OK for $repo (0 findings)."
     exit 0

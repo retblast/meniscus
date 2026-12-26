@@ -70,7 +70,17 @@ let tokens = Tokens::new(Meniscus::default(), prefs);
 
 // In Render::render:
 compositor::configure_window(window, &tokens, true);
+
+// Top-level window root (rounded outer corners, clip mask, root SurfaceTag::Glass hint):
+panel::window_shell("app-window", content, &tokens)
 ```
+
+- **Top-level window rounding and `overlay_split`:**
+  - Wrap persistent top-level windows in `panel::window_shell(id, content, &tokens)`. It applies `.rounded(px(tokens.radii.container)).overflow_hidden()`, picks the translucent sea-glass layer or solid opaque fallback fill, and emits the root `SurfaceTag::Glass` compositor hint automatically.
+  - For a bar or persistent strip inside an already-rounded window, use `materials::ambient_chrome(content, radius, &tokens)`.
+  - Pass `overlay_split: true` to `compositor::configure_window(window, &tokens, true)` for windows that use translucent sea-glass chrome, rounded corners, or overlay pebbles so compositor blur/refraction follows the root and child `SurfaceTag` hints. Pass `false` only for strictly opaque windows (when blur is unavailable or `force_opaque` is set, `configure_window` disables the split automatically).
+  - Never wrap `panel::frost_panel` or `panel::window_shell` inside a square backing `div().bg(...)`; that squares off the outer corners and breaks the rounded opaque/reduced-transparency fallback.
+  - Under `reduced_transparency`, `high_contrast`, `power_saver`, or `force_opaque`, `panel::window_shell` switches to a solid opaque fill while preserving rounded corners and overflow clipping.
 
 - `Radii` fields: `chip` (`8.`), `button` (`10.`), `field` (`11.`), `group`, `container`, `minimum`.
 - `SurfaceTag` variants: `None`, `Glass`, `Frost`, `DarkFrost`, `Paper`.

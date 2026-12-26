@@ -5,6 +5,7 @@ pub mod fonts;
 pub mod icons;
 pub mod level;
 pub mod osd;
+pub mod palette;
 pub mod row;
 pub mod slider;
 pub mod text_input;
