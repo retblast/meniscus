@@ -1,7 +1,9 @@
 # Meniscus materials protocol v5
 
-Status: design draft. Supersedes the v4 sketch in rcomp #30 and the
-v3 region-list contract in rcomp PR #1. No implementation yet.
+Status: design, decisions locked 2026-12-26. Supersedes the v4 sketch
+in rcomp #30 (v4 is skipped: the R-suite consumers are staging work
+on the main branches, so no v4 compatibility layer is needed). No
+implementation yet.
 
 ## 1. Goals
 
@@ -19,36 +21,50 @@ v3 region-list contract in rcomp PR #1. No implementation yet.
 4. **Centralized presentation.** One Kawase pyramid, one finish pass
    per output, backdrop tiles cached by footprint. Damage drives work.
    This closes the full-repaint cost in rcomp #9.
-5. **Graceful fallback.** v1/v2/v3 clients and servers keep working.
+5. **Graceful fallback.** v1–v3 clients and servers keep working.
    Unknown profiles degrade to tag defaults, never to broken rendering.
 
-## 2. Non-goals
+## 2. The shader question (decided)
 
-- The client still paints content and one premultiplied tint per layer.
-  v5 does not move content rendering into the compositor.
-- No per-pixel client shaders. All FX is expressed through profiles.
-- No protocol for application-level layout, focus policy, or input.
-  The host still owns windows and input regions.
+Client-supplied shaders are **not** part of v5. The compositor owns a
+fixed, generic effect engine (Kawase pyramid, SDF quad, refraction,
+rim light, spring integrator). Meniscus expresses looks as data
+profiles over that engine's primitives. This keeps rcomp hand-optimizable
+(one engine, one finish pass, cacheable tiles) and keeps UI libraries
+free to restyle by changing profile parameters. A new *primitive*
+(e.g. a new dispersion model) is a compositor change; a new *look* is
+not. Shader packs may be revisited in a later version, behind a
+whitelist, only if the primitive vocabulary proves insufficient.
 
-## 3. Versioning and compatibility
+## 3. The contract (decided: tight R-suite coupling)
 
-`meniscus_material_manager_v1` is bumped to version 5. Servers advertise
-the highest version they implement. Clients bind `1..=5`.
+Meniscus, the GPUI fork, and rcomp are one stack for this protocol.
+The protocol XML is the single source of truth, hosted in this repo
+(`docs/design/meniscus-material-manager.xml`); GPUI and rcomp generate
+bindings from it. There is no separate "generic" consumer contract for
+materials: non-R-suite clients use v1 `set_material` or the standard
+`ext_background_effect` protocol and get plain blur only. Version
+negotiation is the advertised interface version (bind `1..=5`); no
+feature-flag event is needed because every version's request set is
+fixed.
+
+## 4. Versioning and compatibility
+
+`meniscus_material_manager_v1` is bumped to version 5.
 
 | Version | Requests | Notes |
 | --- | --- | --- |
 | 1 | `set_material` | One rectangle per surface, plain blur. |
 | 2 | `cursor_light` event, bevel optics on `set_material` | Global light position, pointer-focused client only. |
 | 3 | `clear_regions`, `add_region` (rect + radius + tag) | Ordered region list, double-buffered, 64-entry cap. |
-| 4 (planned, rcomp #30) | 4-corner quad per region, surface-local `cursor_light`, animation tags, compositor shadows | Subsumed by v5; v4 requests stay valid where they overlap. |
-| 5 | FX profiles, motion profiles, light state, shadow profiles | This document. |
+| 5 | FX profiles, motion profiles, light state, shadow profiles, quads | This document. (No v4.) |
 
-A v5 server accepts v1–v4 requests. A v5 client on a v3 server uses
+A v5 server accepts v1–v3 requests. A v5 client on a v3 server uses
 `add_region` with tag defaults and local rim drawing. A v5 client on a
 v2 server uses `set_material` with the largest region only. A v5 client
 on a v1 server uses plain blur. Effects degrade; geometry never breaks.
 
-## 4. Core idea: profiles as data
+## 5. Core idea: profiles as data
 
 Today the wire carries geometry plus a semantic tag, and the optics are
 derived from the tag (`SurfaceTag::optics` in
@@ -59,12 +75,12 @@ registers a **profile**, then regions reference it by id.
 flowchart LR
     M[Meniscus tokens] -->|compile at startup / theme change| P[FX profile + motion profile + light profile]
     P -->|set_profile / set_motion_profile / set_light_profile| R[rcomp profile table]
-    C[Client paint] -->|add_region rect/quad + profile id + intent| R
+    C[Client paint] -->|add_region quad + profile id + intent| R
     R -->|integrate springs, ease light, Kawase + SDF finish| O[Output frame]
     R -->|cursor_light surface-local + leave| C
 ```
 
-### 4.1 FX profile
+### 5.1 FX profile
 
 An FX profile describes one material look. Fields:
 
@@ -72,22 +88,28 @@ An FX profile describes one material look. Fields:
 - `refraction_px`, `chromatic_fringe`: bevel optics. Glass defaults
   18 px / 0.28, frost 6 px / 0.12 (current `SurfaceTag::optics`).
 - `absorption`: Beer–Lambert absorption coefficient for the layer.
-  Stacking compounds absorption bottom-to-top.
+  Stacking compounds absorption bottom-to-top (see §7.3).
 - `rim_reach`, `halo_radius`, `halo_opacity`, `rim_opacity`,
   `nested_rim_opacity`: lighting response. Defaults come from
   `ControlLighting` (`rim_light_reach` 125 px, `cursor_halo_radius`
   85 px, `cursor_halo` 10%).
 - `blur_levels`: `half` for glass, `half+quarter` for frost/dark-frost.
   Preserves distinct per-role pyramid outputs on mixed-role surfaces.
+- `prefs`: resolved preference flags for this profile
+  (`reduced_motion`, `high_contrast`, `reduced_transparency`,
+  `power_saver`, `force_opaque`). The server gates optics on these
+  even if a stale profile lingers.
 
-Profiles are keyed by a client-chosen id plus a content hash. Re-sending
-an unchanged profile is a no-op. Changing a token in Meniscus re-sends
-the profile with a new hash; rcomp swaps it atomically at the next
-commit and existing regions pick it up. Table cap: 64 profiles.
-Unknown or invalid fields are clamped, not rejected, so a bad profile
-cannot break a frame.
+Profiles are immutable by content hash. Re-sending an unchanged
+profile is a no-op. Changing a token re-sends the profile under a new
+id+hash; regions pick it up only when the client re-sends `add_region`
+referencing the new id. This makes updates atomic by construction:
+there is no in-place mutation to race with commits. Table cap: 64
+profiles per client connection. Profile lifetime is connection-global:
+surfaces come and go, themes do not. Destroying a surface invalidates
+its regions, never its profiles.
 
-### 4.2 Motion profile
+### 5.2 Motion profile
 
 A motion profile describes how a region moves between states. It is
 derived from `core/src/theme/motion.rs` tokens and sent as data:
@@ -101,11 +123,13 @@ derived from `core/src/theme/motion.rs` tokens and sent as data:
   reduced crossfade and springs become critically damped.
 
 Clients never send per-frame transforms. They send intent events
-(`hover_enter`, `hover_leave`, `press`, `release`, `activate`) and a
-target quad. rcomp integrates the spring/easing on its own clock and
-warps the region's SDF quad accordingly.
+(`hover_enter`, `hover_leave`, `press`, `release`, `activate`) with a
+monotonic timestamp, plus the target quad. rcomp integrates the
+spring/easing from that timestamp on its own clock. The client uses
+the same motion profile for its own content transform, so content and
+backdrop stay in sync without the compositor driving content.
 
-### 4.3 Light profile and light state
+### 5.3 Light profile and light state
 
 Lighting is one compositor-owned model per output:
 
@@ -113,40 +137,47 @@ Lighting is one compositor-owned model per output:
   in surface-local logical pixels, plus an explicit `leave` event on
   focus loss or session lock. This replaces the v2 global-position
   event (rcomp #8 gap 5).
-- **Light profile:** rest aim, `rim_reach`, `halo_radius`,
+- **Light profile:** rest aim (default `[0.15, 0.0]`, matching
+  `SurfaceLight::REST_LIGHT`), `rim_reach`, `halo_radius`,
   `halo_opacity`, light-travel easing (duration scale `micro` on move,
   `hero` on return to rest, matching `SurfaceLight::follow_output`).
+- **Incident anchoring:** on `press`, the light anchor freezes at the
+  press point for the duration of the press (matching
+  `SurfaceLight::incident`); on `release` it eases back to rest.
+- **Non-pointer input:** touch and keyboard do not move the light; it
+  stays at rest aim and the halo stays hidden. Light is a pointer
+  affordance only.
 - rcomp draws the rim and halo in the finish pass from the SDF normal,
   so the edge glow follows the tilted quad automatically. The client
   keeps drawing only its static rest highlight as a fallback when no
   v5 server is present.
 
-## 5. Region requests (v5)
+## 6. Region requests (v5)
 
 `add_region` gains:
 
 - `profile_id`: FX profile to apply. Empty falls back to tag defaults.
 - `motion_id`: motion profile for state transitions.
 - `quad`: four surface-local corners (top-left, top-right,
-  bottom-right, bottom-left) instead of a rect. An axis-aligned rect is
-  the degenerate quad, so v3 callers need no change. The SDF, blur
+  bottom-right, bottom-left) instead of a rect. An axis-aligned rect
+  is the degenerate quad, so v3 callers need no change. The SDF, blur
   footprint, and rim light all use the quad, so tilted panels keep
   blur aligned with rendered content.
-- `state`: current intent (`idle`, `hover`, `press`, `release`,
-  `active`). State changes are events, not per-frame values.
+
+**Content vs. backdrop (decided):** the compositor never warps client
+content. The client tilts its own face locally (GPUI
+`pebble::attach_face`) and reports the resulting quad; the compositor
+mirrors that shape for its backdrop blur and glow only. Physics is
+therefore split by ownership — content physics in the client, glow
+physics in the compositor — driven by the same motion profile and the
+same intent timestamp.
 
 `clear_regions` and the 64-entry cap from v3 carry over unchanged.
 Hints remain double-buffered and take effect on the next
-`wl_surface.commit`.
-
-## 6. Compositor shadows
-
-Compositor-side SDF shadows for floating and tiled windows, using a
-shadow profile sent by the client (offset, sigma, spread, opacity for
-focused vs. unfocused states). Skipped for fullscreen windows. This is
-the v4 scope item, unchanged, expressed as a profile so Meniscus owns
-the numbers and rcomp owns the rasterization. Client shadow margins
-are no longer needed when a shadow profile is registered.
+`wl_surface.commit`. Intent events take effect at the next commit and
+persist until the next intent or surface destroy. A resize or move is
+handled by the client re-sending the quad on the next commit; the
+server does not infer geometry.
 
 ## 7. Engine requirements (rcomp side)
 
@@ -155,9 +186,14 @@ are no longer needed when a shadow profile is registered.
    never one bounding union over disjoint regions.
 2. **Per-role views.** Glass and frost keep separate pyramid views so
    mixed-role surfaces do not overwrite each other's blur level.
-3. **Optical stacking.** Overlapping regions compound blur and
-   absorption bottom-to-top in paint order, per the existing contract
-   in `docs/design-guide.md`.
+3. **Optical stacking.** Overlapping regions compound bottom-to-top
+   in paint order, per the existing contract in `docs/design-guide.md`.
+   Each layer samples the pyramid at its own `blur_levels` view and
+   attenuates the accumulated stack by transmittance
+   `T = exp(-absorption * layer_depth)`, where `layer_depth` is 1.0 for
+   the outermost layer and increases by 0.5 per overlapping layer above
+   it. Stack transmittance is the product of layer transmittances.
+   This replaces the binary `nested_boost` heuristic in PR #1.
 4. **Backdrop caching.** Filtered tiles are cached keyed by region
    footprint, profile hash, and underlying damage. A frame with no
    damage intersecting a region's footprint reuses the cached tile.
@@ -167,36 +203,104 @@ are no longer needed when a shadow profile is registered.
 6. **Physics at output rate.** Spring and easing integration runs in
    the compositor's frame loop. Clients send intent, not transforms.
 
-## 8. Preferences and fallback
+### 7.1 Scale
+
+Geometry is in surface-local logical units, converted by the surface's
+current fractional scale (1/120 units, as in `rcomp/src/scale.rs`).
+The R-suite renders UI natively at the display's preferred fractional
+scale (rcomp defaults: 200/120 for CRT/HDMI, 160/120 for panels);
+no 96 or 72 dpi assumption exists anywhere in the path. Non-R-suite
+clients keep using `wp_fractional_scale` / `wp_viewport` exactly as
+today. Quads are clipped to the surface, not to the output; a region
+crossing an output boundary is rendered per output by clipping the
+quad to each output's intersection with the surface.
+
+## 8. Compositor shadows
+
+Compositor-side SDF shadows for floating and tiled windows, using a
+shadow profile sent by the client:
+
+- `offset_x`, `offset_y`, `sigma` (blur radius), `spread`
+- `color` (RGB) and `opacity`, each with focused and unfocused values.
+  Colored shadows are supported: the theme's shadow color is data in
+  the profile, not a compositor constant.
+- Focus transitions ease between focused and unfocused values over
+  the motion profile's `small` duration.
+- Skipped for fullscreen windows and for layer surfaces that request
+  no shadow profile. Client shadow margins are no longer needed when
+  a shadow profile is registered.
+
+## 9. Validation (decided: two layers)
+
+The UI library enforces design ranges when compiling profiles; the
+server enforces hard safety limits and clamps anything outside them
+so a bad profile cannot break a frame:
+
+| Field | Server safety limit |
+| --- | --- |
+| `refraction_px` | 0..=64 |
+| `chromatic_fringe` | 0..=1 |
+| `absorption` | 0..=4 |
+| `rim_reach`, `halo_radius` | 0..=512 |
+| opacities | 0..=1 |
+| `omega` | 0..=60 rad/s |
+| `damping` | 0.1..=60 /s (always positive: integrator stability) |
+| `duration_ms` | 0..=2000 |
+| quad corners | finite; radius clamped to half the shorter side |
+
+## 10. Preferences and fallback
 
 `SurfaceTag::effective` semantics carry over: `reduced_transparency`,
 `high_contrast`, `power_saver`, `force_opaque`, or an unconfirmed
-capability resolves blur roles to opaque. The client sends the resolved
-preferences with the profile so the server gates optics even if a
-stale profile lingers. On a compositor without the protocol, every
+capability resolves blur roles to opaque. Preferences travel inside
+the profile (§5.1) so a stale profile cannot keep optics alive after
+a preference change. On a compositor without the protocol, every
 call is a no-op and the static tint/rim path stays visible.
 
-## 9. Migration
+## 11. Testing (decided: complete, graphical)
+
+- **Unit:** profile hash stability, clamp table, spring convergence,
+  stacking transmittance math, quad SDF coverage (extend PR #25's
+  readback tests).
+- **KMS guest:** `RCOMP_TEST_MATERIAL=1 scripts/test-kms` extended to
+  v5: multi-region, quad tilt, light leave/clear, shadow profile
+  focused/unfocused, high-contrast and reduced-motion gates, mixed
+  roles.
+- **Local instances:** disposable compositor with isolated `$HOME`
+  for rterm/rshell visual checks against `docs/design/` references,
+  including a VM with physical-GPU KMS before any release claim.
+- **CI gate:** `scripts/check` (fmt, clippy `-D warnings`, tests) on
+  every change; graphical checks are manual-but-required per PR, as
+  with PR #1.
+
+## 12. Performance (decided: iterative, quality-preserving)
+
+No optimization may reduce blur quality, stacking accuracy, or light
+response. Work proceeds as measured iterations against #9: per-region
+scissoring, per-role views, backdrop caching, damage-driven
+composition, then physics integration cost. Each iteration lands with
+its measurement (frame time, pyramid memory, readback pixel diffs)
+in the PR description. Quality gates: pixel-identical output for
+unchanged scenes before and after each optimization.
+
+## 13. Migration
 
 1. Meniscus: add profile types (`FxProfile`, `MotionProfile`,
-   `LightProfile`) derived from existing tokens; compile and send them
-   from the GPUI adapter alongside region hints.
-2. GPUI: bind `1..=5`; translate `CompositorRegion` into
-   `add_region` with quad and profile ids; deliver surface-local
-   `cursor_light` events.
-3. rcomp: land PR #1 (v3) first, then implement v5 profile table,
-   quad SDF, light state, and shadow profiles. Keep v1–v4 paths.
+   `LightProfile`, `ShadowProfile`) derived from existing tokens;
+   publish `docs/design/meniscus-material-manager.xml`.
+2. GPUI: bind `1..=5`, generate from the XML, translate
+   `CompositorRegion` into `add_region` with quad and profile ids;
+   deliver surface-local `cursor_light` events.
+3. rcomp: land PR #1 (v3) first, then implement the v5 profile table,
+   quad SDF, light state, and shadow profiles. Keep v1–v3 paths.
 4. Consumers (rterm, rshell, rcode, rweb): no change until the
    adapter sends profiles; existing tag-based rendering continues.
 
-## 10. Open questions
+## 14. Resolved questions (from the earlier draft)
 
-- Profile lifetime: should destroying a surface invalidate its
-  profiles, or should profiles be global to the client connection?
-  Leaning connection-global (surfaces come and go; themes do not).
-- Should `add_region` carry a per-region opacity override, or is
-  profile-only sufficient for pressed-state shading? Current
-  `press_shade`/`panel_press_shade` tokens suggest a state-dependent
-  opacity multiplier on the profile, not a wire override.
-- Maximum quad warp: should rcomp reject quads whose aspect ratio
-  deviates too far from the rect, or clamp the SDF normal field?
+- Profile lifetime: connection-global (§5.1).
+- Pressed-state shading: state-dependent opacity multiplier on the
+  profile, not a wire override (§5.1, `press_shade`).
+- Quad warp limits: server clamps radius and rejects non-finite
+  corners; aspect deviation is not rejected, the SDF normal field is
+  computed from the quad as given (§9).
