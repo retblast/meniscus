@@ -1,9 +1,10 @@
 //! Bundled icon theme for R-suite applications.
 //!
 //! Bundles the full Lucide icon pack (v1.96.0) plus preserved legacy icons
-//! (`Accessibility`, `CircleAlert`). The semantic [`IconName`] values stay
-//! stable when the theme changes; only [`IconName::path`] and [`Assets`]
-//! know the file layout.
+//! (`Accessibility`, `CircleAlert`). Note that Lucide v1.96.0 uses `House`
+//! (home), `Trash` (trash-2), and `RotateCcwClock` (history). The semantic
+//! [`IconName`] values stay stable when the theme changes; only
+//! [`IconName::path`] and [`Assets`] know the file layout.
 //!
 //! Icons are monochrome SVGs tinted by the caller. Use [`icon`] for the
 //! standard 15 px chrome size or [`sized_icon`] where a view needs another
