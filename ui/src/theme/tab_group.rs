@@ -19,8 +19,8 @@ use crate::theme::controls::{
 
 use super::Tokens;
 use super::tab::{
-    TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler, TabStyle,
-    tab_folder_styled, tab_item_styled_inner,
+    SharedCloseHandler, TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler,
+    TabStyle, is_middle_click, isolate_pane_accessory, tab_folder_styled, tab_item_styled_inner,
 };
 
 /// Geometry constants for the grouped tab strip.
@@ -326,9 +326,44 @@ pub struct GroupedTabPane {
     pub id: SharedString,
     pub label: SharedString,
     pub icon: Option<IconName>,
+    /// Optional custom leading element (for example a live favicon) rendered
+    /// instead of `icon` when set.
+    pub leading: Option<AnyElement>,
+    /// Optional per-pane status element (for example a loading dot or spinner)
+    /// rendered alongside `leading` / `icon`.
+    pub status: Option<AnyElement>,
+    /// Optional trailing accessory (for example a mute toggle) with an
+    /// isolated hit target so clicking it never activates, closes, or drags
+    /// the pane.
+    pub accessory: Option<AnyElement>,
+    /// When `true` and `on_close` is `Some`, middle-clicking the pane invokes
+    /// `on_close` without selecting it first.
+    pub middle_click_close: bool,
     pub on_select: TabSelectHandler,
     pub on_close: Option<TabCloseHandler>,
     pub close_label: SharedString,
+}
+
+impl GroupedTabPane {
+    /// Create a pane button with the given `id`, `label`, and selection handler.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on_select: TabSelectHandler,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            leading: None,
+            status: None,
+            accessory: None,
+            middle_click_close: false,
+            on_select,
+            on_close: None,
+            close_label: SharedString::default(),
+        }
+    }
 }
 
 /// One group tab containing one or more pane buttons.
@@ -475,6 +510,10 @@ pub fn grouped_tabs_folder(
                     id: pane.id,
                     label: pane.label,
                     icon: pane.icon,
+                    leading: pane.leading,
+                    status: pane.status,
+                    accessory: pane.accessory,
+                    middle_click_close: pane.middle_click_close,
                     on_select: pane.on_select,
                     on_close: pane.on_close,
                     close_label: pane.close_label,
@@ -528,11 +567,25 @@ fn notify(handler: &Option<GroupedNotifyHandler>, window: &mut Window, cx: &mut 
 
 const PANE_ICON_SIZE: f32 = 16.;
 const PANE_ICON_GAP: f32 = 5.;
+const PANE_STATUS_WIDTH: f32 = 12.;
+const PANE_ACCESSORY_WIDTH: f32 = 20.;
 
+#[cfg(test)]
 pub(super) fn pane_label_width(
     width: f32,
     style: &TabStyle,
     has_icon: bool,
+    has_close: bool,
+) -> f32 {
+    pane_label_width_with_slots(width, style, has_icon, false, false, has_close)
+}
+
+pub(super) fn pane_label_width_with_slots(
+    width: f32,
+    style: &TabStyle,
+    has_leading: bool,
+    has_status: bool,
+    has_accessory: bool,
     has_close: bool,
 ) -> f32 {
     let padding = style.padding * 2. + 2.;
@@ -542,12 +595,22 @@ pub(super) fn pane_label_width(
     } else {
         0.
     };
-    let icon = if has_icon && width >= 87. {
+    let icon = if has_leading && width >= 87. {
         PANE_ICON_SIZE + PANE_ICON_GAP
     } else {
         0.
     };
-    (width - padding - close - icon).max(0.)
+    let status = if has_status && width >= 65. {
+        PANE_STATUS_WIDTH + PANE_ICON_GAP
+    } else {
+        0.
+    };
+    let accessory = if has_accessory && width >= 96. {
+        PANE_ACCESSORY_WIDTH + PANE_ICON_GAP
+    } else {
+        0.
+    };
+    (width - padding - close - icon - status - accessory).max(0.)
 }
 
 pub(super) fn pane_text_width(title: &str, active: bool, cx: &App, window: &Window) -> f32 {
@@ -703,10 +766,12 @@ pub fn grouped_tabs(
                     continue;
                 }
                 let pane_active = index == active_group && pane_index == active_pane;
-                let base_label_width = pane_label_width(
+                let base_label_width = pane_label_width_with_slots(
                     per_pane,
                     &style,
-                    pane.icon.is_some(),
+                    pane.leading.is_some() || pane.icon.is_some(),
+                    pane.status.is_some(),
+                    pane.accessory.is_some(),
                     pane.on_close.is_some(),
                 );
                 let text_width = pane_text_width(&pane.label, pane_active, cx, window);
@@ -850,6 +915,10 @@ pub fn grouped_tabs(
                 id: pane_id,
                 label: pane_label,
                 icon,
+                leading,
+                status,
+                accessory,
+                middle_click_close,
                 on_select,
                 on_close,
                 close_label,
@@ -877,7 +946,17 @@ pub fn grouped_tabs(
                 sizing.per_pane
             };
             let has_close = on_close.is_some();
-            let label_width = pane_label_width(pane_width, &style, icon.is_some(), has_close);
+            let has_leading = leading.is_some() || icon.is_some();
+            let has_status = status.is_some();
+            let has_accessory = accessory.is_some();
+            let label_width = pane_label_width_with_slots(
+                pane_width,
+                &style,
+                has_leading,
+                has_status,
+                has_accessory,
+                has_close,
+            );
             let title = pane_label.to_string();
             let show_scroll =
                 pane_expanded && !reduced_motion && pane_width >= 65. && hover_started.is_some();
@@ -930,16 +1009,31 @@ pub fn grouped_tabs(
                 .overflow_hidden()
                 .items_center()
                 .gap(px(PANE_ICON_GAP));
-            if pane_width >= 87.
-                && let Some(icon) = icon
+            if pane_width >= 87. {
+                if let Some(leading) = leading {
+                    label_element = label_element.child(div().flex_none().child(leading));
+                } else if let Some(icon) = icon {
+                    label_element =
+                        label_element.child(icons::sized_icon(icon, PANE_ICON_SIZE, ink_rgba));
+                }
+            }
+            if pane_width >= 65.
+                && let Some(status) = status
             {
-                label_element =
-                    label_element.child(icons::sized_icon(icon, PANE_ICON_SIZE, ink_rgba));
+                label_element = label_element.child(div().flex_none().child(status));
             }
             if pane_active {
                 label_element = label_element.font_weight(FontWeight::SEMIBOLD);
             }
-            let label_element = label_element.child(label_inner);
+            let mut label_element = label_element.child(label_inner);
+            if pane_width >= 96.
+                && let Some(accessory) = accessory
+            {
+                let accessory_id =
+                    SharedString::from(format!("grouped-pane-{}-accessory", pane_id));
+                label_element =
+                    label_element.child(isolate_pane_accessory(accessory_id, accessory));
+            }
 
             let mut pane_style = style.clone();
             pane_style.selected_face = crate::theme::Color::new(0, 0, 0, 0);
@@ -956,6 +1050,13 @@ pub fn grouped_tabs(
             } else {
                 style.close_size
             };
+            let close_rc: Option<SharedCloseHandler> = on_close.map(Rc::from);
+            let middle_close = middle_click_close.then(|| close_rc.clone()).flatten();
+            let close_for_item: Option<TabCloseHandler> = close_rc.map(|close| {
+                let handler: TabCloseHandler =
+                    Box::new(move |event, window, cx| close(event, window, cx));
+                handler
+            });
             let tab_item = tab_item_styled_inner(
                 format!("grouped-pane-{}", pane_id),
                 pane_label,
@@ -963,7 +1064,7 @@ pub fn grouped_tabs(
                 pane_active,
                 None,
                 on_select,
-                on_close,
+                close_for_item,
                 close_label,
                 pane_style,
                 tokens,
@@ -983,6 +1084,18 @@ pub fn grouped_tabs(
                 .w(px(pane_width))
                 .h(px(metrics.height))
                 .min_w(px(0.))
+                .when_some(middle_close, |row, on_close| {
+                    row.on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                        cx.default_global::<ButtonLightFocus>().control_down = true;
+                        cx.stop_propagation();
+                    })
+                    .on_aux_click(move |event, window, cx| {
+                        if is_middle_click(event) {
+                            cx.stop_propagation();
+                            on_close(event, window, cx);
+                        }
+                    })
+                })
                 .on_hover(move |hover, window, cx| {
                     let changed = if *hover {
                         reveal_for_pane.hover_pane(Some(pane_hover_id.clone()))
@@ -1275,5 +1388,45 @@ mod tests {
             },
         );
         assert!(grouped_tab_projection(pose, &high_contrast).is_none());
+    }
+
+    #[test]
+    fn test_tab_group_pane_slots_width_and_defaults() {
+        let style = TabStyle::default();
+        let base = pane_label_width(140., &style, true, true);
+        let with_status = pane_label_width_with_slots(140., &style, true, true, false, true);
+        let with_all = pane_label_width_with_slots(140., &style, true, true, true, true);
+        assert_eq!(with_status, base - (PANE_STATUS_WIDTH + PANE_ICON_GAP));
+        assert_eq!(
+            with_all,
+            with_status - (PANE_ACCESSORY_WIDTH + PANE_ICON_GAP)
+        );
+        // Narrow panes drop optional slots in order so layout stays valid.
+        assert_eq!(
+            pane_label_width_with_slots(90., &style, true, true, true, false),
+            pane_label_width_with_slots(90., &style, true, true, false, false)
+        );
+        assert_eq!(
+            pane_label_width_with_slots(70., &style, true, true, true, false),
+            pane_label_width_with_slots(70., &style, false, true, false, false)
+        );
+        assert_eq!(
+            pane_label_width_with_slots(50., &style, true, true, true, false),
+            pane_label_width_with_slots(50., &style, false, false, false, false)
+        );
+
+        let pane = GroupedTabPane::new("p1", "Docs", Box::new(|_, _, _| {}));
+        assert!(pane.icon.is_none());
+        assert!(pane.leading.is_none());
+        assert!(pane.status.is_none());
+        assert!(pane.accessory.is_none());
+        assert!(!pane.middle_click_close);
+        assert!(pane.on_close.is_none());
+
+        let folder_pane = TabPane::new("p1", "Docs", Box::new(|_, _, _| {}));
+        assert!(folder_pane.leading.is_none());
+        assert!(folder_pane.status.is_none());
+        assert!(folder_pane.accessory.is_none());
+        assert!(!folder_pane.middle_click_close);
     }
 }

@@ -507,6 +507,10 @@ impl Gallery {
                             id: pane.id.clone().into(),
                             label: pane.label.clone().into(),
                             icon: Some(pane.icon),
+                            leading: None,
+                            status: None,
+                            accessory: None,
+                            middle_click_close: false,
                             on_select: Box::new(move |_, _, cx| {
                                 let _ = weak.update(cx, |this, cx| {
                                     let Some(tab_position) =
