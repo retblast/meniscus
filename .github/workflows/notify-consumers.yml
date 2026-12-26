@@ -23,21 +23,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check consumer sync token
+      - name: Check consumer sync GitHub App secrets
         id: auth
         env:
-          CONSUMER_SYNC_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
+          CONSUMER_SYNC_APP_ID: ${{ secrets.CONSUMER_SYNC_APP_ID }}
+          CONSUMER_SYNC_PRIVATE_KEY: ${{ secrets.CONSUMER_SYNC_PRIVATE_KEY }}
         run: |
-          if [ -z "$CONSUMER_SYNC_TOKEN" ]; then
-            echo "::notice::CONSUMER_SYNC_TOKEN secret is not configured; skipping consumer issue sync. Add a fine-grained PAT with Issues read/write on R-suite consumer repos to enable."
+          if [ -z "$CONSUMER_SYNC_APP_ID" ] || [ -z "$CONSUMER_SYNC_PRIVATE_KEY" ]; then
+            echo "::notice::CONSUMER_SYNC_APP_ID or CONSUMER_SYNC_PRIVATE_KEY is not configured; skipping consumer issue sync. Install the GitHub App on consumer accounts and set both secrets to enable."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Sync rolling meniscus pin issues
+      - name: Sync rolling meniscus pin issues across App installations
         if: steps.auth.outputs.ready == 'true'
         env:
-          GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
+          CONSUMER_SYNC_APP_ID: ${{ secrets.CONSUMER_SYNC_APP_ID }}
+          CONSUMER_SYNC_PRIVATE_KEY: ${{ secrets.CONSUMER_SYNC_PRIVATE_KEY }}
           SUMMARY: ${{ inputs.summary || github.event.release.name || github.event.release.tag_name || '' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
@@ -48,4 +50,4 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
-          bash scripts/notify-consumers "${args[@]}"
+          bash scripts/notify-consumers-app "${args[@]}"

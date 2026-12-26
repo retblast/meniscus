@@ -220,9 +220,10 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
 - When a consumer-facing change lands on `main` (public API, tokens, shared
   contracts, or visible control behavior — not internal refactors or docs-only
   edits), sync the single rolling `Sync meniscus pin` issue in each affected
-  repo listed in `agents/consumers.txt` using `scripts/notify-consumers` (or
-  trigger `.github/workflows/notify-consumers.yml`). Update the existing open
-  issue instead of opening duplicates.
+  repo by triggering `.github/workflows/notify-consumers.yml` (which discovers
+  every repo where the consumer-sync GitHub App is installed, across accounts)
+  or running `scripts/notify-consumers` locally against `agents/consumers.txt`.
+  Update the existing open issue instead of opening duplicates.
 
 ## Versions and releases
 
