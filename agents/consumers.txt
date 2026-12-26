@@ -1,0 +1,6 @@
+# Known R-suite consumer repositories notified by scripts/notify-consumers.
+# One owner/repo per line; blank lines and '#' comments are ignored.
+# Add new repos (for example rcode or rweb) once their GitHub repo exists.
+retblast/rshell
+retblast/rterm
+retblast/rcomp

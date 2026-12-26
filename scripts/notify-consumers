@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Create or update one rolling "Sync meniscus pin" issue in each consumer repo.
+set -euo pipefail
+
+repos_file=agents/consumers.txt
+target_sha=""
+summary=""
+dry_run=false
+issue_title="Sync meniscus pin"
+
+usage() {
+	cat <<'EOF'
+Usage: notify-consumers [--repos-file <path>] [--sha <commit>] [--summary <text>] [--dry-run]
+
+Checks each owner/repo listed in agents/consumers.txt and creates or updates a
+single rolling "Sync meniscus pin" issue with the target meniscus commit and
+matching retblast/gpui revision from Cargo.lock.
+EOF
+}
+
+while (($# > 0)); do
+	case $1 in
+		--repos-file)
+			[[ $# -ge 2 ]] || { echo "Missing value for --repos-file" >&2; exit 2; }
+			repos_file=$2
+			shift 2
+			;;
+		--sha)
+			[[ $# -ge 2 ]] || { echo "Missing value for --sha" >&2; exit 2; }
+			target_sha=$2
+			shift 2
+			;;
+		--summary)
+			[[ $# -ge 2 ]] || { echo "Missing value for --summary" >&2; exit 2; }
+			summary=$2
+			shift 2
+			;;
+		--dry-run)
+			dry_run=true
+			shift
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		*)
+			echo "Unknown argument: $1" >&2
+			usage >&2
+			exit 2
+			;;
+	esac
+done
+
+[[ -f $repos_file ]] || { echo "Missing repos file: $repos_file" >&2; exit 2; }
+
+if [[ -z $target_sha ]]; then
+	target_sha=$(git rev-parse HEAD)
+fi
+if [[ ! $target_sha =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+	echo "Invalid --sha value: $target_sha (expected 7-40 hex characters)" >&2
+	exit 2
+fi
+short_sha=${target_sha:0:7}
+
+gpui_rev=""
+if [[ -f Cargo.lock ]]; then
+	gpui_rev=$(
+		awk '
+			/source = "git\+https:\/\/github\.com\/retblast\/gpui(\.git)?[?"]/ {
+				if (match($0, /#[0-9a-f]+/)) {
+					print substr($0, RSTART + 1, RLENGTH - 1)
+					exit
+				}
+			}
+		' Cargo.lock
+	)
+fi
+if [[ -z $gpui_rev ]]; then
+	gpui_rev="unknown (check Cargo.lock)"
+fi
+
+notes=${summary:-"Consumer-facing update landed on \`retblast/meniscus\` \`main\`."}
+
+body=$(cat <<EOF
+\`retblast/meniscus\` has a new consumer-facing update to pick up.
+
+- **Target \`meniscus\` commit:** \`${target_sha}\` (\`${short_sha}\`)
+- **Matching \`retblast/gpui\` revision:** \`${gpui_rev}\`
+- **Summary:** ${notes}
+
+### Checklist
+
+- Update the \`meniscus\` pin and matching \`gpui\` revision in \`Cargo.toml\` / \`flake.lock\` (do not copy pins from another consumer app).
+- Review \`AGENTS.md\` (\`## Consumer setup\`) and \`agents/consumer-ui.md\` on \`retblast/meniscus\` \`main\`.
+- Close this issue once the updated pin is merged.
+
+<!-- meniscus-sync-sha: ${target_sha} -->
+EOF
+)
+
+failed=0
+while IFS= read -r raw_line || [[ -n $raw_line ]]; do
+	line=${raw_line%%#*}
+	line=${line#"${line%%[![:space:]]*}"}
+	repo=${line%"${line##*[![:space:]]}"}
+	[[ -n $repo ]] || continue
+
+	if [[ $dry_run == true ]]; then
+		echo "[dry-run] would sync issue \"$issue_title\" in $repo -> meniscus $short_sha (gpui ${gpui_rev:0:7})"
+		continue
+	fi
+
+	if ! issue_number=$(
+		gh issue list \
+			--repo "$repo" \
+			--state open \
+			--search "in:title \"${issue_title}\"" \
+			--json number,title \
+			--jq "map(select(.title == \"${issue_title}\")) | .[0].number // empty"
+	); then
+		echo "Failed to list issues in $repo" >&2
+		failed=1
+		continue
+	fi
+
+	if [[ -n $issue_number ]]; then
+		if ! issue_body=$(gh issue view "$issue_number" --repo "$repo" --json body --jq '.body'); then
+			echo "Failed to read $repo #$issue_number" >&2
+			failed=1
+			continue
+		fi
+		if grep -Fq "<!-- meniscus-sync-sha: ${target_sha} -->" <<<"$issue_body"; then
+			echo "$repo #$issue_number already synced to $short_sha; skipping."
+			continue
+		fi
+		if gh issue edit "$issue_number" --repo "$repo" --body "$body" >/dev/null \
+			&& gh issue comment "$issue_number" --repo "$repo" \
+				--body "Updated target to \`retblast/meniscus\` \`${short_sha}\` (matching \`gpui\` \`${gpui_rev:0:7}\`). ${notes}" >/dev/null; then
+			echo "Updated $repo #$issue_number -> $short_sha"
+		else
+			echo "Failed to update $repo #$issue_number" >&2
+			failed=1
+		fi
+	else
+		if url=$(gh issue create --repo "$repo" --title "$issue_title" --body "$body"); then
+			echo "Created $url -> $short_sha"
+		else
+			echo "Failed to create issue in $repo" >&2
+			failed=1
+		fi
+	fi
+done <"$repos_file"
+
+exit "$failed"
