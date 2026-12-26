@@ -173,6 +173,17 @@ pub fn surface_hint(
 /// the overlay split when blur is unavailable or forced opaque, applies the
 /// matching window background appearance, and component paint hints flush
 /// automatically to the active effect layer.
+///
+/// ## Top-level window recipe
+///
+/// - Pass `overlay_split: true` for windows with translucent sea-glass chrome,
+///   rounded corners, and compositor blur/refraction.
+/// - Pass `overlay_split: false` only for strictly opaque windows (or when you
+///   explicitly opt out of the overlay layer split).
+/// - Wrap the window root with [`crate::panel::window_shell`] (or apply
+///   `.rounded(px(tokens.radii.container)).overflow_hidden()` plus a root
+///   [`surface_hint`] for `SurfaceTag::Glass`) and avoid wrapping `frost_panel`
+///   in a square backing `div().bg(...)`.
 pub fn configure_window(window: &mut Window, tokens: &Tokens, overlay_split: bool) {
     let enabled = overlay_split && tokens.blur_available();
     set_overlay_split(window, enabled);

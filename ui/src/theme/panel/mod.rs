@@ -104,6 +104,64 @@ fn panel_press_enabled(
     !high_contrast && !has_emerge_outline && emerge_progress(progress, reduced_motion) >= 1.0
 }
 
+/// Configure a top-level persistent application window root element with
+/// rounded outer corners, overflow clipping, resolved sea-glass or opaque
+/// fallback fill, and a root [`SurfaceTag::Glass`] compositor hint.
+///
+/// Use this instead of wrapping [`frost_panel`] in a square backing `div().bg(...)`,
+/// which squares off the window corners. Pair it with
+/// [`crate::compositor::configure_window`]:
+///
+/// - Pass `overlay_split: true` for windows that use translucent sea-glass
+///   chrome or overlay pebbles so compositor blur/refraction follows the root
+///   and child [`SurfaceTag`] hints.
+/// - Pass `overlay_split: false` only for strictly opaque windows (or when
+///   `tokens.blur_available()` is false, in which case `configure_window`
+///   disables the split automatically).
+/// - Under `reduced_transparency`, `high_contrast`, `power_saver`, or
+///   `force_opaque`, the shell switches to a solid opaque fill while keeping
+///   its rounded corners and clip mask intact.
+pub fn window_shell(
+    id: impl Into<SharedString>,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let prefs = tokens.preferences();
+    let radius_f32 = tokens.radii.container;
+    let radius = px(radius_f32);
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let (fill, edge, ink) = materials::resolve_style(
+        super::ControlState::Resting,
+        super::MaterialType::Ambient,
+        tokens,
+    );
+    let border = if prefs.high_contrast {
+        materials::to_rgba(tokens.fallbacks.edge)
+    } else {
+        edge.unwrap_or_else(|| materials::to_rgba(tokens.hairline))
+    };
+
+    div()
+        .id(ElementId::from(id.into()))
+        .relative()
+        .size_full()
+        .rounded(radius)
+        .overflow_hidden()
+        .text_color(ink)
+        .when(!translucent, |shell| {
+            shell.bg(fill).border_1().border_color(border)
+        })
+        .when(translucent, |shell| {
+            shell.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+        })
+        .child(super::compositor::surface_hint(
+            radius_f32,
+            SurfaceTag::Glass,
+            prefs,
+        ))
+        .child(content)
+}
+
 /// Translucent frost panel that clips content to its emerging card bounds.
 pub fn frost_panel(
     id: impl Into<SharedString>,
