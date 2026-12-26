@@ -48,6 +48,8 @@ pub struct Row {
     state: ControlState,
     role: Option<Role>,
     aria_label: Option<SharedString>,
+    aria_keyshortcuts: Option<SharedString>,
+    aria_active_descendant: bool,
     aria_selected: Option<bool>,
     aria_toggled: Option<bool>,
     selected: Option<bool>,
@@ -75,6 +77,8 @@ impl Row {
             state: ControlState::Resting,
             role: None,
             aria_label: None,
+            aria_keyshortcuts: None,
+            aria_active_descendant: false,
             aria_selected: None,
             aria_toggled: None,
             selected: None,
@@ -137,6 +141,18 @@ impl Row {
     /// Override the accessible label. Defaults to the primary label.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    /// Expose keyboard shortcut hints to assistive technology.
+    pub fn aria_keyshortcuts(mut self, shortcuts: impl Into<SharedString>) -> Self {
+        self.aria_keyshortcuts = Some(shortcuts.into());
+        self
+    }
+
+    /// Mark this row as the active descendant of its owning list or menu.
+    pub fn aria_active_descendant(mut self) -> Self {
+        self.aria_active_descendant = true;
         self
     }
 
@@ -302,6 +318,12 @@ impl Row {
             .text_size(px(13.))
             .text_color(ink)
             .when(selected, |row| row.font_weight(FontWeight::SEMIBOLD))
+            .when_some(self.aria_keyshortcuts, |row, shortcuts| {
+                row.aria_keyshortcuts(shortcuts)
+            })
+            .when(self.aria_active_descendant, |row| {
+                row.aria_active_descendant()
+            })
             .when_some(aria_selected, |row, value| row.aria_selected(value))
             .when_some(self.aria_toggled, |row, value| {
                 row.aria_toggled(if value { Toggled::True } else { Toggled::False })
@@ -515,6 +537,25 @@ mod tests {
         assert!(default.full_width);
         assert!(!default.stacked);
         let _ = default.build(&tokens);
+    }
+
+    #[test]
+    fn test_ui_row_aria_keyshortcuts_and_active_descendant() {
+        let tokens = Tokens::default();
+        let default = Row::new("plain", "Plain");
+        assert!(default.aria_keyshortcuts.is_none());
+        assert!(!default.aria_active_descendant);
+        assert_eq!(default.resolved_aria_selected(), None);
+        let _ = default.build(&tokens);
+
+        let annotated = Row::new("item", "New Tab")
+            .selected(true)
+            .aria_keyshortcuts("Control+T")
+            .aria_active_descendant();
+        assert_eq!(annotated.aria_keyshortcuts.as_deref(), Some("Control+T"));
+        assert!(annotated.aria_active_descendant);
+        assert_eq!(annotated.resolved_aria_selected(), Some(true));
+        let _ = annotated.build(&tokens);
     }
 
     #[test]
