@@ -164,13 +164,12 @@ Lighting is one compositor-owned model per output:
   footprint, and rim light all use the quad, so tilted panels keep
   blur aligned with rendered content.
 
-**Content vs. backdrop (decided):** the compositor never warps client
-content. The client tilts its own face locally (GPUI
-`pebble::attach_face`) and reports the resulting quad; the compositor
-mirrors that shape for its backdrop blur and glow only. Physics is
-therefore split by ownership — content physics in the client, glow
-physics in the compositor — driven by the same motion profile and the
-same intent timestamp.
+**Content vs. backdrop (superseded by §16):** the compositor never
+warps base-layer content (terminal grids, web views). It *does* warp
+overlay-layer regions (see §16): the client renders managed widgets
+flat on the overlay subsurface and the compositor applies the tilt
+warp, blur, and rim light. The client no longer runs tilt animation
+loops for managed regions.
 
 `clear_regions` and the 64-entry cap from v3 carry over unchanged.
 Hints remain double-buffered and take effect on the next
@@ -325,7 +324,41 @@ stops at FX over declared regions.
 4. Consumers (rterm, rshell, rcode, rweb): no change until the
    adapter sends profiles; existing tag-based rendering continues.
 
-## 15. Resolved questions (from the earlier draft)
+## 16. Compositor-driven widget animation (decided)
+
+The compositor animates managed widgets on the overlay layer. This is
+the point of the design: a browser toolbar button drawn by the client
+on the overlay above a web view (e.g. Ladybird in rweb) gets its
+tilt, press physics, and rim light applied by rcomp, on top of the
+web content, without the client animating anything.
+
+**Mechanics.** GPUI renders the overlay subsurface with a second
+renderer; managed widgets are drawn flat (rest pose, no local tilt,
+no local rim/glow). The client declares each widget once as a
+managed region (§6, `region_id` + `profile_id` + `motion_id`) and
+sends intent events. rcomp integrates the motion profile's spring on
+its own clock, computes the warped quad, and warps that subrect of
+the overlay buffer in the scanout pass, applying backdrop blur and
+rim light in the same pass.
+
+**Prerequisites.** This requires zero-copy DMA-BUF import of the
+overlay surface in rcomp (rcomp #9 item 4). The current CPU readback
+path in PR #1's `subsurface.rs` is too slow for per-frame warping.
+Warping is overlay-only: base-layer content (web views, terminal
+grids, editors) is never resampled.
+
+**Input stays fixed.** Meniscus already guarantees a stable hit target
+while a face tilts (`pebble::attach_face` keeps the outer hit target
+fixed). The warp is purely visual; pointer hit testing uses the
+unwarped rect and events go to the client exactly as today. The
+compositor needs no input mapping for warped shapes.
+
+**Fallback.** On a server without v5, or with the split disabled,
+the client draws tilt and rim locally as it does today
+(`pebble::attach_face`, `SurfaceLight`). The profile carries a
+`compositor_owned` flag so the client knows which path is active.
+
+## 17. Resolved questions (from the earlier draft)
 
 - Profile lifetime: connection-global (§5.1).
 - Pressed-state shading: state-dependent opacity multiplier on the
