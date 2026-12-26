@@ -192,6 +192,13 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   avoid absolute checkout paths, read package versions from `Cargo.toml` in
   `flake.nix`, and use the project development shell with `--locked`. Do not
   activate a host configuration or change system services during verification.
+- Expose `overlays.default = final: _prev: { <name> = import ./default.nix { pkgs = final; }; };`
+  (or equivalent `callPackage`) in R-suite flakes so NixOS configs can consume
+  `pkgs.<name>` via `nixpkgs.overlays` without threading flake inputs through
+  `specialArgs`. Keep `packages.<system>.default` aligned with the same
+  package expression. Where a repository ships `nixosModules.default`, default
+  its `package` option to that same definition against `pkgs` so it works with
+  and without the overlay.
 
 ## GPUI fork
 
@@ -200,6 +207,16 @@ mirrors upstream `zed-industries/gpui`; fork-specific work lives on the
 `meniscus` branch, which is rebased onto upstream `main`. Pin consumers to a
 commit from `meniscus` and keep the same revision across workspace crates.
 R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
+
+## Consumer setup
+
+- Resolve `retblast/meniscus` directly from `main` (and read its matching
+  `gpui` revision from `meniscus/Cargo.lock`). Do not copy pins from a sibling
+  app such as `rterm` or `rshell`, which may lag behind `main`.
+- Reuse `meniscus_ui::tab::tab_folder_styled` with `TabStyle::from_tokens` for
+  River Slate tabs and paper sheets instead of drawing custom containers.
+- Check an app's own docs and `flake.nix` for stale toolkit references (for
+  example, outdated GTK4 notes) before selecting a UI stack.
 
 ## Versions and releases
 
