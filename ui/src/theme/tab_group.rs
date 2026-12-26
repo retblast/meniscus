@@ -16,11 +16,11 @@ use crate::icons::{self, IconName};
 use crate::theme::controls::{
     self, ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, projected_content,
 };
-use crate::theme::pebble;
 
 use super::Tokens;
 use super::tab::{
-    FOLDER_TAB_TILT, TabCloseHandler, TabSelectHandler, TabStyle, tab_item_styled_inner,
+    FOLDER_TAB_TILT, TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler,
+    TabStyle, tab_folder_styled, tab_item_styled_inner,
 };
 
 /// Geometry constants for the grouped tab strip.
@@ -98,32 +98,24 @@ impl GroupedTabLayout {
             };
         }
         let active = active.min(group_units.len() - 1);
-        let total_units: usize = group_units.iter().map(|units| (*units).max(1)).sum();
         let all_single = group_units.iter().all(|units| (*units).max(1) == 1);
         if all_single {
             let total = group_units.len();
             let room = viewport - metrics.gutter * 2. - metrics.shoulder;
-            let overflow = total as f32 * metrics.unit_width - metrics.gap > room;
-            let arrows = overflow && room >= 146.;
-            let available = room - if arrows { metrics.arrows_width } else { 0. };
-            let count = total
-                .min((((available + metrics.gap) / metrics.unit_width).floor() as usize).max(1));
+            let count =
+                total.min((((room + metrics.gap) / metrics.unit_width).floor() as usize).max(1));
             let start = (active + 1).saturating_sub(count);
-            let width = (((available + metrics.gap) / count as f32) - metrics.gap)
-                .clamp(64., metrics.max_width);
+            let width =
+                (((room + metrics.gap) / count as f32) - metrics.gap).clamp(64., metrics.max_width);
             return Self {
                 start,
                 count,
                 width,
-                arrows,
+                arrows: false,
             };
         }
         let room = viewport - 2. * metrics.gutter - metrics.shoulder - metrics.reveal_extension;
-        let arrows = group_units.len() > 1
-            && room >= 160.
-            && total_units as f32 * metrics.unit_width - metrics.gap > room;
-        let available = room - if arrows { metrics.arrows_width } else { 0. };
-        let limit = ((available + metrics.gap) / metrics.unit_width).floor() as usize;
+        let limit = ((room + metrics.gap) / metrics.unit_width).floor() as usize;
         let units = |index: usize| group_units[index].max(1);
         let mut used = units(active);
         let mut start = active;
@@ -138,12 +130,12 @@ impl GroupedTabLayout {
         }
         let count = end - start;
         let width =
-            ((available - metrics.gap * (count - 1) as f32) / used as f32).min(metrics.max_width);
+            ((room - metrics.gap * (count - 1) as f32) / used as f32).min(metrics.max_width);
         Self {
             start,
             count,
             width,
-            arrows,
+            arrows: false,
         }
     }
 
@@ -368,6 +360,9 @@ pub struct GroupedTabStrip {
     pub on_reorder: Option<GroupedReorderHandler>,
     pub on_cycle: Option<GroupedCycleHandler>,
     pub on_reveal_change: Option<GroupedNotifyHandler>,
+    /// Optional shared [`TabPress`] handle coupling the active group ear to a
+    /// [`super::tab::tab_panel`] below.
+    pub sheet_press: Option<TabPress>,
 }
 
 impl GroupedTabStrip {
@@ -391,6 +386,7 @@ impl GroupedTabStrip {
             on_reorder: None,
             on_cycle: None,
             on_reveal_change: None,
+            sheet_press: None,
         }
     }
 
@@ -437,6 +433,83 @@ impl GroupedTabStrip {
         self.on_reveal_change = Some(Rc::new(handler));
         self
     }
+
+    /// Couple the active group ear press pose to a paired [`super::tab::tab_panel`].
+    pub fn with_sheet_press(mut self, press: TabPress) -> Self {
+        self.sheet_press = Some(press);
+        self
+    }
+}
+
+/// Render a grouped tab strip fused to `panel_content` using the exact same
+/// [`tab_folder_styled`] pipeline as singular folder tabs: concave feet joining
+/// the active ear to the sheet, continuous border and single exterior shadow,
+/// coupled press tilt, and left/right edge-fade wheel/touchpad scrolling.
+pub fn grouped_tabs_folder(
+    strip: GroupedTabStrip,
+    panel_content: impl IntoElement,
+    on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    tokens: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let GroupedTabStrip {
+        id,
+        groups,
+        active_group,
+        active_pane,
+        style,
+        reveal,
+        trailing,
+        on_reveal_change,
+        ..
+    } = strip;
+    let entries = groups
+        .into_iter()
+        .map(|group| {
+            let group_id = group.id;
+            let panes: Vec<TabPane> = group
+                .panes
+                .into_iter()
+                .map(|pane| TabPane {
+                    id: pane.id,
+                    label: pane.label,
+                    icon: pane.icon,
+                    on_select: pane.on_select,
+                    on_close: pane.on_close,
+                    close_label: pane.close_label,
+                })
+                .collect();
+            let first_label = panes
+                .first()
+                .map(|pane| pane.label.clone())
+                .unwrap_or_else(|| group_id.clone());
+            TabFolderEntry {
+                id: group_id,
+                label: first_label,
+                content: div().into_any_element(),
+                on_select: Box::new(|_, _, _| {}),
+                on_close: group.on_close_group,
+                close_label: group.close_group_label,
+                panes,
+                active_pane,
+                reveal: Some(reveal.clone()),
+                on_reveal_change: on_reveal_change.clone(),
+            }
+        })
+        .collect();
+    tab_folder_styled(
+        id,
+        entries,
+        active_group,
+        trailing,
+        on_drag_start,
+        panel_content,
+        style,
+        tokens,
+        window,
+        cx,
+    )
 }
 
 struct GroupedTabDragPreview;
@@ -552,6 +625,7 @@ pub fn grouped_tabs(
         on_reorder,
         on_cycle,
         on_reveal_change,
+        sheet_press,
     } = strip;
     let reduced_motion = tokens.preferences().reduced_motion;
     let alt = window.modifiers().alt;
@@ -646,6 +720,7 @@ pub fn grouped_tabs(
         };
     }
 
+    let groups_len = groups.len();
     let mut group_elements = Vec::new();
     for (index, group) in groups.into_iter().enumerate() {
         if !layout.range().contains(&index) {
@@ -694,7 +769,14 @@ pub fn grouped_tabs(
             crate::theme::SurfaceTag::Frost
         };
         let group_pressure = Pressure::projective(tokens);
-        let group_press = Rc::new(Cell::new(PressVisual::default()));
+        let group_press = if selected_group {
+            sheet_press
+                .as_ref()
+                .map(|press| press.0.clone())
+                .unwrap_or_else(|| Rc::new(Cell::new(PressVisual::default())))
+        } else {
+            Rc::new(Cell::new(PressVisual::default()))
+        };
         let pose_progress = group_press.clone();
         let mut row = div()
             .id(ElementId::from(SharedString::from(format!(
@@ -985,40 +1067,64 @@ pub fn grouped_tabs(
         })
         .children(group_elements);
 
+    let has_overflow_left = layout.start > 0;
+    let has_overflow_right = layout.start + layout.count < groups_len;
+    let fade_color = gpui::Rgba {
+        a: crate::theme::materials::to_rgba(tokens.accent).a * 0.38,
+        ..crate::theme::materials::to_rgba(tokens.accent)
+    };
+    let tabs_shell = div()
+        .relative()
+        .flex()
+        .items_end()
+        .flex_none()
+        .overflow_hidden()
+        .h(px(metrics.height))
+        .when_some(on_cycle, |el, cycle| {
+            el.on_scroll(move |event, window, cx| {
+                let delta = event.delta.pixel_delta(px(16.));
+                let primary = if delta.x.abs() > delta.y.abs() {
+                    delta.x
+                } else {
+                    delta.y
+                };
+                if f32::from(primary) > 0. {
+                    cycle(true, window, cx);
+                } else if f32::from(primary) < 0. {
+                    cycle(false, window, cx);
+                }
+            })
+        })
+        .child(tabs)
+        .when(has_overflow_left, |el| {
+            el.child(div().absolute().left_0().top_0().bottom_0().w(px(28.)).bg(
+                gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(fade_color, 0.),
+                    gpui::linear_color_stop(gpui::transparent_black(), 1.),
+                ),
+            ))
+        })
+        .when(has_overflow_right, |el| {
+            el.child(div().absolute().right_0().top_0().bottom_0().w(px(28.)).bg(
+                gpui::linear_gradient(
+                    270.,
+                    gpui::linear_color_stop(fade_color, 0.),
+                    gpui::linear_color_stop(gpui::transparent_black(), 1.),
+                ),
+            ))
+        });
+
     let mut strip_row = div()
         .flex()
         .items_end()
         .relative()
         .h(px(metrics.height))
-        .child(tabs);
+        .child(tabs_shell);
     if let Some(trailing) = trailing {
         strip_row = strip_row
             .child(div().flex_1().min_w(px(0.)).h_full())
             .child(trailing);
-    }
-    if layout.arrows
-        && let Some(cycle) = on_cycle
-    {
-        let prev = cycle.clone();
-        strip_row = strip_row
-            .child(pebble::button(
-                format!("{id}-prev"),
-                "Previous tab",
-                div().child("‹"),
-                None,
-                true,
-                tokens,
-                move |_, window, cx| prev(true, window, cx),
-            ))
-            .child(pebble::button(
-                format!("{id}-next"),
-                "Next tab",
-                div().child("›"),
-                None,
-                true,
-                tokens,
-                move |_, window, cx| cycle(false, window, cx),
-            ));
     }
     strip_row
 }
