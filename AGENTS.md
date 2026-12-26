@@ -252,6 +252,12 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
 
 ## Project — Meniscus
 
+> **Consumer apps:** Before writing GPUI UI code in any R-suite app, load
+> [agents/consumer-ui.md](agents/consumer-ui.md) for copy-pasteable signatures,
+> banned raw-`div()` shortcuts, and field-name traps. Keep `agents/consumer-ui.md`
+> updated in the same PR whenever a consumer-facing primitive, signature, token
+> field, `IconName` variant, or HTML mock kit class changes.
+
 ### Meniscus component contracts
 
 Read these before changing controls or porting a consumer. Each contract exists

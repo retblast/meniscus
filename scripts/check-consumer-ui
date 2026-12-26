@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Check an R-suite consumer app for common Meniscus UI shortcuts.
+set -euo pipefail
+
+repo=.
+strict=0
+
+usage() {
+    cat <<'EOF'
+Usage: check-consumer-ui [--repo <target-repo>] [--strict]
+
+Scans <target-repo>/src/**/*.rs for common patterns that bypass Meniscus UI
+primitives:
+- raw clickable divs (.cursor_pointer() outside Meniscus controls)
+- flat frost fills (.bg(frost_bg) / .bg(frost)) instead of panel::frost_panel
+- deprecated tab helpers (tab_item / tab_panel)
+- raw bundled icon SVG paths ("icons/...") instead of icons::IconName
+
+Lines carrying a `meniscus-allow:` comment are skipped.
+EOF
+}
+
+while (($# > 0)); do
+    case $1 in
+        --repo)
+            [[ $# -ge 2 ]] || { echo "Missing value for --repo" >&2; exit 2; }
+            repo=$2
+            shift 2
+            ;;
+        --strict)
+            strict=1
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+src_dir="$repo/src"
+if [[ ! -d $src_dir ]]; then
+    echo "ERROR: missing $src_dir." >&2
+    exit 1
+fi
+
+findings=0
+
+check_pattern() {
+    local label=$1 hint=$2 pattern=$3
+    local matches
+    matches=$(grep -rnE --include='*.rs' -- "$pattern" "$src_dir" \
+        | grep -v 'meniscus-allow:' || true)
+    if [[ -n $matches ]]; then
+        echo "[$label] $hint"
+        printf '%s\n' "$matches"
+        echo
+        findings=$((findings + $(printf '%s\n' "$matches" | wc -l)))
+    fi
+}
+
+check_pattern \
+    "raw-clickable-div" \
+    "Use button::icon_button, button::button, row::Row, or tab::grouped_tabs instead of raw cursor_pointer()." \
+    '\.cursor_pointer\('
+
+check_pattern \
+    "flat-frost-bg" \
+    "Use panel::frost_panel, panel::pressable_frost_panel, or materials::bar_background instead of flat .bg(frost...)." \
+    '\.bg\(frost(_bg)?\)'
+
+check_pattern \
+    "deprecated-tab" \
+    "Use tab::grouped_tabs or tab::tab_folder_styled instead of deprecated tab_item / tab_panel." \
+    '\b(tab_item|tab_panel)\('
+
+check_pattern \
+    "raw-icon-path" \
+    "Use meniscus_ui::icons::IconName instead of raw icon SVG paths." \
+    '"icons/[^"]+\.svg"'
+
+if ((findings == 0)); then
+    echo "Consumer UI check OK for $repo (0 findings)."
+    exit 0
+fi
+
+echo "Found $findings potential Meniscus UI shortcut(s) in $repo."
+if ((strict)); then
+    exit 1
+fi
+exit 0
