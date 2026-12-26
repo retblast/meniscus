@@ -275,6 +275,8 @@ impl TabPress {
 /// Callback invoked when a tab's optional close button is activated.
 pub type TabCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+pub(super) type SharedCloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
 /// Callback invoked when a tab ear is activated.
 pub type TabSelectHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -283,9 +285,73 @@ pub struct TabPane {
     pub id: SharedString,
     pub label: SharedString,
     pub icon: Option<crate::icons::IconName>,
+    /// Optional custom leading element (for example a live favicon) rendered
+    /// instead of `icon` when set.
+    pub leading: Option<AnyElement>,
+    /// Optional per-pane status element (for example a loading dot or spinner)
+    /// rendered alongside `leading` / `icon`.
+    pub status: Option<AnyElement>,
+    /// Optional trailing accessory (for example a mute toggle) with an
+    /// isolated hit target so clicking it never activates, closes, or drags
+    /// the pane.
+    pub accessory: Option<AnyElement>,
+    /// When `true` and `on_close` is `Some`, middle-clicking the pane invokes
+    /// `on_close` without selecting it first.
+    pub middle_click_close: bool,
     pub on_select: TabSelectHandler,
     pub on_close: Option<TabCloseHandler>,
     pub close_label: SharedString,
+}
+
+impl TabPane {
+    /// Create a pane button with the given `id`, `label`, and selection handler.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on_select: TabSelectHandler,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            leading: None,
+            status: None,
+            accessory: None,
+            middle_click_close: false,
+            on_select,
+            on_close: None,
+            close_label: SharedString::default(),
+        }
+    }
+}
+
+pub(super) fn is_middle_click(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Mouse(mouse) if mouse.down.button == MouseButton::Middle)
+}
+
+/// Wrap a per-pane trailing accessory so pressing or clicking it stays isolated
+/// from pane selection, closing, and drag reorder.
+pub(super) fn isolate_pane_accessory(id: SharedString, accessory: AnyElement) -> AnyElement {
+    block_panel_press(
+        div()
+            .id(ElementId::from(id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = true;
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = true;
+                cx.stop_propagation();
+            })
+            .on_click(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(accessory),
+    )
+    .into_any_element()
 }
 
 /// One tab entry passed to [`tab_folder`].
@@ -982,16 +1048,21 @@ pub fn tab_folder_styled(
             let pane_id = pane.id.clone();
             let close_id = SharedString::from(format!("{}-{}-close", entry_id, pane_id));
             let has_close = pane.on_close.is_some();
+            let has_leading = pane.leading.is_some() || pane.icon.is_some();
+            let has_status = pane.status.is_some();
+            let has_accessory = pane.accessory.is_some();
             let text_width = crate::theme::tab_group::pane_text_width(
                 pane.label.as_ref(),
                 pane_selected,
                 cx,
                 window,
             );
-            let base_label_width = crate::theme::tab_group::pane_label_width(
+            let base_label_width = crate::theme::tab_group::pane_label_width_with_slots(
                 style.pane_width,
                 &style,
-                pane.icon.is_some(),
+                has_leading,
+                has_status,
+                has_accessory,
                 has_close,
             );
             let needed = (text_width - base_label_width).clamp(0., TAB_REVEAL_EXTENSION);
@@ -1003,10 +1074,12 @@ pub fn tab_folder_styled(
                 0.
             };
             let pane_width = style.pane_width + pane_extra;
-            let label_width = crate::theme::tab_group::pane_label_width(
+            let label_width = crate::theme::tab_group::pane_label_width_with_slots(
                 pane_width,
                 &style,
-                pane.icon.is_some(),
+                has_leading,
+                has_status,
+                has_accessory,
                 has_close,
             );
             let raw_overflow = text_width - label_width;
@@ -1040,10 +1113,15 @@ pub fn tab_folder_styled(
                 .overflow_hidden()
                 .items_center()
                 .gap(px(5.));
-            if let Some(icon) = pane.icon {
+            if let Some(leading) = pane.leading {
+                pane_content = pane_content.child(div().flex_none().child(leading));
+            } else if let Some(icon) = pane.icon {
                 let ink = if selected { selected_ink } else { inactive_ink };
                 pane_content =
                     pane_content.child(div().flex_none().child(crate::icons::icon(icon, ink)));
+            }
+            if let Some(status) = pane.status {
+                pane_content = pane_content.child(div().flex_none().child(status));
             }
             let label_content: AnyElement = if scrolling {
                 let offset = next_title_scroll_offset(window, hover_started, overflow);
@@ -1066,6 +1144,13 @@ pub fn tab_folder_styled(
                 tab_label(pane.label.clone()).into_any_element()
             };
             pane_content = pane_content.child(label_content);
+            if let Some(accessory) = pane.accessory {
+                let accessory_id =
+                    SharedString::from(format!("{}-{}-accessory", entry_id, pane_id));
+                pane_content = pane_content.child(isolate_pane_accessory(accessory_id, accessory));
+            }
+            let close_rc: Option<SharedCloseHandler> = pane.on_close.map(Rc::from);
+            let middle_close = pane.middle_click_close.then(|| close_rc.clone()).flatten();
             let mut pane_button = div()
                 .id(ElementId::from(SharedString::from(format!(
                     "{}-{}",
@@ -1109,6 +1194,19 @@ pub fn tab_folder_styled(
                 .capture_any_mouse_down(|_, _, cx| {
                     cx.default_global::<ButtonLightFocus>().control_down = false;
                 })
+                .when_some(middle_close, |button, on_close| {
+                    button
+                        .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                            cx.default_global::<ButtonLightFocus>().control_down = true;
+                            cx.stop_propagation();
+                        })
+                        .on_aux_click(move |event, window, cx| {
+                            if is_middle_click(event) {
+                                cx.stop_propagation();
+                                on_close(event, window, cx);
+                            }
+                        })
+                })
                 .on_click(pane.on_select)
                 .child(tab_face_layer(
                     ear_radius,
@@ -1122,8 +1220,11 @@ pub fn tab_folder_styled(
             if pane_selected {
                 pane_button = pane_button.child(hover_probe(active_ear_hover.clone()));
             }
-            if let Some(on_close) = pane.on_close {
-                pane_button = pane_button.child(build_close(on_close, close_id, pane.close_label));
+            if let Some(on_close) = close_rc {
+                let close_handler: TabCloseHandler =
+                    Box::new(move |event, window, cx| on_close(event, window, cx));
+                pane_button =
+                    pane_button.child(build_close(close_handler, close_id, pane.close_label));
             }
             if let Some(reveal) = reveal.clone() {
                 let notify = on_reveal_change.clone();
@@ -2581,6 +2682,10 @@ mod tests {
                             id: "zsh".into(),
                             label: "Terminal".into(),
                             icon: None,
+                            leading: None,
+                            status: None,
+                            accessory: None,
+                            middle_click_close: false,
                             on_select: Box::new(|_, _, _| {}),
                             on_close: Some(Box::new(|_, _, _| {})),
                             close_label: "Close Terminal".into(),
@@ -2589,6 +2694,10 @@ mod tests {
                             id: "build".into(),
                             label: "Build output".into(),
                             icon: None,
+                            leading: None,
+                            status: None,
+                            accessory: None,
+                            middle_click_close: false,
                             on_select: Box::new(|_, _, _| {}),
                             on_close: Some(Box::new(|_, _, _| {})),
                             close_label: "Close Build".into(),
