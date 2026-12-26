@@ -221,7 +221,8 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
   contracts, or visible control behavior — not internal refactors or docs-only
   edits), sync the single rolling `Sync meniscus pin` issue in each affected
   repo by triggering `.github/workflows/notify-consumers.yml` (which discovers
-  every repo where the consumer-sync GitHub App is installed, across accounts)
+  repos tagged with the `meniscus-consumer` topic where the consumer-sync
+  GitHub App is installed, across accounts)
   or running `scripts/notify-consumers` locally against `agents/consumers.txt`.
   Update the existing open issue instead of opening duplicates.
 

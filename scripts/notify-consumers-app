@@ -7,6 +7,7 @@ target_sha=""
 summary=""
 dry_run=false
 self_repo=${GITHUB_REPOSITORY:-retblast/meniscus}
+consumer_topic=${CONSUMER_SYNC_TOPIC:-meniscus-consumer}
 
 usage() {
 	cat <<'EOF'
@@ -138,9 +139,9 @@ while IFS= read -r install_id; do
 		)
 		count=$(jq -r '.repositories | length' <<<"$page_json")
 		((count > 0)) || break
-		jq -r --arg self "$self_repo" '
+		jq -r --arg self "$self_repo" --arg topic "$consumer_topic" '
 			.repositories[]
-			| select(.archived == false and .disabled == false and .has_issues == true and .full_name != $self)
+			| select(.archived == false and .disabled == false and .has_issues == true and .full_name != $self and ((.topics // []) | index($topic) != null))
 			| .full_name
 		' <<<"$page_json" >>"$repos_file"
 		((count == 100)) || break
