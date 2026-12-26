@@ -217,6 +217,12 @@ R-suite repositories inherit this guide from `../meniscus/AGENTS.md`.
   River Slate tabs and paper sheets instead of drawing custom containers.
 - Check an app's own docs and `flake.nix` for stale toolkit references (for
   example, outdated GTK4 notes) before selecting a UI stack.
+- When a consumer-facing change lands on `main` (public API, tokens, shared
+  contracts, or visible control behavior — not internal refactors or docs-only
+  edits), sync the single rolling `Sync meniscus pin` issue in each affected
+  repo listed in `agents/consumers.txt` using `scripts/notify-consumers` (or
+  trigger `.github/workflows/notify-consumers.yml`). Update the existing open
+  issue instead of opening duplicates.
 
 ## Versions and releases
 
