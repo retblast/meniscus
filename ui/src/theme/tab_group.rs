@@ -19,8 +19,8 @@ use crate::theme::controls::{
 
 use super::Tokens;
 use super::tab::{
-    FOLDER_TAB_TILT, TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler,
-    TabStyle, tab_folder_styled, tab_item_styled_inner,
+    TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler, TabStyle,
+    tab_folder_styled, tab_item_styled_inner,
 };
 
 /// Geometry constants for the grouped tab strip.
@@ -576,6 +576,8 @@ fn dynamic_title_extra(text_width: f32, base_label_width: f32, ratio: f32, headr
     (needed * ratio.clamp(0., 1.)).min(headroom.max(0.))
 }
 
+const GROUPED_TAB_TILT: f32 = 1.0;
+
 fn grouped_tab_projection(
     pose: Rc<Cell<PressVisual>>,
     tokens: &Tokens,
@@ -584,11 +586,11 @@ fn grouped_tab_projection(
     if prefs.reduced_motion || prefs.high_contrast {
         return None;
     }
-    let depth = tokens.controls.lighting.panel_press_offset;
+    let depth = tokens.controls.lighting.press_offset;
     Some(ProjectedPressure {
         pose: Box::new(move || pose.get()),
         depth,
-        tilt: FOLDER_TAB_TILT,
+        tilt: GROUPED_TAB_TILT,
         padding: px(depth + 2.),
         face: None,
         tab_ear: true,
@@ -811,7 +813,7 @@ pub fn grouped_tabs(
                 cx.default_global::<ButtonLightFocus>().control_down = false;
             });
         row = group_pressure
-            .track_where(row, false, |_, _, cx| {
+            .track_where(row, true, |_, _, cx| {
                 !cx.default_global::<ButtonLightFocus>().control_down
             })
             .child(group_pressure.shade(style.ear_radius, tokens, Some(group_press), None));
@@ -1251,11 +1253,8 @@ mod tests {
         assert!(projection.is_some());
         if let Some(projection) = projection {
             assert!(projection.tab_ear);
-            assert_eq!(projection.tilt, FOLDER_TAB_TILT);
-            assert_eq!(
-                projection.depth,
-                normal.controls.lighting.panel_press_offset
-            );
+            assert_eq!(projection.tilt, GROUPED_TAB_TILT);
+            assert_eq!(projection.depth, normal.controls.lighting.press_offset);
             assert_eq!((projection.pose)().amount, 0.5);
         }
 

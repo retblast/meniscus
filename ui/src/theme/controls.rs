@@ -1477,12 +1477,11 @@ impl Pressure {
         let ease = self.ease;
         let projective = !self.recess_in_paint;
         control.on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if is_control {
+            let accepted = accepts(event.position, window, cx);
+            if accepted && is_control {
                 cx.default_global::<ButtonLightFocus>().control_down = true;
             }
-            if accepts(event.position, window, cx)
-                && let Some(state) = link.borrow().as_ref()
-            {
+            if accepted && let Some(state) = link.borrow().as_ref() {
                 let now = Instant::now();
                 let light = cx.default_global::<ButtonLightFocus>();
                 light.projective = projective;
