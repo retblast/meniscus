@@ -29,9 +29,16 @@ components on the first pass instead of hand-rolling raw `div()`s.
   or a persistent boolean toggle. Use `controls::segmented` for exclusive
   choices and `toggle::row` / `controls::switch` for boolean settings.
 - **Never** invent a custom `div()` escape hatch the first time a signature or
-  icon is missing. If a control or `IconName` variant is missing, keep the gap
-  explicit and file an issue on `retblast/meniscus` rather than breaking the
-  unified material invariant across the file.
+  icon is missing. If a control, API, or `IconName` variant is missing, keep
+  the gap explicit and file an issue in the owning repository (`retblast/meniscus`,
+  `retblast/gpui`, etc.) rather than silently breaking the unified material
+  invariant.
+- **Round and fit tab content.** Embedded content inside a tab sheet (terminal
+  grids, web views, editors) must fit inside the tab content area with rounded
+  corners matching `TabStyle::panel_radius` (or the inner sheet radius) and
+  `.overflow_hidden()` clipping so sharp corners never bleed past the folder
+  sheet. If a renderer/surface cannot clip it directly, report the limitation
+  upstream in `retblast/gpui` or `retblast/meniscus`.
 
 ## 2. Common field-name traps
 

@@ -56,6 +56,12 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   replacement from a previous session.
 - Separate investigation from implementation. Change only the requested
   repositories. Keep reference applications read-only unless explicitly in scope.
+- **Report limitations upstream:** Whenever you hit a limitation, missing API,
+  missing control/icon, or defect in an owning dependency or framework
+  repository (for example `retblast/gpui`, `retblast/meniscus`, or `rcomp`),
+  file an issue in that corresponding repository with exact revision, minimal
+  reproduction, observed vs expected behavior, and any temporary workaround.
+  Do not silently work around the gap without reporting it.
 
 ## Parallel work, handoff, and PR review
 
@@ -360,6 +366,14 @@ because a workaround previously lived in `rshell` or `rterm`.
   tabs, responsive overflow, drag reorder, Alt-hover reveal and title
   scrolling; applications supply generic labels/icons/callbacks. Legacy
   `tab_item`/`tab_panel` are deprecated.
+- **Tab content rounding and fit:** Content placed inside a tab panel (such as
+  terminal grids, web views, editors, or embedded surfaces) must fit inside the
+  tab content area with rounded corners matching `TabStyle::panel_radius` (or
+  the container's resolved inner radius) and overflow clipping enabled so sharp
+  corners never poke past the folder sheet. When an embedded native/offscreen
+  surface cannot be clipped by GPUI directly, apply matching rounded clipping
+  at the surface or compositor layer and report any framework limitation
+  upstream.
 - **Blur capability and opaque fallback:** Report
   `tokens.set_compositor_blur(BlurCapability::Supported)` only after confirming
   the compositor blurs the window. Unknown, unsupported,
