@@ -179,6 +179,19 @@ persist until the next intent or surface destroy. A resize or move is
 handled by the client re-sending the quad on the next commit; the
 server does not infer geometry.
 
+**Managed regions (identity).** Each region carries a stable,
+client-chosen `region_id` that persists across commits for the life of
+the widget. This is what lets the compositor own per-region state:
+spring velocity, light anchor, backdrop cache key, and intent history.
+Without an id, every commit would reset physics. The compositor never
+owns content pixels for a managed region: it samples only the
+backdrop below the region's layer (the base surface when the region
+sits on an overlay subsurface, per the Wayland parent chain) and
+composites its effect above the client's own tint and content. The
+client remains responsible for content, hit testing, and input
+regions; the compositor remains responsible for blur, refraction,
+rim light, and shadows on the region's shape.
+
 ## 7. Engine requirements (rcomp side)
 
 1. **One pyramid per output.** Kawase `start`/`down`/`up` passes are
@@ -273,7 +286,7 @@ call is a no-op and the static tint/rim path stays visible.
   every change; graphical checks are manual-but-required per PR, as
   with PR #1.
 
-## 12. Performance (decided: iterative, quality-preserving)
+## 13. Performance (decided: iterative, quality-preserving)
 
 No optimization may reduce blur quality, stacking accuracy, or light
 response. Work proceeds as measured iterations against #9: per-region
@@ -283,7 +296,23 @@ its measurement (frame time, pyramid memory, readback pixel diffs)
 in the PR description. Quality gates: pixel-identical output for
 unchanged scenes before and after each optimization.
 
-## 13. Migration
+## 12. Cost model (why centralize, and when it actually wins)
+
+Centralizing FX does not eliminate client rendering: the client still
+paints content and one tint per layer in its existing wgpu pass.
+What moves to the compositor is the expensive part — Kawase pyramids,
+SDF refraction, rim light, and shadows — which the compositor can
+cache by footprint and profile hash and skip on undamaged frames.
+Today (rcomp #9) the compositor re-blurs everything every frame, so
+centralization alone is a loss; the win comes only from the caching
+and damage work in §7. The client-side saving is real but narrower:
+no per-frame animation loops for glow/tilt (intent events instead),
+and no local blur passes. If a future version wants the compositor to
+drive content transforms, that is a different protocol (the
+compositor would need layout and input ownership); v5 deliberately
+stops at FX over declared regions.
+
+## 14. Migration
 
 1. Meniscus: add profile types (`FxProfile`, `MotionProfile`,
    `LightProfile`, `ShadowProfile`) derived from existing tokens;
@@ -296,7 +325,7 @@ unchanged scenes before and after each optimization.
 4. Consumers (rterm, rshell, rcode, rweb): no change until the
    adapter sends profiles; existing tag-based rendering continues.
 
-## 14. Resolved questions (from the earlier draft)
+## 15. Resolved questions (from the earlier draft)
 
 - Profile lifetime: connection-global (§5.1).
 - Pressed-state shading: state-dependent opacity multiplier on the
