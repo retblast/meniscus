@@ -1,7 +1,7 @@
 //! Reusable command palette and quick-switcher overlay.
 //!
-//! [`CommandPalette`] composes existing Meniscus primitives ([`frost_panel`],
-//! [`controls::field`], [`text_input::Input`], and [`row::Row`]) into a
+//! [`CommandPalette`] composes existing Meniscus primitives (`frost_panel`,
+//! [`controls::field`], `text_input::Input`, and `row::Row`) into a
 //! keyboard-driven floating switcher. Applications supply items, optional
 //! filtering, and handle [`PaletteEvent::Select`] / [`PaletteEvent::Dismiss`]
 //! (or the convenience callbacks).

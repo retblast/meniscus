@@ -3,24 +3,26 @@ use meniscus_ui::app::{AppConfig, AppContext, AppHost, MeniscusApp, run_app};
 
 struct TemplateApp;
 
-impl Default for TemplateApp {
-	fn default() -> Self {
+impl MeniscusApp for TemplateApp {
+	fn config() -> AppConfig {
+		AppConfig::default()
+			.with_app_id("rsuite-app-template")
+			.with_title("R-suite App")
+	}
+
+	fn init(
+		_ctx: &mut AppContext,
+		_window: &mut Window,
+		_cx: &mut Context<AppHost<Self>>,
+	) -> Self {
 		Self
 	}
-}
-
-impl MeniscusApp for TemplateApp {
-	fn config(&self) -> AppConfig {
-		AppConfig::new("rsuite-app-template", "R-suite App")
-	}
-
-	fn init(&mut self, _host: &mut AppHost, _cx: &mut Context<Self>) {}
 
 	fn render_content(
 		&mut self,
-		_app: &AppContext,
+		_ctx: &mut AppContext,
 		_window: &mut Window,
-		_cx: &mut Context<Self>,
+		_cx: &mut Context<AppHost<Self>>,
 	) -> AnyElement {
 		div()
 			.flex()
@@ -34,5 +36,5 @@ impl MeniscusApp for TemplateApp {
 }
 
 fn main() {
-	run_app(TemplateApp::default);
+	run_app::<TemplateApp>();
 }

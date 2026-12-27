@@ -147,7 +147,11 @@ impl AppContext {
     }
 
     /// Advance the [`SmoothResize`] tracker toward `bounds` and return the newly settled size, if any.
-    pub fn update_resize(&mut self, bounds: gpui::Bounds<Pixels>, now: Instant) -> Option<Size<Pixels>> {
+    pub fn update_resize(
+        &mut self,
+        bounds: gpui::Bounds<Pixels>,
+        now: Instant,
+    ) -> Option<Size<Pixels>> {
         self.resize
             .resize_to(bounds, now, self.preferences.reduced_motion);
         self.resize.tick(now);
@@ -311,7 +315,7 @@ pub fn open_window<A: MeniscusApp>(
     }
     cx.open_window(options, move |window, cx| {
         window.set_window_title(&config.title);
-        cx.new(|cx| AppHost::new(Preferences::default(), BlurCapability::Supported, window, cx))
+        cx.new(|cx| AppHost::new(Preferences::default(), BlurCapability::Unknown, window, cx))
     })
 }
 
@@ -383,7 +387,10 @@ mod tests {
 
         ctx.set_blur_capability(BlurCapability::Unsupported);
         assert!(ctx.is_opaque());
-        assert_eq!(ctx.preferences().compositor_blur, BlurCapability::Unsupported);
+        assert_eq!(
+            ctx.preferences().compositor_blur,
+            BlurCapability::Unsupported
+        );
 
         ctx.set_blur_capability(BlurCapability::Supported);
         assert!(!ctx.is_opaque());
@@ -404,11 +411,17 @@ mod tests {
 
         let now = Instant::now();
         let bounds = gpui::Bounds::new(Point::new(px(0.), px(0.)), size(px(800.), px(600.)));
-        assert_eq!(ctx.update_resize(bounds, now), Some(size(px(800.), px(600.))));
+        assert_eq!(
+            ctx.update_resize(bounds, now),
+            Some(size(px(800.), px(600.)))
+        );
         // Repeated same size does not re-emit settled.
         assert_eq!(ctx.update_resize(bounds, now), None);
 
         let next = gpui::Bounds::new(Point::new(px(0.), px(0.)), size(px(1024.), px(768.)));
-        assert_eq!(ctx.update_resize(next, now), Some(size(px(1024.), px(768.))));
+        assert_eq!(
+            ctx.update_resize(next, now),
+            Some(size(px(1024.), px(768.)))
+        );
     }
 }

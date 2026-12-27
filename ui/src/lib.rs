@@ -17,6 +17,6 @@ pub mod tooltip;
 pub mod widget;
 pub use meniscus_core as core;
 pub use theme::{
-	button, compositor, controls, materials, optics, panel, pebble, smooth_resize, tab, tab_group,
+    button, compositor, controls, materials, optics, panel, pebble, smooth_resize, tab, tab_group,
 };
 pub use widget::Widget;

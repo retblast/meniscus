@@ -1594,6 +1594,7 @@ fn ear_shape(
     }
 }
 
+#[cfg(test)]
 fn ear_hover_polygon(
     panel: Bounds<Pixels>,
     ear: Bounds<Pixels>,
