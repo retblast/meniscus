@@ -2587,6 +2587,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_tab_style_flat_selected_face_default_and_builder() {
+        assert!(!TabStyle::default().flat_selected_face);
+        assert!(!TabStyle::from_tokens(&Tokens::default()).flat_selected_face);
+        assert!(
+            TabStyle::default()
+                .with_flat_selected_face(true)
+                .flat_selected_face
+        );
+        assert!(
+            !TabStyle::default()
+                .with_flat_selected_face(true)
+                .with_flat_selected_face(false)
+                .flat_selected_face
+        );
+    }
+
+    #[test]
     fn test_tab_style_from_tokens_and_dark_terminal_customization() {
         let tokens = Tokens::default();
         let default_style = TabStyle::from_tokens(&tokens);

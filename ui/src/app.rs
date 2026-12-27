@@ -414,6 +414,32 @@ mod tests {
         assert!(!custom.open_toplevel);
     }
 
+    #[test]
+    fn test_app_config_with_cgroup_slice() {
+        assert!(AppConfig::default().cgroup_slice.is_none());
+        let config = AppConfig::default().with_cgroup_slice("apps.slice");
+        assert_eq!(config.cgroup_slice.as_deref(), Some("apps.slice"));
+        assert_eq!(config.title, "Meniscus App");
+    }
+
+    #[test]
+    fn test_window_spec_new_and_with_cgroup_slice() {
+        let spec = WindowSpec::new("Editor");
+        assert_eq!(spec.title, "Editor");
+        assert!(spec.cgroup_slice.is_none());
+
+        let spec = spec.with_cgroup_slice("apps.slice");
+        assert_eq!(spec.title, "Editor");
+        assert_eq!(spec.cgroup_slice.as_deref(), Some("apps.slice"));
+        assert_eq!(
+            spec,
+            WindowSpec {
+                title: "Editor".into(),
+                cgroup_slice: Some("apps.slice".into()),
+            }
+        );
+    }
+
     #[gpui::test]
     fn test_app_context_opaque_and_blur_resolution(cx: &mut gpui::TestAppContext) {
         let focus = cx.update(|cx| cx.focus_handle());

@@ -216,9 +216,8 @@ impl MaterialsV5Buffer {
 mod tests {
     use super::*;
 
-    #[test]
-    fn hash_deterministic() {
-        let p = MaterialProfile {
+    fn sample_material_profile() -> MaterialProfile {
+        MaterialProfile {
             kind: MaterialKind::Glass,
             refraction_px: 18.0,
             chromatic_fringe: 0.28,
@@ -236,43 +235,141 @@ mod tests {
             blur_levels: BlurLevels::Half,
             prefs: ProfilePrefs(0),
             compositor_owned: true,
-        };
-        assert_eq!(p.content_hash(), p.content_hash());
+        }
+    }
+
+    fn sample_motion_profile() -> MotionProfile {
+        MotionProfile {
+            duration_ms: 90,
+            curve: MotionCurve::Overshoot(1.2),
+            reduced_motion: false,
+        }
+    }
+
+    fn sample_shadow_profile() -> ShadowProfile {
+        ShadowProfile {
+            blur: 12.0,
+            offset_x: 0.0,
+            offset_y: 4.0,
+            opacity: 0.3,
+        }
     }
 
     #[test]
-    fn emitter_dedups() {
+    fn test_material_profile_content_hash_deterministic() {
+        let profile = sample_material_profile();
+        assert_eq!(
+            profile.content_hash(),
+            sample_material_profile().content_hash()
+        );
+        assert_eq!(profile.content_hash(), profile.content_hash());
+    }
+
+    #[test]
+    fn test_material_profile_content_hash_changed_field_differs() {
+        let base = sample_material_profile();
+        let mut changed = sample_material_profile();
+        changed.absorption = 0.25;
+        assert_ne!(base.content_hash(), changed.content_hash());
+        let mut changed_kind = sample_material_profile();
+        changed_kind.kind = MaterialKind::Frost;
+        assert_ne!(base.content_hash(), changed_kind.content_hash());
+    }
+
+    #[test]
+    fn test_motion_and_shadow_content_hash_deterministic_and_sensitive() {
+        let motion = sample_motion_profile();
+        assert_eq!(
+            motion.content_hash(),
+            sample_motion_profile().content_hash()
+        );
+        let mut changed_motion = motion.clone();
+        changed_motion.duration_ms = 120;
+        assert_ne!(motion.content_hash(), changed_motion.content_hash());
+
+        let shadow = sample_shadow_profile();
+        assert_eq!(
+            shadow.content_hash(),
+            sample_shadow_profile().content_hash()
+        );
+        let mut changed_shadow = shadow.clone();
+        changed_shadow.opacity = 0.4;
+        assert_ne!(shadow.content_hash(), changed_shadow.content_hash());
+    }
+
+    #[test]
+    fn test_emitter_dedupes_already_registered_profile_hash() {
         let mut buf = MaterialsV5Buffer::new();
-        let p = MaterialProfile {
-            kind: MaterialKind::Glass,
-            refraction_px: 18.0,
-            chromatic_fringe: 0.28,
-            absorption: 0.1,
-            press_shade: 0.2,
-            rest_x: 0.15,
-            rest_y: 0.0,
-            rim_reach: 125.0,
-            halo_radius: 85.0,
-            halo_opacity: 0.1,
-            rim_opacity: 0.5,
-            nested_rim_opacity: 0.3,
-            move_duration_ms: 90,
-            rest_duration_ms: 600,
-            blur_levels: BlurLevels::Half,
-            prefs: ProfilePrefs(0),
-            compositor_owned: true,
-        };
-        let h = p.content_hash();
+        let profile = sample_material_profile();
+        let hash = profile.content_hash();
         buf.queue(MaterialsV5Command::SetProfile {
             id: 1,
-            profile: p.clone(),
-            hash: h,
+            profile: profile.clone(),
+            hash,
         });
+        // Same hash under a different id is still already registered.
         buf.queue(MaterialsV5Command::SetProfile {
-            id: 1,
-            profile: p,
-            hash: h,
+            id: 2,
+            profile,
+            hash,
         });
         assert_eq!(buf.len(), 1);
+        assert_eq!(buf.drain().len(), 1);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn test_emitter_dedupes_across_profile_kinds_and_queues_distinct_hashes() {
+        let mut buf = MaterialsV5Buffer::new();
+        let motion = sample_motion_profile();
+        let hash = motion.content_hash();
+        buf.queue(MaterialsV5Command::SetMotionProfile {
+            id: 1,
+            profile: motion.clone(),
+            hash,
+        });
+        buf.queue(MaterialsV5Command::SetMotionProfile {
+            id: 1,
+            profile: motion,
+            hash,
+        });
+        buf.queue(MaterialsV5Command::SetShadowProfile {
+            id: 1,
+            profile: sample_shadow_profile(),
+            hash,
+        });
+        assert_eq!(buf.len(), 1);
+        buf.queue(MaterialsV5Command::SetShadowProfile {
+            id: 1,
+            profile: sample_shadow_profile(),
+            hash: sample_shadow_profile().content_hash(),
+        });
+        assert_eq!(buf.len(), 2);
+    }
+
+    #[test]
+    fn test_emitter_queues_distinct_hashes_and_non_profile_commands() {
+        let mut buf = MaterialsV5Buffer::new();
+        buf.queue(MaterialsV5Command::SetProfile {
+            id: 1,
+            profile: sample_material_profile(),
+            hash: 0x1111_1111,
+        });
+        buf.queue(MaterialsV5Command::SetProfile {
+            id: 2,
+            profile: sample_material_profile(),
+            hash: 0x2222_2222,
+        });
+        let region = ManagedRegion {
+            region_id: 1,
+            quad: [0.0; 8],
+            radius: 8.0,
+            profile_id: 1,
+            motion_id: 1,
+            shadow_id: None,
+        };
+        buf.queue(MaterialsV5Command::AddManagedRegion(region.clone()));
+        buf.queue(MaterialsV5Command::AddManagedRegion(region));
+        assert_eq!(buf.len(), 4);
     }
 }
