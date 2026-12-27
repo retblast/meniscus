@@ -261,6 +261,23 @@ as a compatibility alias for the compact chip radius.
   layout and hit targets unchanged. Idle frames are not requested; marquee and
   reveal frames only run while active.
 
+#### Tab content and stone gradient
+
+Choose the tab fill strategy based on whether the content paints on the stone
+sheet or replaces it with an opaque surface:
+
+- **Paint-on-stone content** (native UI, editors, translucent terminal grids):
+  paint the stone gradient and hover accent across the unified tab ear and sheet
+  polygon together so there is no seam between ear and panel.
+- **Opaque / embedded content** (web views such as `rweb`, video, offscreen
+  surfaces): fit the full content inside the tab sheet with rounded corners
+  matching `TabStyle::panel_radius` and overflow clipping enabled. Do not let
+  sharp corners poke past the folder sheet.
+- **Smart ear blend for embedded content:** optionally paint the stone gradient
+  top-to-bottom on the tab ears only and blend the ear's bottom edge into the
+  embedded content's top surface color. Scrolled content then reads as
+  continuous with the tab chrome.
+
 ### Sea-glass rows and switchers
 - `controls::segmented` renders a vector of pebble buttons inside one tinted
   track with rounded pill ends. Each choice uses the shared pebble face,

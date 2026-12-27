@@ -141,6 +141,11 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   rate-limit and deadband noisy sensors, and isolate necessary continuous motion
   to a small damaged region or subsurface layer. See `docs/design-guide.md`
   ("Continuous animations and live meters").
+- Match tab stone-gradient painting to the content type: paint-on-stone content
+  uses one unified ear-plus-sheet gradient; opaque or embedded content fits
+  inside `TabStyle::panel_radius` with clipping, and may blend the ear's bottom
+  edge into the content's top surface color. See `docs/design-guide.md`
+  ("Tab content and stone gradient").
 
 ## Implementation (Rust and Nix)
 
