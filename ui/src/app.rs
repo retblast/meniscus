@@ -405,8 +405,10 @@ mod tests {
     #[gpui::test]
     fn test_app_context_resize_settled_delivery(cx: &mut gpui::TestAppContext) {
         let focus = cx.update(|cx| cx.focus_handle());
-        let mut prefs = Preferences::default();
-        prefs.reduced_motion = true;
+        let prefs = Preferences {
+            reduced_motion: true,
+            ..Default::default()
+        };
         let mut ctx = AppContext::new(prefs, BlurCapability::Supported, focus);
 
         let now = Instant::now();
