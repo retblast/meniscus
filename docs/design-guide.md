@@ -661,6 +661,28 @@ and stable hit targets.
   draggable glass-pebble refraction lab, `Refraction` and `Chromatic fringe`
   sliders, seven-tone sea-glass palette, optical pebbles, and chat composer).
 
+## Continuous animations and live meters
+
+Small repeating animations and noisy live readouts keep the GPU and compositor
+awake even when the desktop is idle. Follow these rules for marquees, spinners,
+live sensors, and meters:
+
+- **Gate repeating animations on active state.** Pause continuous animations
+  when media is paused, the surface is hidden or unfocused, or
+  `reduced_motion` is enabled.
+- **Prefer finite animations on always-visible surfaces.** On bars, docks, and
+  panels, use event-triggered motion (for example, scroll once on track change
+  or on hover) instead of infinite loops.
+- **Rate-limit and deadband live meters.** Quantize or deadband sensor values so
+  small noisy fluctuations do not force steady 1 Hz full-surface redraws.
+- **Scope damage for continuous motion.** When continuous motion is necessary,
+  isolate it to a small damaged region or a subsurface/viewport-offset layer.
+  Do not invalidate an entire panel or bar surface for one moving child.
+- **Measured baseline (`retblast/rshell#85`, `retblast/meniscus#47`).** Under
+  `rcomp`, `intel_gpu_top` measured a 30 fps media marquee inside `rshell`'s
+  full-width top bar at 16.7%–18.0% `Render/3D` busy time, keeping iGPU RC6
+  sleep residency down to 13.6%–18.9%.
+
 ## Native-first suite philosophy
 
 Treat applications from other desktop environments (for example GNOME or KDE)

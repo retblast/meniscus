@@ -136,6 +136,11 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   paging through the shared motion duration and ease-out curve; precise
   trackpad and touch input follows the device directly. Under
   `reduced_motion`, snap immediately. Never jump the viewport on a wheel notch.
+- Keep continuous animations and live meters resource-smart: gate repeating
+  motion on active state, prefer finite animations on always-visible surfaces,
+  rate-limit and deadband noisy sensors, and isolate necessary continuous motion
+  to a small damaged region or subsurface layer. See `docs/design-guide.md`
+  ("Continuous animations and live meters").
 
 ## Implementation (Rust and Nix)
 
