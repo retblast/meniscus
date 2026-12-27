@@ -195,7 +195,7 @@ pub fn load_emoji_fallback(
     let installed = installed.iter().any(|family| family == EMOJI_FONT_FAMILY);
     let Some(path) = font_file else {
         if installed {
-            warn!("could not find the emoji font's file, so some emoji draw in monochrome");
+            warn_font("could not find the emoji font's file, so some emoji draw in monochrome");
         }
         return installed;
     };
@@ -205,10 +205,16 @@ pub fn load_emoji_fallback(
             .map_err(|error| meniscus_core::Error::custom(error.to_string()))
     });
     if let Err(error) = result {
-        warn!("could not load the emoji font: {error}");
+        warn_font(&format!("could not load the emoji font: {error}"));
         return installed;
     }
     true
+}
+
+fn warn_font(message: &str) {
+    warn!("{message}");
+    #[cfg(test)]
+    test_log::record(log::Level::Warn, message.to_owned());
 }
 
 #[cfg(test)]

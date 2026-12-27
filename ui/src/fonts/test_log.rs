@@ -1,9 +1,9 @@
 //! Capture warnings logged while font tests run.
 
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 
-use log::{Level, LevelFilter, Log, Metadata, Record};
+use log::Level;
 
 /// A warning or error logged during a test.
 #[derive(Clone, Debug)]
@@ -14,41 +14,19 @@ pub struct Logged {
 }
 
 static RECORDS: Mutex<Vec<Logged>> = Mutex::new(Vec::new());
-static KEEPER: Keeper = Keeper;
 
-struct Keeper;
-
-impl Log for Keeper {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= Level::Warn
-    }
-
-    fn log(&self, record: &Record<'_>) {
-        if self.enabled(record.metadata()) {
-            records().push(Logged {
-                level: record.level(),
-                text: record.args().to_string(),
-                thread: std::thread::current().id(),
-            });
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-/// Keep warnings and errors logged from now on.
-pub fn start() {
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        if log::set_logger(&KEEPER).is_ok() {
-            log::set_max_level(LevelFilter::Warn);
-        }
+/// Record a message on the current thread directly so tests do not depend on
+/// winning the global `log::set_logger` slot before other test harnesses run.
+pub fn record(level: Level, text: String) {
+    records().push(Logged {
+        level,
+        text,
+        thread: std::thread::current().id(),
     });
 }
 
 /// Run `work` and return its value with warnings logged on this thread.
 pub fn logged_during<T>(work: impl FnOnce() -> T) -> (T, Vec<Logged>) {
-    start();
     let before = records().len();
     let value = work();
     let thread = std::thread::current().id();
