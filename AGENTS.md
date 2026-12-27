@@ -202,8 +202,10 @@ To add knowledge, put a Markdown file in `agents/` and list it in
   project. Keep a root `.envrc` with `use flake` and ignore `.direnv/`; run
   `direnv allow` once after changing `.envrc`, then run Cargo commands directly
   in the loaded shell so they reuse the project's Cargo environment and keep
-  incremental builds. Reserve `nix develop --command ...` for CI and one-off
-  fresh environments.
+  incremental builds. Use `direnv exec . cargo check` / `direnv exec . cargo test`
+  for edit-test loops (the dev shell configures `sccache` and `mold`), and save
+  `nix build` for final packaging verification. Reserve `nix develop --command ...`
+  for CI and one-off fresh environments.
 - Keep Nix builds reproducible: pin dependencies, review lockfile changes,
   avoid absolute checkout paths, read package versions from `Cargo.toml` in
   `flake.nix`, and use the project development shell with `--locked`. Do not

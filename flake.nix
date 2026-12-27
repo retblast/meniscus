@@ -1,11 +1,19 @@
 {
   description = "Meniscus design system and NixOS appearance policy";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    crane.url = "github:ipetkov/crane";
+  };
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      craneLib = crane.mkLib pkgs;
       source = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
@@ -35,34 +43,9 @@
           wayland
         ]
       );
-      cargoLock = {
-        lockFile = ./Cargo.lock;
-        outputHashes = {
-          "gpui-0.3.0" = "sha256-XtFrLGfNM8Ma+Bf18Id7/4ccDeaQrBk5g3krMs6fYKk=";
-          "zed-font-kit-0.14.1-zed" = "sha256-KXygi0olNQi5yM8eaJVykNDtbPMDjT+cWPBF8UrtXR4=";
-          "wasm_thread-0.3.3" = "sha256-+lRLCIk0S6Y5ORYjDKsYYHia2FtoSoh+rWkQh7mnPBE=";
-        };
-      };
-      etc =
-        settings:
-        (nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = [
-            ./module.nix
-            {
-              programs.meniscus = settings;
-              system.stateVersion = "26.11";
-            }
-          ];
-        }).config.environment.etc;
-      policy = value: (etc { reducedMotion = value; })."meniscus/policy.json".text;
-    in
-    {
-      packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
-        pname = "meniscus-gallery";
-        version = (builtins.fromTOML (builtins.readFile ./gallery/Cargo.toml)).package.version;
+      commonArgs = {
         src = source;
-        inherit cargoLock;
+        strictDeps = true;
         nativeBuildInputs = with pkgs; [
           pkg-config
           cmake
@@ -80,21 +63,48 @@
           vulkan-loader
           wayland
         ];
-        cargoBuildFlags = [
-          "-p"
-          "meniscus-gallery"
-        ];
-        cargoTestFlags = [ "--workspace" ];
-        preCheck = ''
-          export LD_LIBRARY_PATH="${runtimePath}"
-        '';
-        postFixup = ''
-          wrapProgram "$out/bin/meniscus-gallery" \
-            --prefix LD_LIBRARY_PATH : "${runtimePath}" \
-            --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.fontconfig.bin ]}"
-        '';
-        meta.mainProgram = "meniscus-gallery";
       };
+      cargoArtifacts = craneLib.buildDepsOnly (
+        commonArgs
+        // {
+          pname = "meniscus-deps";
+          version = (builtins.fromTOML (builtins.readFile ./gallery/Cargo.toml)).package.version;
+        }
+      );
+      etc =
+        settings:
+        (nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [
+            ./module.nix
+            {
+              programs.meniscus = settings;
+              system.stateVersion = "26.11";
+            }
+          ];
+        }).config.environment.etc;
+      policy = value: (etc { reducedMotion = value; })."meniscus/policy.json".text;
+    in
+    {
+      packages.${system}.default = craneLib.buildPackage (
+        commonArgs
+        // {
+          inherit cargoArtifacts;
+          pname = "meniscus-gallery";
+          version = (builtins.fromTOML (builtins.readFile ./gallery/Cargo.toml)).package.version;
+          cargoExtraArgs = "-p meniscus-gallery";
+          cargoTestExtraArgs = "--workspace";
+          preCheck = ''
+            export LD_LIBRARY_PATH="${runtimePath}"
+          '';
+          postFixup = ''
+            wrapProgram "$out/bin/meniscus-gallery" \
+              --prefix LD_LIBRARY_PATH : "${runtimePath}" \
+              --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.fontconfig.bin ]}"
+          '';
+          meta.mainProgram = "meniscus-gallery";
+        }
+      );
       apps.${system}.default = {
         type = "app";
         meta.description = "Explore Meniscus widgets, materials and typography";
@@ -104,11 +114,18 @@
       homeManagerModules.default = ./home-manager.nix;
       devShells.${system}.default = pkgs.mkShell {
         LD_LIBRARY_PATH = runtimePath;
+        RUSTC_WRAPPER = "sccache";
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+        shellHook = ''
+          export SCCACHE_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}/sccache"
+        '';
         packages = with pkgs; [
           cargo
           rustc
           clippy
           rustfmt
+          sccache
+          mold
           nixfmt
           cage
           grim
@@ -144,21 +161,16 @@
             highContrast = true;
             reducedTransparency = false;
           };
-        pkgs.rustPlatform.buildRustPackage {
-          pname = "meniscus-core";
-          version = (builtins.fromTOML (builtins.readFile ./core/Cargo.toml)).package.version;
-          src = source;
-          inherit cargoLock;
-          cargoBuildFlags = [
-            "-p"
-            "meniscus-core"
-          ];
-          cargoTestFlags = [
-            "-p"
-            "meniscus-core"
-          ];
-          MENISCUS_TEST_POLICY = policy false;
-          doCheck = true;
-        };
+        craneLib.cargoTest (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+            pname = "meniscus-core";
+            version = (builtins.fromTOML (builtins.readFile ./core/Cargo.toml)).package.version;
+            cargoExtraArgs = "-p meniscus-core";
+            MENISCUS_TEST_POLICY = policy false;
+            doCheck = true;
+          }
+        );
     };
 }
