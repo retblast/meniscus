@@ -9,7 +9,7 @@ use super::controls::{
     ButtonLightFocus, FOCUS_MARK, PressVisual, Pressure, ProjectedPressure, block_panel_press,
     focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
-use super::materials::{stone_gradient, to_rgba};
+use super::materials::to_rgba;
 use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
@@ -725,7 +725,7 @@ pub fn tab_folder_styled(
     let panel_radius = style.panel_radius;
     let foot_radius = style.foot_radius;
     let river_slate = tokens.river_slate;
-    let (paper_top, paper_bottom) = stone_gradient(style.selected_face, &river_slate);
+    let (paper_top, paper_bottom) = folder_sheet_fill(style.selected_face);
     let paper_edge = to_rgba(style.panel_edge);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -739,12 +739,7 @@ pub fn tab_folder_styled(
         river_slate.inactive_face
     };
     let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
-    let hover_bg = to_rgba(
-        style
-            .selected_face
-            .mix(tokens.accent, 0.06)
-            .mix(Color::white(), 0.05),
-    );
+    let hover_bg = paper_top;
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -1394,6 +1389,8 @@ pub fn tab_folder_styled(
         .id(ElementId::from(format!("{folder_id}-panel")))
         .relative()
         .w_full()
+        .flex_1()
+        .min_h_0()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         });
@@ -1856,13 +1853,7 @@ impl Element for FolderTabsElement {
         let panel_id = self.panel.request_layout(window, cx);
         let shade_id = self.shade.request_layout(window, cx);
 
-        let outer_style = Style {
-            display: Display::Flex,
-            flex_direction: FlexDirection::Column,
-            size: size(relative(1.).into(), gpui::auto()),
-            flex_shrink: 0.,
-            ..Default::default()
-        };
+        let outer_style = folder_outer_style();
         let outer_id = window.request_layout(outer_style, [strip_id, panel_id, shade_id], cx);
 
         (
@@ -2189,6 +2180,7 @@ impl Element for FolderTabsElement {
             );
 
             if self.active_ear_hover.get()
+                && self.active_hover_fill != self.paper_top
                 && let Some(ear) = ear_bounds
             {
                 let points = ear_hover_polygon(
@@ -2258,6 +2250,23 @@ impl Element for FolderTabsElement {
             prepaint.max_scroll,
             self.fade_color,
         );
+    }
+}
+
+fn folder_sheet_fill(selected_face: Color) -> (Rgba, Rgba) {
+    let face = to_rgba(selected_face);
+    (face, face)
+}
+
+fn folder_outer_style() -> Style {
+    Style {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        size: size(relative(1.).into(), gpui::auto()),
+        flex_grow: 1.,
+        flex_shrink: 1.,
+        min_size: size(px(0.).into(), px(0.).into()),
+        ..Default::default()
     }
 }
 
@@ -2826,5 +2835,28 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_tab_folder_sheet_fill_matches_selected_face_without_glow() {
+        let dark_terminal = Color::new(0x24, 0x24, 0x24, 0xff);
+        let (dark_top, dark_bottom) = folder_sheet_fill(dark_terminal);
+        assert_eq!(dark_top, to_rgba(dark_terminal));
+        assert_eq!(dark_bottom, dark_top);
+
+        let light_slate = Color::new(0xe8, 0xec, 0xef, 0xff);
+        let (light_top, light_bottom) = folder_sheet_fill(light_slate);
+        assert_eq!(light_top, to_rgba(light_slate));
+        assert_eq!(light_bottom, light_top);
+    }
+
+    #[test]
+    fn test_tab_folder_outer_style_grows_to_fill_parent() {
+        let style = folder_outer_style();
+        assert_eq!(style.display, Display::Flex);
+        assert_eq!(style.flex_direction, FlexDirection::Column);
+        assert_eq!(style.flex_grow, 1.);
+        assert_eq!(style.flex_shrink, 1.);
+        assert_eq!(style.min_size.height, px(0.).into());
     }
 }
