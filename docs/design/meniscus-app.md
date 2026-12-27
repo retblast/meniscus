@@ -220,3 +220,10 @@ Porting `gallery/src/main.rs` deletes its manual shell setup while leaving `gall
    - *Recommendation:* Start in `meniscus-ui::app` behind a default-enabled feature flag, and extract `meniscus-app` only if `rshell` or build times justify it.
 2. **Multi-window applications.**
    - `AppConfig` currently assumes one root window. Apps like `rterm` and `rweb` can open secondary windows. We need to decide whether `MeniscusApp` represents a *process* that spawns typed `WindowView` instances (`open_window<W>`) or a *per-window* trait where a shared `AppState` entity holds cross-window state.
+
+## 7. Follow-up Design Decisions
+
+- **Crate placement:** Keep `meniscus_ui::app` in `meniscus-ui` for now. Extract it to a separate `meniscus-app` crate once the API and host invariants stabilize.
+- **Multi-window model:** Support per-window `MeniscusApp` instances for complex multi-window apps, while keeping simple process-level `run_app::<A>()` ergonomics for single-window apps.
+- **Resource grouping (cgroups):** Account for cgroup placement so apps and windows map cleanly to process/resource groups for isolation, memory limits, and scheduling.
+- **Tab surface default:** Keep the stone gradient enabled by default on `TabStyle`, and provide an opt-in flat flag on `TabStyle` for surfaces that need a uniform fill.
