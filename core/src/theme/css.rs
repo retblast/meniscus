@@ -94,7 +94,19 @@ pub fn render_tokens_css(meniscus: &Meniscus) -> String {
     write_px_var(&mut out, "radius-field", meniscus.radii.field);
     write_px_var(&mut out, "radius-group", meniscus.radii.group);
     write_px_var(&mut out, "radius-container", meniscus.radii.container);
+    write_px_var(&mut out, "radius-window", meniscus.radii.window());
     write_px_var(&mut out, "radius-min", meniscus.radii.minimum);
+
+    let _ = writeln!(out);
+    let _ = writeln!(out, "\t/* Window rim glint */");
+    write_px_var(&mut out, "window-rim-width", meniscus.window_rim.width_px);
+    write_percent_var(
+        &mut out,
+        "window-rim-opacity",
+        meniscus.window_rim.opacity.percent(),
+    );
+    write_px_var(&mut out, "window-rim-reach", meniscus.window_rim.reach_px);
+    write_color_var(&mut out, "window-rim-color", meniscus.window_rim.color);
 
     let _ = writeln!(out);
     let _ = writeln!(out, "\t/* Spacing */");

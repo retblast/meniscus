@@ -55,6 +55,13 @@ pub enum IntentState {
     Active,
 }
 
+/// A material look profile.
+///
+/// `rim_reach` (125.0 in the sample profile) matches
+/// `WindowRim::reach_px` and `ControlLighting::rim_light_reach`.
+/// The sample profile uses `rim_opacity: 0.5` for local preview;
+/// `WindowRim::default().opacity` is 14% (`0.14`) for compositor
+/// window glints. The two values serve different surfaces.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialProfile {
     pub kind: MaterialKind,

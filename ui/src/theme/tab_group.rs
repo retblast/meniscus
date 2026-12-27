@@ -1125,7 +1125,7 @@ pub fn grouped_tabs(
                     div()
                         .flex()
                         .flex_none()
-                        .rounded(px(8.))
+                        .rounded(px(style.close_radius))
                         .bg(if selected_group {
                             gpui::rgba(0xffffff22)
                         } else {
@@ -1143,7 +1143,7 @@ pub fn grouped_tabs(
                                 .items_center()
                                 .justify_center()
                                 .size(px(metrics.height - 4.))
-                                .rounded(px(8.))
+                                .rounded(px(style.close_radius))
                                 .focusable()
                                 .tab_index(0)
                                 .child(icons::sized_icon(IconName::X, 16., color))
