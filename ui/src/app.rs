@@ -31,6 +31,9 @@ pub struct AppConfig {
 
     /// Request a standard xdg-toplevel window. Shell hosts set `false`.
     pub open_toplevel: bool,
+
+    /// Optional cgroup slice hint for per-window process grouping.
+    pub cgroup_slice: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -40,6 +43,7 @@ impl Default for AppConfig {
             title: "Meniscus App".into(),
             default_size: None,
             open_toplevel: true,
+            cgroup_slice: None,
         }
     }
 }
@@ -68,6 +72,38 @@ impl AppConfig {
         self.open_toplevel = open_toplevel;
         self
     }
+
+    /// Set an optional cgroup slice hint for per-window process grouping.
+    pub fn with_cgroup_slice(mut self, slice: impl Into<String>) -> Self {
+        self.cgroup_slice = Some(slice.into());
+        self
+    }
+}
+
+/// Specification for a single window in a multi-window application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowSpec {
+    pub title: String,
+    pub cgroup_slice: Option<String>,
+}
+
+impl WindowSpec {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            cgroup_slice: None,
+        }
+    }
+
+    pub fn with_cgroup_slice(mut self, slice: impl Into<String>) -> Self {
+        self.cgroup_slice = Some(slice.into());
+        self
+    }
+}
+
+/// Per-window controller trait for complex multi-window applications.
+pub trait WindowApp: 'static {
+    fn window_spec(&self) -> WindowSpec;
 }
 
 /// Host services and theme state owned by [`AppHost`].
@@ -376,6 +412,32 @@ mod tests {
         assert_eq!(custom.title, "Meniscus Gallery");
         assert_eq!(custom.default_size, Some(size(px(1280.), px(720.))));
         assert!(!custom.open_toplevel);
+    }
+
+    #[test]
+    fn test_app_config_with_cgroup_slice() {
+        assert!(AppConfig::default().cgroup_slice.is_none());
+        let config = AppConfig::default().with_cgroup_slice("apps.slice");
+        assert_eq!(config.cgroup_slice.as_deref(), Some("apps.slice"));
+        assert_eq!(config.title, "Meniscus App");
+    }
+
+    #[test]
+    fn test_window_spec_new_and_with_cgroup_slice() {
+        let spec = WindowSpec::new("Editor");
+        assert_eq!(spec.title, "Editor");
+        assert!(spec.cgroup_slice.is_none());
+
+        let spec = spec.with_cgroup_slice("apps.slice");
+        assert_eq!(spec.title, "Editor");
+        assert_eq!(spec.cgroup_slice.as_deref(), Some("apps.slice"));
+        assert_eq!(
+            spec,
+            WindowSpec {
+                title: "Editor".into(),
+                cgroup_slice: Some("apps.slice".into()),
+            }
+        );
     }
 
     #[gpui::test]

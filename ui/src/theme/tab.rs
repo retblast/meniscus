@@ -107,6 +107,9 @@ pub struct TabStyle {
 
     /// Fill the available width when placed in a sized parent.
     pub fill_width: bool,
+
+    /// Opt into a flat selected face without stone gradient or hover glow.
+    pub flat_selected_face: bool,
 }
 
 impl Default for TabStyle {
@@ -135,6 +138,7 @@ impl Default for TabStyle {
             close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
             close_glyph: "×".into(),
             fill_width: false,
+            flat_selected_face: false,
         }
     }
 }
@@ -176,11 +180,17 @@ impl TabStyle {
             close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
             close_glyph: "×".into(),
             fill_width: false,
+            flat_selected_face: false,
         }
     }
 
     pub fn with_fill_width(mut self, fill_width: bool) -> Self {
         self.fill_width = fill_width;
+        self
+    }
+
+    pub fn with_flat_selected_face(mut self, flat: bool) -> Self {
+        self.flat_selected_face = flat;
         self
     }
 
@@ -725,7 +735,11 @@ pub fn tab_folder_styled(
     let panel_radius = style.panel_radius;
     let foot_radius = style.foot_radius;
     let river_slate = tokens.river_slate;
-    let (paper_top, paper_bottom) = stone_gradient(style.selected_face, &river_slate);
+    let (paper_top, paper_bottom) = if style.flat_selected_face {
+        (to_rgba(style.selected_face), to_rgba(style.selected_face))
+    } else {
+        stone_gradient(style.selected_face, &river_slate)
+    };
     let paper_edge = to_rgba(style.panel_edge);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -739,12 +753,16 @@ pub fn tab_folder_styled(
         river_slate.inactive_face
     };
     let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
-    let hover_bg = to_rgba(
-        style
-            .selected_face
-            .mix(tokens.accent, 0.06)
-            .mix(Color::white(), 0.05),
-    );
+    let hover_bg = if style.flat_selected_face {
+        to_rgba(style.selected_face)
+    } else {
+        to_rgba(
+            style
+                .selected_face
+                .mix(tokens.accent, 0.06)
+                .mix(Color::white(), 0.05),
+        )
+    };
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -2567,6 +2585,23 @@ pub use super::tab_group::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tab_style_flat_selected_face_default_and_builder() {
+        assert!(!TabStyle::default().flat_selected_face);
+        assert!(!TabStyle::from_tokens(&Tokens::default()).flat_selected_face);
+        assert!(
+            TabStyle::default()
+                .with_flat_selected_face(true)
+                .flat_selected_face
+        );
+        assert!(
+            !TabStyle::default()
+                .with_flat_selected_face(true)
+                .with_flat_selected_face(false)
+                .flat_selected_face
+        );
+    }
 
     #[test]
     fn test_tab_style_from_tokens_and_dark_terminal_customization() {
