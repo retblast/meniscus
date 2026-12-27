@@ -9,7 +9,7 @@ use super::controls::{
     ButtonLightFocus, FOCUS_MARK, PressVisual, Pressure, ProjectedPressure, block_panel_press,
     focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
-use super::materials::to_rgba;
+use super::materials::{stone_gradient, to_rgba};
 use super::{Color, Preferences, SurfaceTag, Tokens};
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
@@ -725,7 +725,7 @@ pub fn tab_folder_styled(
     let panel_radius = style.panel_radius;
     let foot_radius = style.foot_radius;
     let river_slate = tokens.river_slate;
-    let (paper_top, paper_bottom) = folder_sheet_fill(style.selected_face);
+    let (paper_top, paper_bottom) = stone_gradient(style.selected_face, &river_slate);
     let paper_edge = to_rgba(style.panel_edge);
     let close_size = style.close_size;
     let close_hover_bg = to_rgba(style.close_hover);
@@ -739,7 +739,12 @@ pub fn tab_folder_styled(
         river_slate.inactive_face
     };
     let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
-    let hover_bg = paper_top;
+    let hover_bg = to_rgba(
+        style
+            .selected_face
+            .mix(tokens.accent, 0.06)
+            .mix(Color::white(), 0.05),
+    );
     let inactive_ink = to_rgba(style.inactive_ink);
     let inactive_face = to_rgba(inactive_face_color);
     let inactive_edge = to_rgba(style.inactive_edge);
@@ -2148,15 +2153,13 @@ impl Element for FolderTabsElement {
             let mut fill_path = PathBuilder::fill();
             fill_path.add_polygon(&fill_pts, true);
             if let Ok(path) = fill_path.build() {
-                let fill_background: gpui::Background = if self.high_contrast {
-                    self.paper_top.into()
-                } else {
-                    gpui::linear_gradient(
-                        180.,
-                        gpui::linear_color_stop(self.paper_top, 0.),
-                        gpui::linear_color_stop(self.paper_bottom, 1.),
-                    )
-                };
+                let fill_background = unified_sheet_fill(
+                    self.paper_top,
+                    self.paper_bottom,
+                    self.active_hover_fill,
+                    self.active_ear_hover.get(),
+                    self.high_contrast,
+                );
                 window.paint_path(path, fill_background);
             }
 
@@ -2178,25 +2181,6 @@ impl Element for FolderTabsElement {
                 top_bevel,
                 self.high_contrast,
             );
-
-            if self.active_ear_hover.get()
-                && self.active_hover_fill != self.paper_top
-                && let Some(ear) = ear_bounds
-            {
-                let points = ear_hover_polygon(
-                    panel_bounds,
-                    ear,
-                    self.ear_radius,
-                    self.panel_radius,
-                    self.foot_radius,
-                );
-                let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
-                let mut path = PathBuilder::fill();
-                path.add_polygon(&pts, true);
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, self.active_hover_fill);
-                }
-            }
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
                 if let Some(clip) = active_tab_clip {
                     window.with_content_mask(Some(clip), |window| {
@@ -2253,9 +2237,24 @@ impl Element for FolderTabsElement {
     }
 }
 
-fn folder_sheet_fill(selected_face: Color) -> (Rgba, Rgba) {
-    let face = to_rgba(selected_face);
-    (face, face)
+fn unified_sheet_fill(
+    paper_top: Rgba,
+    paper_bottom: Rgba,
+    active_hover_fill: Rgba,
+    hovered: bool,
+    high_contrast: bool,
+) -> gpui::Background {
+    if high_contrast {
+        paper_top.into()
+    } else if hovered {
+        active_hover_fill.into()
+    } else {
+        gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(paper_top, 0.),
+            gpui::linear_color_stop(paper_bottom, 1.),
+        )
+    }
 }
 
 fn folder_outer_style() -> Style {
@@ -2838,16 +2837,26 @@ mod tests {
     }
 
     #[test]
-    fn test_tab_folder_sheet_fill_matches_selected_face_without_glow() {
+    fn test_tab_folder_unified_sheet_fill_applies_gradient_and_hover_together() {
+        let slate = meniscus_core::theme::RiverSlate::for_dark(true);
         let dark_terminal = Color::new(0x24, 0x24, 0x24, 0xff);
-        let (dark_top, dark_bottom) = folder_sheet_fill(dark_terminal);
-        assert_eq!(dark_top, to_rgba(dark_terminal));
-        assert_eq!(dark_bottom, dark_top);
+        let (dark_top, dark_bottom) = stone_gradient(dark_terminal, &slate);
+        let accent = Color::new(0x4a, 0x90, 0xe2, 0xff);
+        let dark_hover = to_rgba(dark_terminal.mix(accent, 0.06).mix(Color::white(), 0.05));
 
-        let light_slate = Color::new(0xe8, 0xec, 0xef, 0xff);
-        let (light_top, light_bottom) = folder_sheet_fill(light_slate);
-        assert_eq!(light_top, to_rgba(light_slate));
-        assert_eq!(light_bottom, light_top);
+        let idle_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, false, false);
+        assert_eq!(
+            idle_bg,
+            gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(dark_top, 0.),
+                gpui::linear_color_stop(dark_bottom, 1.),
+            )
+        );
+        let hover_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, true, false);
+        assert_eq!(hover_bg, dark_hover.into());
+        let hc_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, true, true);
+        assert_eq!(hc_bg, dark_top.into());
     }
 
     #[test]
