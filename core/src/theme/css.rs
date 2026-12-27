@@ -125,6 +125,27 @@ pub fn render_tokens_css(meniscus: &Meniscus) -> String {
     let _ = out.write_str("\t--mn-shadow-field-inset: inset ");
     write_shadow_layer(&mut out, &meniscus.paper.field_inset);
     let _ = writeln!(out, ";");
+    let _ = out.write_str("\t--mn-shadow-contact: ");
+    write_shadow_layer(&mut out, &meniscus.controls.lighting.contact_shadow);
+    let _ = writeln!(out, ";");
+
+    let _ = writeln!(out);
+    let _ = writeln!(out, "\t/* Soft-pebble lighting */");
+    write_percent_var(
+        &mut out,
+        "rim-dark-weight",
+        meniscus.controls.lighting.rim_dark_weight.percent(),
+    );
+    write_percent_var(
+        &mut out,
+        "soft-light-band-ratio",
+        meniscus.controls.lighting.soft_light_band_ratio.percent(),
+    );
+    let _ = writeln!(
+        out,
+        "\t--mn-soft-light-exponent: {:.2};",
+        meniscus.controls.lighting.soft_light_exponent
+    );
 
     let _ = writeln!(out, "}}");
     out

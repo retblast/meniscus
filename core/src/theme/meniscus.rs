@@ -643,6 +643,18 @@ pub struct ControlLighting {
     pub nested_rim: Opacity,
     pub button_share: Opacity,
     pub bar_button_share: Opacity,
+
+    /// Tight low-elevation contact shadow grounding pebbles, buttons, and pills.
+    pub contact_shadow: ShadowLayer,
+
+    /// Opposite-side dark bevel (`glass.rim.dark`) weight for raised pebbles.
+    pub rim_dark_weight: Opacity,
+
+    /// Soft-pebble highlight band ratio relative to control geometry.
+    pub soft_light_band_ratio: Opacity,
+
+    /// Specular roll-off exponent for the soft-pebble highlight lobe.
+    pub soft_light_exponent: f32,
 }
 
 /// A selection: one rounded rectangle at the chip radius, white 82% with an
@@ -1135,6 +1147,14 @@ impl Default for Controls {
                 nested_rim: Opacity::from_percent(100),
                 button_share: Opacity::from_percent(65),
                 bar_button_share: Opacity::from_percent(100),
+                contact_shadow: ShadowLayer {
+                    sigma: 1.5,
+                    y: 1.,
+                    color: Color::new(0x0E, 0x22, 0x33, 0x1F),
+                },
+                rim_dark_weight: Opacity::from_percent(35),
+                soft_light_band_ratio: Opacity::from_percent(18),
+                soft_light_exponent: 2.2,
             },
         }
     }
