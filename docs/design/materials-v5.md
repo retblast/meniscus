@@ -73,41 +73,55 @@ registers a **profile**, then regions reference it by id.
 
 ```mermaid
 flowchart LR
-    M[Meniscus tokens] -->|compile at startup / theme change| P[FX profile + motion profile + light profile]
-    P -->|set_profile / set_motion_profile / set_light_profile| R[rcomp profile table]
-    C[Client paint] -->|add_region quad + profile id + intent| R
+    M[Meniscus tokens] -->|compile at startup / theme change| P[FX profile + motion profile + shadow profile]
+    P -->|set_profile / set_motion_profile / set_shadow_profile| R[rcomp profile table]
+    C[Client paint] -->|add_managed_region quad + radius + profile ids + intent| R
     R -->|integrate springs, ease light, Kawase + SDF finish| O[Output frame]
     R -->|cursor_light surface-local + leave| C
 ```
 
 ### 5.1 FX profile
 
-An FX profile describes one material look. Fields:
+An FX profile describes one material look, including its light aim and
+travel durations (folded in from the earlier separate light profile so
+there is no duplication or precedence ambiguity for `rim_reach`,
+`halo_radius`, and `halo_opacity`). Fields:
 
-- `kind`: `glass`, `frost`, `dark-frost`, `droplet`, `panel`, `none`.
+- `kind`: `material_kind` enum (`none`, `glass`, `frost`, `dark_frost`,
+  `droplet`, `panel`).
 - `refraction_px`, `chromatic_fringe`: bevel optics. Glass defaults
   18 px / 0.28, frost 6 px / 0.12 (current `SurfaceTag::optics`).
 - `absorption`: Beer–Lambert absorption coefficient for the layer.
   Stacking compounds absorption bottom-to-top (see §7.3).
+- `press_shade`: state-dependent opacity multiplier applied when the
+  region is pressed (see §16).
+- `rest_x`, `rest_y`: rest aim as normalized coordinates (`0..1` within
+  the region, default `[0.15, 0.0]`, matching `SurfaceLight::REST_LIGHT`).
 - `rim_reach`, `halo_radius`, `halo_opacity`, `rim_opacity`,
   `nested_rim_opacity`: lighting response. Defaults come from
   `ControlLighting` (`rim_light_reach` 125 px, `cursor_halo_radius`
   85 px, `cursor_halo` 10%).
-- `blur_levels`: `half` for glass, `half+quarter` for frost/dark-frost.
-  Preserves distinct per-role pyramid outputs on mixed-role surfaces.
-- `prefs`: resolved preference flags for this profile
-  (`reduced_motion`, `high_contrast`, `reduced_transparency`,
-  `power_saver`, `force_opaque`). The server gates optics on these
-  even if a stale profile lingers.
+- `move_duration_ms`, `rest_duration_ms`: light-travel easing durations
+  (duration scale `micro` on move, `hero` on return to rest, matching
+  `SurfaceLight::follow_output`).
+- `blur_levels`: `blur_levels` enum (`none`, `half`, `half_and_quarter`).
+  Use `half` for glass and `half_and_quarter` for frost/dark-frost to
+  preserve distinct per-role pyramid outputs on mixed-role surfaces.
+- `prefs`: `profile_prefs` bitfield (`reduced_motion`, `high_contrast`,
+  `reduced_transparency`, `power_saver`, `force_opaque`). The server
+  gates optics on these even if a stale profile lingers.
+- `compositor_owned`: `1` when the compositor applies tilt, press
+  physics, and rim light for managed overlay regions using this
+  profile, or `0` when the client draws them locally (see §15).
 
 Profiles are immutable by content hash. Re-sending an unchanged
 profile is a no-op. Changing a token re-sends the profile under a new
-id+hash; regions pick it up only when the client re-sends `add_region`
-referencing the new id. This makes updates atomic by construction:
-there is no in-place mutation to race with commits. Table cap: 64
-profiles per client connection. Profile lifetime is connection-global:
-surfaces come and go, themes do not. Destroying a surface invalidates
-its regions, never its profiles.
+id+hash; regions pick it up only when the client re-sends
+`add_managed_region` referencing the new id. This makes updates atomic
+by construction: there is no in-place mutation to race with commits.
+Table cap: 64 profiles per client connection. Profile lifetime is
+connection-global: surfaces come and go, themes do not. Destroying a
+surface invalidates its regions, never its profiles.
 
 ### 5.2 Motion profile
 
@@ -129,7 +143,7 @@ spring/easing from that timestamp on its own clock. The client uses
 the same motion profile for its own content transform, so content and
 backdrop stay in sync without the compositor driving content.
 
-### 5.3 Light profile and light state
+### 5.3 Light state (configured in FX profile)
 
 Lighting is one compositor-owned model per output:
 
@@ -137,10 +151,13 @@ Lighting is one compositor-owned model per output:
   in surface-local logical pixels, plus an explicit `leave` event on
   focus loss or session lock. This replaces the v2 global-position
   event (rcomp #8 gap 5).
-- **Light profile:** rest aim (default `[0.15, 0.0]`, matching
-  `SurfaceLight::REST_LIGHT`), `rim_reach`, `halo_radius`,
-  `halo_opacity`, light-travel easing (duration scale `micro` on move,
-  `hero` on return to rest, matching `SurfaceLight::follow_output`).
+- **Light parameters (in `set_profile`):** rest aim (`rest_x`,
+  `rest_y`, default `[0.15, 0.0]`, matching `SurfaceLight::REST_LIGHT`),
+  `rim_reach`, `halo_radius`, `halo_opacity`, and light-travel easing
+  (`move_duration_ms` / `rest_duration_ms`, duration scale `micro` on
+  move, `hero` on return to rest, matching
+  `SurfaceLight::follow_output`). These live on the FX profile (§5.1)
+  rather than a separate `set_light_profile` request.
 - **Incident anchoring:** on `press`, the light anchor freezes at the
   press point for the duration of the press (matching
   `SurfaceLight::incident`); on `release` it eases back to rest.
@@ -154,19 +171,25 @@ Lighting is one compositor-owned model per output:
 
 ## 6. Region requests (v5)
 
-`add_region` gains:
+v5 adds `add_managed_region`, which extends the v3 region model with:
 
-- `profile_id`: FX profile to apply. Empty falls back to tag defaults.
-- `motion_id`: motion profile for state transitions.
+- `region_id`: stable, client-chosen identifier that persists across
+  commits for the life of the widget.
 - `quad`: four surface-local corners (top-left, top-right,
   bottom-right, bottom-left) instead of a rect. An axis-aligned rect
-  is the degenerate quad, so v3 callers need no change. The SDF, blur
-  footprint, and rim light all use the quad, so tilted panels keep
-  blur aligned with rendered content.
+  is the degenerate quad, so v3 callers using `add_region` need no
+  change. The SDF, blur footprint, and rim light all use the quad, so
+  tilted panels keep blur aligned with rendered content.
+- `radius`: corner radius in surface-local logical pixels, clamped by
+  the compositor to half the shorter side.
+- `profile_id`: FX profile to apply (includes light aim and travel
+  durations). Empty falls back to tag defaults.
+- `motion_id`: motion profile for state transitions.
+- `shadow_id`: optional shadow profile.
 
-**Content vs. backdrop (superseded by §16):** the compositor never
+**Content vs. backdrop (superseded by §15):** the compositor never
 warps base-layer content (terminal grids, web views). It *does* warp
-overlay-layer regions (see §16): the client renders managed widgets
+overlay-layer regions (see §15): the client renders managed widgets
 flat on the overlay subsurface and the compositor applies the tilt
 warp, blur, and rim light. The client no longer runs tilt animation
 loops for managed regions.
@@ -233,9 +256,11 @@ Compositor-side SDF shadows for floating and tiled windows, using a
 shadow profile sent by the client:
 
 - `offset_x`, `offset_y`, `sigma` (blur radius), `spread`
-- `color` (RGB) and `opacity`, each with focused and unfocused values.
-  Colored shadows are supported: the theme's shadow color is data in
-  the profile, not a compositor constant.
+- `color`: RGB hex string of the form `#rrggbb`. Colored shadows are
+  supported: the theme's shadow color is data in the profile, not a
+  compositor constant.
+- `focused_opacity`, `unfocused_opacity`: opacity values for focused
+  and unfocused states.
 - Focus transitions ease between focused and unfocused values over
   the motion profile's `small` duration.
 - Skipped for fullscreen windows and for layer surfaces that request
@@ -285,7 +310,7 @@ call is a no-op and the static tint/rim path stays visible.
   every change; graphical checks are manual-but-required per PR, as
   with PR #1.
 
-## 13. Performance (decided: iterative, quality-preserving)
+## 12. Performance (decided: iterative, quality-preserving)
 
 No optimization may reduce blur quality, stacking accuracy, or light
 response. Work proceeds as measured iterations against #9: per-region
@@ -295,7 +320,7 @@ its measurement (frame time, pyramid memory, readback pixel diffs)
 in the PR description. Quality gates: pixel-identical output for
 unchanged scenes before and after each optimization.
 
-## 12. Cost model (why centralize, and when it actually wins)
+## 13. Cost model (why centralize, and when it actually wins)
 
 Centralizing FX does not eliminate client rendering: the client still
 paints content and one tint per layer in its existing wgpu pass.
@@ -314,17 +339,17 @@ stops at FX over declared regions.
 ## 14. Migration
 
 1. Meniscus: add profile types (`FxProfile`, `MotionProfile`,
-   `LightProfile`, `ShadowProfile`) derived from existing tokens;
-   publish `docs/design/meniscus-material-manager.xml`.
+   `ShadowProfile`) derived from existing tokens; publish
+   `docs/design/meniscus-material-manager.xml`.
 2. GPUI: bind `1..=5`, generate from the XML, translate
-   `CompositorRegion` into `add_region` with quad and profile ids;
-   deliver surface-local `cursor_light` events.
+   `CompositorRegion` into `add_managed_region` with quad, radius, and
+   profile ids; deliver surface-local `cursor_light` events.
 3. rcomp: land PR #1 (v3) first, then implement the v5 profile table,
    quad SDF, light state, and shadow profiles. Keep v1–v3 paths.
 4. Consumers (rterm, rshell, rcode, rweb): no change until the
    adapter sends profiles; existing tag-based rendering continues.
 
-## 16. Compositor-driven widget animation (decided)
+## 15. Compositor-driven widget animation (decided)
 
 The compositor animates managed widgets on the overlay layer. This is
 the point of the design: a browser toolbar button drawn by the client
@@ -358,7 +383,7 @@ the client draws tilt and rim locally as it does today
 (`pebble::attach_face`, `SurfaceLight`). The profile carries a
 `compositor_owned` flag so the client knows which path is active.
 
-## 17. Resolved questions (from the earlier draft)
+## 16. Resolved questions (from the earlier draft)
 
 - Profile lifetime: connection-global (§5.1).
 - Pressed-state shading: state-dependent opacity multiplier on the
