@@ -1,0 +1,278 @@
+//! Meniscus materials protocol v5 runtime types and emitter surface.
+//!
+//! Thin, GPUI/Wayland-free data layer. Apps and Meniscus queue profile and
+//! region updates through [`MaterialsV5Emitter`]; a future compositor bridge
+//! consumes the queued buffer.
+
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MaterialKind {
+    None,
+    Glass,
+    Frost,
+    DarkFrost,
+    Droplet,
+    Panel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlurLevels {
+    None,
+    Half,
+    HalfAndQuarter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProfilePrefs(pub u32);
+
+impl ProfilePrefs {
+    pub const REDUCED_MOTION: u32 = 1 << 0;
+    pub const HIGH_CONTRAST: u32 = 1 << 1;
+    pub const REDUCED_TRANSPARENCY: u32 = 1 << 2;
+    pub const POWER_SAVER: u32 = 1 << 3;
+    pub const FORCE_OPAQUE: u32 = 1 << 4;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MotionCurve {
+    CubicBezier(f32, f32, f32, f32),
+    Overshoot(f32),
+    Spring { omega: f32, damping: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReducedMotionMode {
+    Full,
+    Reduced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IntentState {
+    Idle,
+    Hover,
+    Pressed,
+    Active,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialProfile {
+    pub kind: MaterialKind,
+    pub refraction_px: f32,
+    pub chromatic_fringe: f32,
+    pub absorption: f32,
+    pub press_shade: f32,
+    pub rest_x: f32,
+    pub rest_y: f32,
+    pub rim_reach: f32,
+    pub halo_radius: f32,
+    pub halo_opacity: f32,
+    pub rim_opacity: f32,
+    pub nested_rim_opacity: f32,
+    pub move_duration_ms: u32,
+    pub rest_duration_ms: u32,
+    pub blur_levels: BlurLevels,
+    pub prefs: ProfilePrefs,
+    pub compositor_owned: bool,
+}
+
+impl MaterialProfile {
+    pub fn content_hash(&self) -> u32 {
+        // FNV-1a 32-bit over a stable field encoding.
+        let mut hash: u32 = 0x811c_9dc5;
+        let bytes = format!("{:?}", self);
+        for b in bytes.bytes() {
+            hash ^= b as u32;
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        hash
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MotionProfile {
+    pub duration_ms: u32,
+    pub curve: MotionCurve,
+    pub reduced_motion: bool,
+}
+
+impl MotionProfile {
+    pub fn content_hash(&self) -> u32 {
+        let mut hash: u32 = 0x811c_9dc5;
+        let bytes = format!("{:?}", self);
+        for b in bytes.bytes() {
+            hash ^= b as u32;
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        hash
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowProfile {
+    pub blur: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub opacity: f32,
+}
+
+impl ShadowProfile {
+    pub fn content_hash(&self) -> u32 {
+        let mut hash: u32 = 0x811c_9dc5;
+        let bytes = format!("{:?}", self);
+        for b in bytes.bytes() {
+            hash ^= b as u32;
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        hash
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManagedRegion {
+    pub region_id: u64,
+    pub quad: [f32; 8],
+    pub radius: f32,
+    pub profile_id: u64,
+    pub motion_id: u64,
+    pub shadow_id: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntentUpdate {
+    pub region_id: u64,
+    pub intent: IntentState,
+}
+
+#[derive(Clone, Debug)]
+pub enum MaterialsV5Command {
+    SetProfile {
+        id: u64,
+        profile: MaterialProfile,
+        hash: u32,
+    },
+    SetMotionProfile {
+        id: u64,
+        profile: MotionProfile,
+        hash: u32,
+    },
+    SetShadowProfile {
+        id: u64,
+        profile: ShadowProfile,
+        hash: u32,
+    },
+    AddManagedRegion(ManagedRegion),
+    SetIntent(IntentUpdate),
+}
+
+pub trait MaterialsV5Emitter {
+    fn queue(&mut self, cmd: MaterialsV5Command);
+}
+
+#[derive(Default)]
+pub struct MaterialsV5Buffer {
+    queue: VecDeque<MaterialsV5Command>,
+    profile_hashes: std::collections::HashSet<u32>,
+}
+
+impl MaterialsV5Buffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl MaterialsV5Emitter for MaterialsV5Buffer {
+    fn queue(&mut self, cmd: MaterialsV5Command) {
+        let hash = match &cmd {
+            MaterialsV5Command::SetProfile { hash, .. }
+            | MaterialsV5Command::SetMotionProfile { hash, .. }
+            | MaterialsV5Command::SetShadowProfile { hash, .. } => Some(*hash),
+            _ => None,
+        };
+        if let Some(h) = hash
+            && !self.profile_hashes.insert(h)
+        {
+            return;
+        }
+        self.queue.push_back(cmd);
+    }
+}
+
+impl MaterialsV5Buffer {
+    pub fn drain(&mut self) -> Vec<MaterialsV5Command> {
+        self.queue.drain(..).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_deterministic() {
+        let p = MaterialProfile {
+            kind: MaterialKind::Glass,
+            refraction_px: 18.0,
+            chromatic_fringe: 0.28,
+            absorption: 0.1,
+            press_shade: 0.2,
+            rest_x: 0.15,
+            rest_y: 0.0,
+            rim_reach: 125.0,
+            halo_radius: 85.0,
+            halo_opacity: 0.1,
+            rim_opacity: 0.5,
+            nested_rim_opacity: 0.3,
+            move_duration_ms: 90,
+            rest_duration_ms: 600,
+            blur_levels: BlurLevels::Half,
+            prefs: ProfilePrefs(0),
+            compositor_owned: true,
+        };
+        assert_eq!(p.content_hash(), p.content_hash());
+    }
+
+    #[test]
+    fn emitter_dedups() {
+        let mut buf = MaterialsV5Buffer::new();
+        let p = MaterialProfile {
+            kind: MaterialKind::Glass,
+            refraction_px: 18.0,
+            chromatic_fringe: 0.28,
+            absorption: 0.1,
+            press_shade: 0.2,
+            rest_x: 0.15,
+            rest_y: 0.0,
+            rim_reach: 125.0,
+            halo_radius: 85.0,
+            halo_opacity: 0.1,
+            rim_opacity: 0.5,
+            nested_rim_opacity: 0.3,
+            move_duration_ms: 90,
+            rest_duration_ms: 600,
+            blur_levels: BlurLevels::Half,
+            prefs: ProfilePrefs(0),
+            compositor_owned: true,
+        };
+        let h = p.content_hash();
+        buf.queue(MaterialsV5Command::SetProfile {
+            id: 1,
+            profile: p.clone(),
+            hash: h,
+        });
+        buf.queue(MaterialsV5Command::SetProfile {
+            id: 1,
+            profile: p,
+            hash: h,
+        });
+        assert_eq!(buf.len(), 1);
+    }
+}

@@ -3,6 +3,7 @@ pub mod button;
 pub mod compositor;
 pub mod controls;
 pub mod materials;
+pub mod materials_v5;
 pub mod optics;
 pub mod panel;
 pub mod pebble;
