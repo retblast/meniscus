@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
-    button, calendar, controls, dock, fonts, icons, level, materials, osd, panel, pebble,
+    app, button, calendar, controls, dock, icons, level, materials, osd, panel, pebble,
     row as row_component, slider, tab, text_input,
     theme::{BlurCapability, Meniscus, Preferences, Tokens},
     toast, toggle, tooltip,
@@ -571,76 +571,77 @@ impl Render for Gallery {
     }
 }
 
-fn main() {
-    let (families, font_files) = fonts::FontPreferences::default().resolve_fontconfig_with_files();
-    gpui_platform::application()
-        .with_assets(icons::Assets)
-        .run(move |cx| {
-            let text_system = std::sync::Arc::clone(cx.text_system());
-            let installed = text_system.all_font_names();
-            let font_file = fonts::resolve_emoji_font_file(font_files.emoji.as_deref());
-            cx.set_global(families);
-            let emoji_task = cx.background_executor().spawn(async move {
-                fonts::load_emoji_fallback(&text_system, &installed, font_file.as_deref());
+struct GalleryShell {
+    inner: Entity<Gallery>,
+}
+
+impl app::MeniscusApp for GalleryShell {
+    fn config() -> app::AppConfig {
+        app::AppConfig::default()
+            .with_app_id("org.rsuite.gallery")
+            .with_title("Meniscus Gallery")
+    }
+
+    fn init(
+        ctx: &mut app::AppContext,
+        window: &mut Window,
+        cx: &mut Context<app::AppHost<Self>>,
+    ) -> Self {
+        let focus = ctx.focus_handle().clone();
+        let inner = cx.new(|cx| {
+            let sample_input = cx.new(|cx| {
+                let defaults = Tokens::default();
+                let mut state = text_input::InputState::new(window, cx)
+                    .cursor_color(defaults.controls.text_cursor)
+                    .placeholder_color(defaults.colors.ink_3);
+                state.set_placeholder("Type a sample for the Type page", window, cx);
+                state
             });
-            cx.spawn(async move |cx| {
-                emoji_task.await;
-                cx.update(|cx| cx.refresh_windows());
-            })
-            .detach();
-            let task = cx.open_window(WindowOptions::default(), |window, cx| {
-                window.set_window_title("Meniscus Gallery");
-                cx.new(|cx| {
-                    let focus = cx.focus_handle();
-                    focus.focus(window, cx);
-                    let sample_input = cx.new(|cx| {
-                        let defaults = Tokens::default();
-                        let mut state = text_input::InputState::new(window, cx)
-                            .cursor_color(defaults.controls.text_cursor)
-                            .placeholder_color(defaults.colors.ink_3);
-                        state.set_placeholder("Type a sample for the Type page", window, cx);
-                        state
-                    });
-                    Gallery {
-                        demo: Demo::default(),
-                        sample_input,
-                        focus,
-                        scroll: controls::PageScroll::default(),
-                        dump: dump_channel(),
-                        preferences: gallery_preferences(),
-                        tokens: gallery_tokens(),
-                        pinned: false,
-                        count: 0,
-                        tabs: default_tabs(),
-                        active_tab: 0,
-                        next_tab_id: 3,
-                        panel_renderer: Rc::new(RefCell::new(panel::PanelRenderer::new())),
-                        osd_renderers: RefCell::new(vec![
-                            osd::PillRenderer::new(),
-                            osd::PillRenderer::new(),
-                            osd::PillRenderer::new(),
-                        ]),
-                        toast_renderer: Rc::new(RefCell::new(toast::ToastRenderer::new())),
-                        toast_demo: RefCell::new(ToastDemo::default()),
-                        osd_demo: RefCell::new(OsdDemo::default()),
-                        galaxy: galaxy_background(),
-                        animation_start: Instant::now(),
-                        tab_active_pane: 0,
-                        grouped_reveal: tab::GroupedTabReveal::default(),
-                        calendar: calendar::CalendarState::default(),
-                        wallpaper: synthetic_wallpaper(),
-                    }
-                })
-            });
-            cx.spawn(async move |_| {
-                if let Err(error) = task.await {
-                    eprintln!("Cannot open the gallery: {error}");
-                    std::process::exit(1);
-                }
-            })
-            .detach();
-            cx.activate(true);
+            Gallery {
+                demo: Demo::default(),
+                sample_input,
+                focus,
+                scroll: controls::PageScroll::default(),
+                dump: dump_channel(),
+                preferences: gallery_preferences(),
+                tokens: gallery_tokens(),
+                pinned: false,
+                count: 0,
+                tabs: default_tabs(),
+                active_tab: 0,
+                next_tab_id: 3,
+                panel_renderer: Rc::new(RefCell::new(panel::PanelRenderer::new())),
+                osd_renderers: RefCell::new(vec![
+                    osd::PillRenderer::new(),
+                    osd::PillRenderer::new(),
+                    osd::PillRenderer::new(),
+                ]),
+                toast_renderer: Rc::new(RefCell::new(toast::ToastRenderer::new())),
+                toast_demo: RefCell::new(ToastDemo::default()),
+                osd_demo: RefCell::new(OsdDemo::default()),
+                galaxy: galaxy_background(),
+                animation_start: Instant::now(),
+                tab_active_pane: 0,
+                grouped_reveal: tab::GroupedTabReveal::default(),
+                calendar: calendar::CalendarState::default(),
+                wallpaper: synthetic_wallpaper(),
+            }
         });
+        Self { inner }
+    }
+
+    fn render_content(
+        &mut self,
+        _ctx: &mut app::AppContext,
+        _window: &mut Window,
+        _cx: &mut Context<app::AppHost<Self>>,
+    ) -> AnyElement {
+        self.inner.clone().into_any_element()
+    }
+}
+
+fn main() {
+    app::run_app::<GalleryShell>();
 }
 
 #[cfg(test)]
