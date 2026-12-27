@@ -1074,6 +1074,8 @@ impl IntoElement for Input {
             .items_center()
             .gap(px(6.))
             .min_w_0()
+            .h_full()
+            .min_h(px(CARET_HEIGHT))
             .when(self.full_width, |el| el.w_full())
             .when_some(self.prefix, |el, prefix| el.child(prefix))
             .child(self.state)
