@@ -1212,13 +1212,6 @@ impl Default for Slider {
 // region:    --- Radii
 
 impl Radii {
-    /// The radius of a corner inside a rounded container, by the concentric
-    /// rule of section 3: the container's radius less the padding between
-    /// them, at least [`Radii::minimum`] and at most the container's own.
-    ///
-    /// Inside a 14 px container with 6 px of padding that is 8 px. A frost
-    /// panel's 16 px padding would leave nothing, so its contents take the
-    /// minimum.
     /// The single canonical radius for compositor-rounded windows and
     /// Meniscus containers and panels. `container` remains the stored
     /// field; this is an alias so callers use one name.
@@ -1226,6 +1219,13 @@ impl Radii {
         self.container
     }
 
+    /// The radius of a corner inside a rounded container, by the concentric
+    /// rule of section 3: the container's radius less the padding between
+    /// them, at least [`Radii::minimum`] and at most the container's own.
+    ///
+    /// Inside a 14 px container with 6 px of padding that is 8 px. A frost
+    /// panel's 16 px padding would leave nothing, so its contents take the
+    /// minimum.
     pub fn concentric(&self, outer: f32, padding: f32) -> f32 {
         (outer - padding).max(self.minimum).min(outer)
     }

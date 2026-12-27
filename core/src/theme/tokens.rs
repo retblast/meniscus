@@ -638,13 +638,13 @@ impl Tokens {
         }
     }
 
-    /// The corner radius of anything placed directly in a frost panel's
-    /// padding, by the concentric rule.
     /// The canonical window and container corner radius.
     pub fn window_radius(&self) -> f32 {
         self.radii.window()
     }
 
+    /// The corner radius of anything placed directly in a frost panel's
+    /// padding, by the concentric rule.
     pub fn inset_radius(&self) -> f32 {
         self.radii
             .concentric(self.radii.container, self.spacing.panel_padding)
