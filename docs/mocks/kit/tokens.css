@@ -53,7 +53,14 @@
 	--mn-radius-field: 11px;
 	--mn-radius-group: 14px;
 	--mn-radius-container: 16px;
+	--mn-radius-window: 16px;
 	--mn-radius-min: 6px;
+
+	/* Window rim glint */
+	--mn-window-rim-width: 1px;
+	--mn-window-rim-opacity: 14%;
+	--mn-window-rim-reach: 125px;
+	--mn-window-rim-color: #ffffff;
 
 	/* Spacing */
 	--mn-space-1: 4px;

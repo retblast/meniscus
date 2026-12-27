@@ -344,6 +344,21 @@ the stack as optically cumulative:
 - **No double client tint or saturation.** The client draws one tint and the content for each layer; the compositor owns the cumulative optics. Contrast is checked on the composed stack, and `reduced_transparency`, `high_contrast` and `power_saver` still disable the compositor effect and use solid fallbacks.
 - **App-internal content requires a layer split.** Rcomp only sees what is below a surface. For pebbles refracting an app's own artwork or cards, the app places content on a base layer and pebble/chrome on a transparent overlay layer and submits region hints for the overlay. Region hints still describe only geometry and semantic tag; the compositor owns the effect implementation.
 
+### Zero corner-artifact invariant
+
+- **Canonical window/container radius.** `Meniscus::radii.container`
+  is the single canonical radius for compositor-rounded windows and
+  Meniscus containers and panels. `radii.window()` is its alias.
+- **Compositor rim-glint tokens.** `WindowRim` carries `width_px`,
+  `opacity`, `reach_px`, and `color`. Its opacity is gated off under
+  `reduced_transparency`, `power_saver`, and `high_contrast`.
+- **Antialiased SDF coverage.** Compositor passes (`blit.wgsl`,
+  `kawase.wgsl`, `rim.wgsl`) and Meniscus/GPUI rounded corners must
+  use `rounded_box_sdf` coverage: discard outside `dist >= 0.5`, and
+  apply premultiplied `cov = clamp(0.5 - dist, 0.0, 1.0)` across the
+  1 px AA band. Rounded corners must show no jagged pixels, dark
+  halos, or unclipped CSD fringes.
+
 ### Meniscus GPUI adapter
 
 `meniscus_ui::compositor` bridges Meniscus region hints to the generic GPUI

@@ -31,6 +31,9 @@ pub struct Meniscus {
     pub droplet: Droplet,
     pub fallback: Fallbacks,
     pub radii: Radii,
+
+    /// Compositor rim-glint tokens for window edges.
+    pub window_rim: WindowRim,
     pub spacing: Spacing,
     pub controls: Controls,
     pub motion: Motion,
@@ -569,6 +572,38 @@ pub struct Radii {
 
     /// The least radius a concentric inner corner may take, 6. *(new, rshell)*
     pub minimum: f32,
+}
+
+/// Compositor rim-glint tokens for window edges.
+///
+/// The compositor draws a 1 px glint along a window's rounded edge.
+/// The opacity matches rcomp's `0.14` fallback; the reach matches
+/// `ControlLighting::rim_light_reach`.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+pub struct WindowRim {
+    /// Glint width in px.
+    pub width_px: f32,
+
+    /// Glint opacity, gated off under solid preferences.
+    pub opacity: Opacity,
+
+    /// How far the glint's light reaches in px.
+    pub reach_px: f32,
+
+    /// Glint colour.
+    pub color: Color,
+}
+
+impl Default for WindowRim {
+    fn default() -> Self {
+        Self {
+            width_px: 1.0,
+            opacity: Opacity::from_percent(14),
+            reach_px: 125.0,
+            color: Color::white(),
+        }
+    }
 }
 
 /// Spacing in px. §5.3
@@ -1184,6 +1219,13 @@ impl Radii {
     /// Inside a 14 px container with 6 px of padding that is 8 px. A frost
     /// panel's 16 px padding would leave nothing, so its contents take the
     /// minimum.
+    /// The single canonical radius for compositor-rounded windows and
+    /// Meniscus containers and panels. `container` remains the stored
+    /// field; this is an alias so callers use one name.
+    pub const fn window(&self) -> f32 {
+        self.container
+    }
+
     pub fn concentric(&self, outer: f32, padding: f32) -> f32 {
         (outer - padding).max(self.minimum).min(outer)
     }

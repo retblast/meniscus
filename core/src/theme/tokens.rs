@@ -11,7 +11,7 @@
 
 use crate::theme::color::{Color, MIN_MARK_CONTRAST, MIN_TEXT_CONTRAST, Opacity};
 use crate::theme::contrast::{Backdrop, Surface};
-use crate::theme::meniscus::{Controls, Fallbacks, Meniscus, Palette, Radii, Spacing};
+use crate::theme::meniscus::{Controls, Fallbacks, Meniscus, Palette, Radii, Spacing, WindowRim};
 use crate::theme::motion::Motion;
 use crate::theme::preferences::Preferences;
 use crate::theme::surface_tag::BlurCapability;
@@ -412,6 +412,9 @@ pub struct Tokens {
 
     /// The radii, with the least concentric radius the user chose.
     pub radii: Radii,
+
+    /// Compositor rim-glint tokens, with opacity gated off under solid preferences.
+    pub window_rim: WindowRim,
     pub spacing: Spacing,
 
     /// The sizes of the control shapes.
@@ -637,6 +640,11 @@ impl Tokens {
 
     /// The corner radius of anything placed directly in a frost panel's
     /// padding, by the concentric rule.
+    /// The canonical window and container corner radius.
+    pub fn window_radius(&self) -> f32 {
+        self.radii.window()
+    }
+
     pub fn inset_radius(&self) -> f32 {
         self.radii
             .concentric(self.radii.container, self.spacing.panel_padding)
@@ -656,6 +664,7 @@ impl Tokens {
             droplet,
             fallback,
             mut radii,
+            window_rim,
             spacing,
             controls,
             motion,
@@ -707,6 +716,10 @@ impl Tokens {
             || preferences.power_saver
             || preferences.force_opaque
             || !preferences.compositor_blur.is_supported();
+        let mut window_rim = window_rim;
+        if solid {
+            window_rim.opacity = Opacity::from_percent(0);
+        }
         let [
             mut ambient,
             mut utility,
@@ -875,6 +888,7 @@ impl Tokens {
                 frost: frost_opacity,
             },
             radii,
+            window_rim,
             spacing,
             controls,
             motion,
@@ -1663,6 +1677,43 @@ mod tests {
         assert!(!tokens.uses_solid_fallbacks());
         assert_eq!(tokens.compositor_blur(), BlurCapability::Supported);
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_core_theme_window_radius_matches_container() -> Result<()> {
+        let radii = Radii::default();
+        assert_eq!(radii.window(), radii.container);
+        let tokens = test_tokens();
+        assert_eq!(tokens.window_radius(), tokens.radii.container);
+        Ok(())
+    }
+
+    #[test]
+    fn test_core_theme_window_rim_gated_by_solid_prefs() -> Result<()> {
+        let supported = test_tokens();
+        assert_eq!(supported.window_rim.opacity, Opacity::from_percent(14));
+        for preferences in [
+            Preferences {
+                reduced_transparency: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                power_saver: true,
+                ..supported.preferences()
+            },
+            Preferences {
+                high_contrast: true,
+                ..supported.preferences()
+            },
+        ] {
+            let tokens = Tokens::new(Meniscus::default(), preferences);
+            assert_eq!(
+                tokens.window_rim.opacity,
+                Opacity::from_percent(0),
+                "{preferences:?}"
+            );
+        }
         Ok(())
     }
 
