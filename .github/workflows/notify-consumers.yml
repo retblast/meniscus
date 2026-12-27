@@ -1,6 +1,21 @@
 name: Notify consumers
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - docs/design-guide.md
+      - docs/design/**
+      - AGENTS.md
+      - agents/consumer-ui.md
+      - ui/src/theme/compositor.rs
+      - ui/src/theme/panel/**
+      - ui/src/theme/materials.rs
+      - core/src/theme/surface_tag.rs
+      - core/src/theme/tokens.rs
+      - core/src/theme/preferences.rs
+      - ui/src/theme/tab.rs
+      - ui/src/theme/tab_group.rs
   release:
     types: [published]
   workflow_dispatch:
@@ -17,6 +32,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: notify-consumers-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   notify:
@@ -35,12 +54,48 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Build notification summary
+        id: summary
+        if: steps.auth.outputs.ready == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SUMMARY: ${{ inputs.summary || '' }}
+          RELEASE_NAME: ${{ github.event.release.name || github.event.release.tag_name || '' }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$INPUT_SUMMARY" ]; then
+            summary="$INPUT_SUMMARY"
+          elif [ "$EVENT_NAME" = "release" ]; then
+            summary="$RELEASE_NAME"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            subject=$(git log -1 --pretty=%s "$HEAD_SHA")
+            short_sha=${HEAD_SHA:0:7}
+            changed=$(
+              jq -r '
+                [.commits[]? | (.added[]?, .modified[]?, .removed[]?)]
+                | unique
+                | join(", ")
+              ' "$GITHUB_EVENT_PATH" 2>/dev/null || true
+            )
+            if [ -n "$changed" ]; then
+              summary="Spec update (${short_sha}): ${subject} [changed: ${changed}]"
+            else
+              summary="Spec update (${short_sha}): ${subject}"
+            fi
+          else
+            summary=""
+          fi
+          {
+            echo "text<<__EOF__"
+            echo "$summary"
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
       - name: Sync rolling meniscus pin issues across App installations
         if: steps.auth.outputs.ready == 'true'
         env:
           CONSUMER_SYNC_APP_ID: ${{ secrets.CONSUMER_SYNC_APP_ID }}
           CONSUMER_SYNC_PRIVATE_KEY: ${{ secrets.CONSUMER_SYNC_PRIVATE_KEY }}
-          SUMMARY: ${{ inputs.summary || github.event.release.name || github.event.release.tag_name || '' }}
+          SUMMARY: ${{ steps.summary.outputs.text }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           args=(--sha "${{ github.sha }}")

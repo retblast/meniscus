@@ -1394,6 +1394,8 @@ pub fn tab_folder_styled(
         .id(ElementId::from(format!("{folder_id}-panel")))
         .relative()
         .w_full()
+        .flex_1()
+        .min_h_0()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         });
@@ -1592,6 +1594,7 @@ fn ear_shape(
     }
 }
 
+#[cfg(test)]
 fn ear_hover_polygon(
     panel: Bounds<Pixels>,
     ear: Bounds<Pixels>,
@@ -1856,13 +1859,7 @@ impl Element for FolderTabsElement {
         let panel_id = self.panel.request_layout(window, cx);
         let shade_id = self.shade.request_layout(window, cx);
 
-        let outer_style = Style {
-            display: Display::Flex,
-            flex_direction: FlexDirection::Column,
-            size: size(relative(1.).into(), gpui::auto()),
-            flex_shrink: 0.,
-            ..Default::default()
-        };
+        let outer_style = folder_outer_style();
         let outer_id = window.request_layout(outer_style, [strip_id, panel_id, shade_id], cx);
 
         (
@@ -2157,15 +2154,13 @@ impl Element for FolderTabsElement {
             let mut fill_path = PathBuilder::fill();
             fill_path.add_polygon(&fill_pts, true);
             if let Ok(path) = fill_path.build() {
-                let fill_background: gpui::Background = if self.high_contrast {
-                    self.paper_top.into()
-                } else {
-                    gpui::linear_gradient(
-                        180.,
-                        gpui::linear_color_stop(self.paper_top, 0.),
-                        gpui::linear_color_stop(self.paper_bottom, 1.),
-                    )
-                };
+                let fill_background = unified_sheet_fill(
+                    self.paper_top,
+                    self.paper_bottom,
+                    self.active_hover_fill,
+                    self.active_ear_hover.get(),
+                    self.high_contrast,
+                );
                 window.paint_path(path, fill_background);
             }
 
@@ -2187,24 +2182,6 @@ impl Element for FolderTabsElement {
                 top_bevel,
                 self.high_contrast,
             );
-
-            if self.active_ear_hover.get()
-                && let Some(ear) = ear_bounds
-            {
-                let points = ear_hover_polygon(
-                    panel_bounds,
-                    ear,
-                    self.ear_radius,
-                    self.panel_radius,
-                    self.foot_radius,
-                );
-                let pts: Vec<_> = points.iter().map(|&[x, y]| point(px(x), px(y))).collect();
-                let mut path = PathBuilder::fill();
-                path.add_polygon(&pts, true);
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, self.active_hover_fill);
-                }
-            }
             if let Some(active_tab) = self.strip_tabs.get_mut(self.active) {
                 if let Some(clip) = active_tab_clip {
                     window.with_content_mask(Some(clip), |window| {
@@ -2258,6 +2235,38 @@ impl Element for FolderTabsElement {
             prepaint.max_scroll,
             self.fade_color,
         );
+    }
+}
+
+fn unified_sheet_fill(
+    paper_top: Rgba,
+    paper_bottom: Rgba,
+    active_hover_fill: Rgba,
+    hovered: bool,
+    high_contrast: bool,
+) -> gpui::Background {
+    if high_contrast {
+        paper_top.into()
+    } else if hovered {
+        active_hover_fill.into()
+    } else {
+        gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(paper_top, 0.),
+            gpui::linear_color_stop(paper_bottom, 1.),
+        )
+    }
+}
+
+fn folder_outer_style() -> Style {
+    Style {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        size: size(relative(1.).into(), gpui::auto()),
+        flex_grow: 1.,
+        flex_shrink: 1.,
+        min_size: size(px(0.).into(), px(0.).into()),
+        ..Default::default()
     }
 }
 
@@ -2826,5 +2835,38 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_tab_folder_unified_sheet_fill_applies_gradient_and_hover_together() {
+        let slate = meniscus_core::theme::RiverSlate::for_dark(true);
+        let dark_terminal = Color::new(0x24, 0x24, 0x24, 0xff);
+        let (dark_top, dark_bottom) = stone_gradient(dark_terminal, &slate);
+        let accent = Color::new(0x4a, 0x90, 0xe2, 0xff);
+        let dark_hover = to_rgba(dark_terminal.mix(accent, 0.06).mix(Color::white(), 0.05));
+
+        let idle_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, false, false);
+        assert_eq!(
+            idle_bg,
+            gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(dark_top, 0.),
+                gpui::linear_color_stop(dark_bottom, 1.),
+            )
+        );
+        let hover_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, true, false);
+        assert_eq!(hover_bg, dark_hover.into());
+        let hc_bg = unified_sheet_fill(dark_top, dark_bottom, dark_hover, true, true);
+        assert_eq!(hc_bg, dark_top.into());
+    }
+
+    #[test]
+    fn test_tab_folder_outer_style_grows_to_fill_parent() {
+        let style = folder_outer_style();
+        assert_eq!(style.display, Display::Flex);
+        assert_eq!(style.flex_direction, FlexDirection::Column);
+        assert_eq!(style.flex_grow, 1.);
+        assert_eq!(style.flex_shrink, 1.);
+        assert_eq!(style.min_size.height, px(0.).into());
     }
 }

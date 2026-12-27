@@ -261,6 +261,23 @@ as a compatibility alias for the compact chip radius.
   layout and hit targets unchanged. Idle frames are not requested; marquee and
   reveal frames only run while active.
 
+#### Tab content and stone gradient
+
+Choose the tab fill strategy based on whether the content paints on the stone
+sheet or replaces it with an opaque surface:
+
+- **Paint-on-stone content** (native UI, editors, translucent terminal grids):
+  paint the stone gradient and hover accent across the unified tab ear and sheet
+  polygon together so there is no seam between ear and panel.
+- **Opaque / embedded content** (web views such as `rweb`, video, offscreen
+  surfaces): fit the full content inside the tab sheet with rounded corners
+  matching `TabStyle::panel_radius` and overflow clipping enabled. Do not let
+  sharp corners poke past the folder sheet.
+- **Smart ear blend for embedded content:** optionally paint the stone gradient
+  top-to-bottom on the tab ears only and blend the ear's bottom edge into the
+  embedded content's top surface color. Scrolled content then reads as
+  continuous with the tab chrome.
+
 ### Sea-glass rows and switchers
 - `controls::segmented` renders a vector of pebble buttons inside one tinted
   track with rounded pill ends. Each choice uses the shared pebble face,
@@ -660,6 +677,28 @@ and stable hit targets.
   [docs/mocks/tactile-pebble.html](mocks/tactile-pebble.html) (includes the
   draggable glass-pebble refraction lab, `Refraction` and `Chromatic fringe`
   sliders, seven-tone sea-glass palette, optical pebbles, and chat composer).
+
+## Continuous animations and live meters
+
+Small repeating animations and noisy live readouts keep the GPU and compositor
+awake even when the desktop is idle. Follow these rules for marquees, spinners,
+live sensors, and meters:
+
+- **Gate repeating animations on active state.** Pause continuous animations
+  when media is paused, the surface is hidden or unfocused, or
+  `reduced_motion` is enabled.
+- **Prefer finite animations on always-visible surfaces.** On bars, docks, and
+  panels, use event-triggered motion (for example, scroll once on track change
+  or on hover) instead of infinite loops.
+- **Rate-limit and deadband live meters.** Quantize or deadband sensor values so
+  small noisy fluctuations do not force steady 1 Hz full-surface redraws.
+- **Scope damage for continuous motion.** When continuous motion is necessary,
+  isolate it to a small damaged region or a subsurface/viewport-offset layer.
+  Do not invalidate an entire panel or bar surface for one moving child.
+- **Measured baseline (`retblast/rshell#85`, `retblast/meniscus#47`).** Under
+  `rcomp`, `intel_gpu_top` measured a 30 fps media marquee inside `rshell`'s
+  full-width top bar at 16.7%–18.0% `Render/3D` busy time, keeping iGPU RC6
+  sleep residency down to 13.6%–18.9%.
 
 ## Native-first suite philosophy
 

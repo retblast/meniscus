@@ -344,6 +344,28 @@ toast_card(
 
 Note that `toast_card` callbacks take `(&mut Window, &mut App)`, not `cx.listener` directly; capture `cx.weak_entity()` inside the closure. For animated slide/fade lifecycles, use `toast::ToastRenderer`.
 
+### 5.12 Smooth resizing (`meniscus_ui::smooth_resize`)
+
+Use `smooth_resize::SmoothResize` to ease window and surface bounds with the shared motion duration (`tokens.motion.durations.small`) and ease-out curve (`tokens.motion.ease_out`).
+
+```rust
+use std::time::Instant;
+use meniscus_ui::smooth_resize::SmoothResize;
+
+let mut resize = SmoothResize::from_motion(initial_bounds, &tokens.motion);
+if resize.resize_to(target_bounds, Instant::now(), tokens.prefs.reduced_motion) {
+    // Request a frame tick while resize.is_animating() is true.
+}
+let displayed_bounds = resize.tick(Instant::now());
+if let Some(size) = resize.settled_size() {
+    // Commit the underlying engine resize (e.g. webview or PTY) once settled.
+}
+```
+
+- While `is_animating()` is `true`, scale the existing backing frame to `displayed_bounds` instead of thrashing the underlying engine on every frame.
+- Retargeting mid-animation starts smoothly from the current eased bounds.
+- Under `reduced_motion`, `resize_to` snaps immediately and `settled_size()` returns `Some(target.size)`.
+
 ## 6. Bundled icons (`meniscus_ui::icons::IconName`)
 
 Currently bundled (45 icons):

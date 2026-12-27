@@ -6,5 +6,6 @@ pub mod materials;
 pub mod optics;
 pub mod panel;
 pub mod pebble;
+pub mod smooth_resize;
 pub mod tab;
 pub mod tab_group;
