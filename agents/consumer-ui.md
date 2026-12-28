@@ -423,3 +423,11 @@ changes the signature of any consumer-facing control, material helper, token
 field, `SurfaceTag`, `Radii` field, `IconName` variant, or HTML mock kit class,
 update this file in the same pull request and refresh the verified commit SHA
 in the opening paragraph.
+
+## Batch 1 additions
+
+- `meniscus_client::BlurEffects` and `select_blur_effects(interfaces)` for
+  Wayland blur/material capability selection.
+- `meniscus_ui::theme::button::icon_button_with_focus(..., focus_handle, ...)`.
+- `meniscus_core::theme::SurfaceRegion::with_clip_rect(clip)` and
+  `intersect_clip(clip)`.
