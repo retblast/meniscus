@@ -37,7 +37,13 @@ impl Fnv1a {
     }
 
     fn write_f32(&mut self, v: f32) {
-        let bits = if v == 0.0 { 0.0_f32.to_bits() } else { v.to_bits() };
+        let bits = if v.is_nan() {
+            f32::NAN.to_bits()
+        } else if v == 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            v.to_bits()
+        };
         self.write_bytes(&bits.to_le_bytes());
     }
 
@@ -391,6 +397,31 @@ mod tests {
         let mut neg_zero = sample_material_profile();
         neg_zero.rest_y = -0.0;
         assert_eq!(profile.content_hash(), neg_zero.content_hash());
+    }
+
+    #[test]
+    fn test_write_f32_canonicalizes_nan_payloads_and_signed_zero() {
+        let mut nan_one = Fnv1a::new();
+        nan_one.write_f32(f32::from_bits(0x7fc0_0001));
+        let mut nan_two = Fnv1a::new();
+        nan_two.write_f32(f32::from_bits(0x7fc0_0002));
+        assert_eq!(nan_one.finish(), nan_two.finish());
+
+        let mut negative_zero = Fnv1a::new();
+        negative_zero.write_f32(-0.0);
+        let mut positive_zero = Fnv1a::new();
+        positive_zero.write_f32(0.0);
+        assert_eq!(negative_zero.finish(), positive_zero.finish());
+
+        // Canonicalization also applies through a profile content hash.
+        let mut nan_payload_one = sample_material_profile();
+        nan_payload_one.absorption = f32::from_bits(0x7fc0_0001);
+        let mut nan_payload_two = sample_material_profile();
+        nan_payload_two.absorption = f32::from_bits(0x7fc0_0002);
+        assert_eq!(
+            nan_payload_one.content_hash(),
+            nan_payload_two.content_hash()
+        );
     }
 
     #[test]
