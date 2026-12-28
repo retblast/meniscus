@@ -206,7 +206,7 @@ pub fn compositor_tag(tag: SurfaceTag) -> CompositorTag {
 /// regions return `None`. The radius is clamped to half the shorter clipped
 /// side. Preferences are not applied here; use [`regions`] for a
 /// preference-resolved list. A valid `clip_rect` is forwarded through the
-/// version 6 constructor; see [`convert_clipped`] for validation.
+/// version 6 constructor; see `convert_clipped` for validation.
 pub fn region(region: SurfaceRegion, surface: [f32; 2]) -> Option<CompositorRegion> {
     let clip_rect = region.clip_rect;
     let clipped = region.clipped(surface)?;
