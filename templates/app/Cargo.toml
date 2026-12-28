@@ -10,4 +10,4 @@ publish = false
 # Pin exact commit revisions before building.
 # Copy the matching gpui revision from retblast/meniscus Cargo.lock.
 meniscus-ui = { git = "https://github.com/retblast/meniscus.git", rev = "0000000000000000000000000000000000000000" }
-gpui = { git = "https://github.com/retblast/gpui.git", rev = "32e777506226813e1a20199347e121230894e21e" }
+gpui = { git = "https://github.com/retblast/gpui.git", branch = "meniscus" }
