@@ -124,8 +124,12 @@ impl SurfaceTag {
 ///
 /// A retained entry is valid only while its cache key is unchanged. The
 /// compositor must invalidate the cached backdrop when any of these change:
-/// overlapping damage within the filter margin, `z_order` stacking changes,
-/// `clip_rect`, glass/pad geometry, output scale, or `params_hash`.
+/// overlapping damage within the filter margin, `clip_rect` (a field on
+/// [`SurfaceRegion`]), or the compositor-side cache-key inputs `z_order`,
+/// glass/pad geometry, output scale, and `params_hash`. Those compositor-side
+/// inputs are supplied outside `SurfaceRegion`; they are not fields on
+/// `SurfaceRegion`. Wire forwarding of `backdrop_retention` through GPUI's
+/// `CompositorRegion` is pending.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum BackdropRetention {
     /// Cache the static backdrop blur; the default.
@@ -328,6 +332,8 @@ impl SurfaceOptics {
 mod tests {
     use super::*;
 
+    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn test_surface_tag_wire_names_and_blur() {
         assert_eq!(SurfaceTag::None.as_str(), "none");
@@ -471,8 +477,6 @@ mod tests {
         let bad_from_none = base.intersect_clip([0., 0., 0., 0.]);
         assert_eq!(bad_from_none.clip_rect, None);
     }
-
-    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     #[test]
     fn test_surface_tag_backdrop_retention_default_is_retained() -> Result<()> {
