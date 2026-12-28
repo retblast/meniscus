@@ -5,6 +5,8 @@
 //! [`SmoothResize`] tracking, and font/emoji startup, while applications own
 //! domain state and content views.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
@@ -389,6 +391,103 @@ pub fn run_app<A: MeniscusApp>() {
         });
 }
 
+/// Typed outcome of a picker, modal, or app exit flow.
+///
+/// A picker window resolves to either a typed value ([`AppOutcome::Accepted`])
+/// or to [`AppOutcome::Cancelled`] when the user cancels or the window is
+/// dropped without resolving.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppOutcome<T> {
+    /// The flow completed successfully with a typed value.
+    Accepted(T),
+    /// The flow was cancelled (user action, window close, or drop without resolve).
+    Cancelled,
+}
+
+/// A one-shot exit/result slot for picker and modal windows.
+///
+/// Resolves exactly once. [`ExitSlot::resolve`] is idempotent: only the first
+/// call takes effect and returns `true`; later calls return `false` and never
+/// panic. Dropping the slot without resolving reports
+/// [`AppOutcome::Cancelled`] when consumed with [`ExitSlot::into_outcome`].
+///
+/// This is single-threaded (`Rc<RefCell<...>>`) to match GPUI's entity/window
+/// model (see [`crate::tab_group::GroupedTabReveal`]). A background D-Bus
+/// portal listener must marshal its resolution onto the GPUI thread — for
+/// example by sending the outcome over a channel consumed in `cx.spawn` —
+/// before calling [`ExitSlot::resolve`].
+#[derive(Clone)]
+pub struct ExitSlot<T> {
+    inner: Rc<RefCell<ExitSlotInner<T>>>,
+}
+
+struct ExitSlotInner<T> {
+    outcome: Option<AppOutcome<T>>,
+}
+
+impl<T> ExitSlot<T> {
+    /// Create a new unresolved exit slot.
+    pub fn new() -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(ExitSlotInner { outcome: None })),
+        }
+    }
+
+    /// Resolve the slot exactly once.
+    ///
+    /// Returns `true` if this call performed the resolution (the first one).
+    /// Subsequent calls return `false` and leave the existing outcome untouched.
+    /// Never panics, even on double-resolve.
+    pub fn resolve(&self, outcome: AppOutcome<T>) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.outcome.is_some() {
+            return false;
+        }
+        inner.outcome = Some(outcome);
+        true
+    }
+
+    /// Whether the slot has been resolved.
+    pub fn is_resolved(&self) -> bool {
+        self.inner.borrow().outcome.is_some()
+    }
+
+    /// Observe the current outcome without consuming the slot.
+    ///
+    /// Returns `None` until the slot is resolved. Requires `T: Clone` because
+    /// the stored outcome is copied out.
+    pub fn outcome(&self) -> Option<AppOutcome<T>>
+    where
+        T: Clone,
+    {
+        self.inner.borrow().outcome.clone()
+    }
+
+    /// Consume the slot and return its outcome, or
+    /// [`AppOutcome::Cancelled`] if it was never resolved.
+    ///
+    /// The `T: Clone` bound is unconditional because the implementation is
+    /// one function, not two paths: when this is the last handle, the stored
+    /// value is moved out without cloning, but when another handle is still
+    /// alive the stored outcome is cloned out for this handle and the other
+    /// handle keeps observing the same outcome.
+    pub fn into_outcome(self) -> AppOutcome<T>
+    where
+        T: Clone,
+    {
+        match Rc::try_unwrap(self.inner) {
+            Ok(rc) => rc.into_inner().outcome.unwrap_or(AppOutcome::Cancelled),
+            Err(rc) => rc.borrow().outcome.clone().unwrap_or(AppOutcome::Cancelled),
+        }
+    }
+}
+
+impl<T> Default for ExitSlot<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +586,72 @@ mod tests {
             ctx.update_resize(next, now),
             Some(size(px(1024.), px(768.)))
         );
+    }
+
+    #[test]
+    fn test_exit_slot_resolve_accepted() {
+        let slot = ExitSlot::<i32>::new();
+        assert!(!slot.is_resolved());
+        assert!(slot.resolve(AppOutcome::Accepted(42)));
+        assert!(slot.is_resolved());
+        assert_eq!(slot.outcome(), Some(AppOutcome::Accepted(42)));
+    }
+
+    #[test]
+    fn test_exit_slot_resolve_cancelled() {
+        let slot = ExitSlot::<String>::new();
+        assert!(slot.resolve(AppOutcome::Cancelled));
+        assert!(slot.is_resolved());
+        assert_eq!(slot.outcome(), Some(AppOutcome::Cancelled));
+    }
+
+    #[test]
+    fn test_exit_slot_double_resolve_is_idempotent() {
+        let slot = ExitSlot::<i32>::new();
+        assert!(slot.resolve(AppOutcome::Accepted(1)));
+        assert!(!slot.resolve(AppOutcome::Accepted(2)));
+        assert!(!slot.resolve(AppOutcome::Cancelled));
+        assert_eq!(slot.outcome(), Some(AppOutcome::Accepted(1)));
+    }
+
+    #[test]
+    fn test_exit_slot_into_outcome_with_live_clone_returns_resolved() {
+        let slot = ExitSlot::<i32>::new();
+        let other = slot.clone();
+        assert!(slot.resolve(AppOutcome::Accepted(11)));
+        // Err branch: another handle is alive, so the outcome is cloned out.
+        assert_eq!(slot.into_outcome(), AppOutcome::Accepted(11));
+        // The surviving handle still observes the same single outcome.
+        assert_eq!(other.outcome(), Some(AppOutcome::Accepted(11)));
+        assert!(other.is_resolved());
+    }
+
+    #[test]
+    fn test_exit_slot_into_outcome_with_live_clone_unresolved_is_cancelled() {
+        let slot = ExitSlot::<i32>::new();
+        let _other = slot.clone();
+        // Err branch with no resolution reports Cancelled.
+        assert_eq!(slot.into_outcome(), AppOutcome::Cancelled);
+    }
+
+    #[test]
+    fn test_exit_slot_drop_without_resolve_is_cancelled() {
+        let outcome = {
+            let slot = ExitSlot::<i32>::new();
+            // Intentionally never resolved.
+            slot.into_outcome()
+        };
+        assert_eq!(outcome, AppOutcome::Cancelled);
+    }
+
+    #[test]
+    fn test_exit_slot_clone_handle_resolves_once() {
+        let slot = ExitSlot::<i32>::new();
+        let handle = slot.clone();
+        assert!(slot.resolve(AppOutcome::Accepted(7)));
+        // The second handle observes the same single resolution.
+        assert!(!handle.resolve(AppOutcome::Accepted(8)));
+        assert_eq!(slot.outcome(), Some(AppOutcome::Accepted(7)));
+        assert_eq!(handle.outcome(), Some(AppOutcome::Accepted(7)));
     }
 }

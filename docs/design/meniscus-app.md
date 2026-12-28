@@ -227,3 +227,110 @@ Porting `gallery/src/main.rs` deletes its manual shell setup while leaving `gall
 - **Multi-window model:** Support per-window `MeniscusApp` instances for complex multi-window apps, while keeping simple process-level `run_app::<A>()` ergonomics for single-window apps.
 - **Resource grouping (cgroups):** Account for cgroup placement so apps and windows map cleanly to process/resource groups for isolation, memory limits, and scheduling.
 - **Tab surface default:** Keep the stone gradient enabled by default on `TabStyle`, and provide an opt-in flat flag on `TabStyle` for surfaces that need a uniform fill.
+
+## 8. Typed exit values and on-demand picker flows
+
+Some applications need a modal or picker window that returns a typed value to a
+background service. Examples:
+
+- A D-Bus desktop-portal listener opens a file picker on demand and returns the
+  selected file to the requesting caller.
+- A chooser dialog returns `Accepted(option)` when confirmed and `Cancelled`
+  when dismissed.
+
+### 8.1 Exit slot
+
+`meniscus_ui::app::ExitSlot<T>` is a one-shot, single-threaded result slot that
+matches GPUI's `Rc<RefCell<...>>` convention (the same convention used by
+`tab_group::GroupedTabReveal`). A host creates one slot per picker flow, clones
+the handle into the picker window and any resolution bridge, and calls
+`resolve(AppOutcome::Accepted(value))` or `resolve(AppOutcome::Cancelled)` once.
+
+`resolve` is idempotent: only the first call takes effect and returns `true`;
+later calls return `false` and never panic. Dropping the slot without resolving
+reports `AppOutcome::Cancelled` via `into_outcome`.
+
+```rust
+use meniscus_ui::app::{AppOutcome, ExitSlot};
+
+let slot: ExitSlot<SelectedFile> = ExitSlot::new();
+let bridge = slot.clone();
+
+// Resolve on accept.
+bridge.resolve(AppOutcome::Accepted(selected));
+
+// Resolve on cancel or close. If accept already resolved the slot, this
+// second call is a no-op and returns false; resolve is idempotent.
+bridge.resolve(AppOutcome::Cancelled);
+
+// Drop without resolving -> Cancelled.
+let outcome = slot.into_outcome(); // AppOutcome::Cancelled if never resolved
+```
+
+### 8.2 Recommended D-Bus portal-host pattern
+
+The recommended pattern for a background D-Bus portal listener that spawns
+`open_window::<PickerApp>` windows on demand:
+
+1. **Host owns the slot.** Create one `ExitSlot<PickerResult>` per request and
+   keep it on the GPUI thread.
+2. **D-Bus thread never touches GPUI state.** `ExitSlot` is `Rc<RefCell<...>>`
+   and is `!Send`, so the background D-Bus listener sends the outcome over a
+   channel instead of holding the slot.
+3. **GPUI thread resolves.** Drain the channel in a `cx.spawn` task and call
+   `slot.resolve(...)`. The first resolution wins; later ones are ignored.
+4. **Open the picker on demand.** Call `open_window::<PickerApp>(cx)` when a
+   request arrives. `PickerApp: MeniscusApp` and `run_app::<PickerApp>()` stay
+   unchanged.
+5. **Resolve Cancelled on close.** `App::on_window_closed` is a global
+   subscription that fires for any closed window with its `WindowId`, not a
+   per-window callback. Register one handler, capture the picker's `WindowId`,
+   and only when the closed id matches resolve `AppOutcome::Cancelled`. The
+   call is idempotent, so a close arriving after an accept (or a duplicate
+   close) is a harmless no-op.
+6. **Keep `run_app::<A>()` backward compatible.** `MeniscusApp` and
+   `run_app::<A>()` are untouched; the exit slot is an opt-in helper, not a
+   trait change.
+
+Schematic:
+
+```rust
+let slot = ExitSlot::<PickerResult>::new();
+let slot_bridge = slot.clone();
+let (tx, rx) = std::sync::mpsc::channel::<AppOutcome<PickerResult>>();
+
+// Background D-Bus portal listener: sends outcomes, never touches GPUI.
+std::thread::Builder::new()
+    .name("dbus-portal".into())
+    .spawn(move || {
+        for request in portal_requests() {
+            let outcome = handle_portal_request(&request);
+            let _ = tx.send(outcome);
+        }
+    })?;
+
+// GPUI thread: drain the channel and resolve exactly once.
+cx.spawn(async move |mut cx| {
+    for outcome in rx.iter() {
+        if slot_bridge.resolve(outcome) {
+            cx.notify();
+        }
+    }
+})
+.detach();
+
+// Picker window opened on demand; resolve Cancelled if it closes unanswered.
+// `on_window_closed` is global, so filter by the picker's WindowId.
+let picker_id = /* WindowId returned when the picker window opens */;
+let close_slot = slot_bridge.clone();
+cx.on_window_closed(move |_cx, closed_id| {
+    if closed_id == picker_id {
+        // Idempotent: no-op if accept/cancel already resolved the slot.
+        let _ = close_slot.resolve(AppOutcome::Cancelled);
+    }
+})
+.detach();
+```
+
+`AppOutcome<T>` and `ExitSlot<T>` are `pub` in `meniscus_ui::app` and require no
+changes to `MeniscusApp` or `run_app::<A>()`.
