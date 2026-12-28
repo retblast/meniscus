@@ -271,6 +271,14 @@ pub fn handle_menu_key(
     }
 }
 
+fn entry_row_id(entry_id: &SharedString, fallback: String) -> SharedString {
+    if entry_id.is_empty() {
+        fallback.into()
+    } else {
+        entry_id.clone()
+    }
+}
+
 pub fn menu_panel(
     id: impl Into<SharedString>,
     entries: &[MenuEntry],
@@ -297,11 +305,18 @@ pub fn menu_panel(
             _ => {
                 let expanded = open_submenu_index == Some(i);
                 let is_submenu = entry.kind == MenuItemKind::Submenu;
-                let mut row = Row::new(format!("{id}-{i}"), entry.label.clone())
-                    .selected(active_index == Some(i))
-                    .disabled(entry.disabled);
-                if let Some(selected) = entry.selected {
-                    row = row.selected(selected);
+                // Keyboard active highlight wins over (and combines with)
+                // entry.selected: `entry.selected == Some(false)` must not
+                // erase an active_index highlight.
+                let selected = active_index == Some(i) || entry.selected.unwrap_or(false);
+                let mut row = Row::new(
+                    entry_row_id(&entry.id, format!("{id}-{i}")),
+                    entry.label.clone(),
+                )
+                .selected(selected)
+                .disabled(entry.disabled);
+                if entry.disabled && selected {
+                    row = row.aria_selected(false);
                 }
                 if let Some(shortcuts) = &entry.aria_keyshortcuts {
                     row = row.aria_keyshortcuts(shortcuts.clone());
@@ -332,11 +347,16 @@ pub fn menu_panel(
                             content = content.child(div().h_px().bg(separator_color));
                             continue;
                         }
-                        let mut child_row =
-                            Row::new(format!("{id}-{i}-{child_index}"), child.label.clone())
-                                .disabled(child.disabled);
+                        let mut child_row = Row::new(
+                            entry_row_id(&child.id, format!("{id}-{i}-{child_index}")),
+                            child.label.clone(),
+                        )
+                        .disabled(child.disabled);
                         if let Some(selected) = child.selected {
                             child_row = child_row.selected(selected);
+                        }
+                        if child.disabled && child.selected == Some(true) {
+                            child_row = child_row.aria_selected(false);
                         }
                         if let Some(shortcuts) = &child.aria_keyshortcuts {
                             child_row = child_row.aria_keyshortcuts(shortcuts.clone());
@@ -365,6 +385,13 @@ pub fn menu_panel(
 pub type MenuClickHandler = Arc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// One pointer-driven menu item. No [`MenuState`] or keyboard handling.
+///
+/// Separator items ignore the `action`/`icon`/`shortcut`/`on_click`
+/// builders: [`simple_menu_panel`] renders them as a hairline and drops
+/// any label, icon, shortcut, selection, or handler set on the item.
+/// Only [`MenuItemKind::Action`] and [`MenuItemKind::Separator`] can be
+/// constructed; `kind` is private so callers cannot build a `Submenu`
+/// variant that `simple_menu_panel` does not render.
 #[derive(Clone)]
 pub struct SimpleMenuItem {
     pub id: SharedString,
@@ -374,7 +401,7 @@ pub struct SimpleMenuItem {
     pub aria_keyshortcuts: Option<SharedString>,
     pub selected: Option<bool>,
     pub disabled: bool,
-    pub kind: MenuItemKind,
+    kind: MenuItemKind,
     pub on_click: Option<MenuClickHandler>,
 }
 
@@ -458,6 +485,10 @@ impl SimpleMenuItem {
 }
 
 /// Pointer-driven menu panel. Use for simple menus with per-item closures.
+///
+/// Each non-separator row is wrapped in `.occlude()` so a pointer press on
+/// the row is captured by that row (and its `on_click` handler) instead of
+/// falling through to elements behind the panel.
 pub fn simple_menu_panel(
     id: impl Into<SharedString>,
     items: Vec<SimpleMenuItem>,
@@ -475,9 +506,13 @@ pub fn simple_menu_panel(
             content = content.child(div().h_px().bg(separator_color));
             continue;
         }
-        let mut row = Row::new(format!("{id}-{i}"), item.label).disabled(item.disabled);
+        let row_id = entry_row_id(&item.id, format!("{id}-{i}"));
+        let mut row = Row::new(row_id, item.label).disabled(item.disabled);
         if let Some(selected) = item.selected {
             row = row.selected(selected);
+        }
+        if item.disabled && item.selected == Some(true) {
+            row = row.aria_selected(false);
         }
         if let Some(icon) = item.icon {
             row = row.leading_icon(icon);
@@ -725,5 +760,17 @@ mod tests {
         ];
         let _ = simple_menu_panel("simple", items, &tokens);
         let _ = simple_menu_panel("empty", Vec::new(), &tokens);
+    }
+
+    #[test]
+    fn test_menu_entry_row_id_explicit_and_fallback() {
+        assert_eq!(
+            entry_row_id(&SharedString::from("open"), "sm-0".to_string()),
+            SharedString::from("open")
+        );
+        assert_eq!(
+            entry_row_id(&SharedString::from(""), "sm-0".to_string()),
+            SharedString::from("sm-0")
+        );
     }
 }
