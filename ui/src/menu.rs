@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{IntoElement, SharedString, div, prelude::*};
+use gpui::{App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*, px};
 
 use crate::icons::IconName;
 use crate::row::Row;
@@ -22,6 +22,8 @@ pub struct MenuEntry {
     pub icon: Option<IconName>,
     pub shortcut: Option<SharedString>,
     pub disabled: bool,
+    pub selected: Option<bool>,
+    pub aria_keyshortcuts: Option<SharedString>,
     pub children: Vec<MenuEntry>,
     pub kind: MenuItemKind,
 }
@@ -34,6 +36,8 @@ impl MenuEntry {
             icon: None,
             shortcut: None,
             disabled: false,
+            selected: None,
+            aria_keyshortcuts: None,
             children: Vec::new(),
             kind: MenuItemKind::Action,
         }
@@ -46,6 +50,8 @@ impl MenuEntry {
             icon: None,
             shortcut: None,
             disabled: true,
+            selected: None,
+            aria_keyshortcuts: None,
             children: Vec::new(),
             kind: MenuItemKind::Separator,
         }
@@ -62,6 +68,8 @@ impl MenuEntry {
             icon: None,
             shortcut: None,
             disabled: false,
+            selected: None,
+            aria_keyshortcuts: None,
             children,
             kind: MenuItemKind::Submenu,
         }
@@ -79,6 +87,16 @@ impl MenuEntry {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    pub fn aria_keyshortcuts(mut self, shortcuts: impl Into<SharedString>) -> Self {
+        self.aria_keyshortcuts = Some(shortcuts.into());
         self
     }
 }
@@ -282,6 +300,12 @@ pub fn menu_panel(
                 let mut row = Row::new(format!("{id}-{i}"), entry.label.clone())
                     .selected(active_index == Some(i))
                     .disabled(entry.disabled);
+                if let Some(selected) = entry.selected {
+                    row = row.selected(selected);
+                }
+                if let Some(shortcuts) = &entry.aria_keyshortcuts {
+                    row = row.aria_keyshortcuts(shortcuts.clone());
+                }
                 if let Some(icon) = entry.icon {
                     row = row.leading_icon(icon);
                 } else if is_submenu {
@@ -311,6 +335,12 @@ pub fn menu_panel(
                         let mut child_row =
                             Row::new(format!("{id}-{i}-{child_index}"), child.label.clone())
                                 .disabled(child.disabled);
+                        if let Some(selected) = child.selected {
+                            child_row = child_row.selected(selected);
+                        }
+                        if let Some(shortcuts) = &child.aria_keyshortcuts {
+                            child_row = child_row.aria_keyshortcuts(shortcuts.clone());
+                        }
                         if let Some(icon) = child.icon {
                             child_row = child_row.leading_icon(icon);
                         }
@@ -327,6 +357,143 @@ pub fn menu_panel(
                 }
             }
         }
+    }
+    panel::frost_panel(id, 1.0, content, tokens)
+}
+
+/// Click handler for a [`SimpleMenuItem`].
+pub type MenuClickHandler = Arc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// One pointer-driven menu item. No [`MenuState`] or keyboard handling.
+#[derive(Clone)]
+pub struct SimpleMenuItem {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Option<IconName>,
+    pub shortcut: Option<SharedString>,
+    pub aria_keyshortcuts: Option<SharedString>,
+    pub selected: Option<bool>,
+    pub disabled: bool,
+    pub kind: MenuItemKind,
+    pub on_click: Option<MenuClickHandler>,
+}
+
+impl std::fmt::Debug for SimpleMenuItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SimpleMenuItem")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("icon", &self.icon)
+            .field("shortcut", &self.shortcut)
+            .field("aria_keyshortcuts", &self.aria_keyshortcuts)
+            .field("selected", &self.selected)
+            .field("disabled", &self.disabled)
+            .field("kind", &self.kind)
+            .field("on_click", &self.on_click.as_ref().map(|_| "..."))
+            .finish()
+    }
+}
+
+impl SimpleMenuItem {
+    pub fn action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            shortcut: None,
+            aria_keyshortcuts: None,
+            selected: None,
+            disabled: false,
+            kind: MenuItemKind::Action,
+            on_click: None,
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self {
+            id: SharedString::default(),
+            label: SharedString::default(),
+            icon: None,
+            shortcut: None,
+            aria_keyshortcuts: None,
+            selected: None,
+            disabled: true,
+            kind: MenuItemKind::Separator,
+            on_click: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+
+    pub fn aria_keyshortcuts(mut self, shortcuts: impl Into<SharedString>) -> Self {
+        self.aria_keyshortcuts = Some(shortcuts.into());
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Arc::new(handler));
+        self
+    }
+}
+
+/// Pointer-driven menu panel. Use for simple menus with per-item closures.
+pub fn simple_menu_panel(
+    id: impl Into<SharedString>,
+    items: Vec<SimpleMenuItem>,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    let id: SharedString = id.into();
+    let separator_color = if tokens.preferences().high_contrast {
+        crate::theme::materials::to_rgba(tokens.fallbacks.edge)
+    } else {
+        crate::theme::materials::to_rgba(tokens.hairline)
+    };
+    let mut content = div().flex().flex_col().w(px(240.)).p(px(8.)).gap(px(2.));
+    for (i, item) in items.into_iter().enumerate() {
+        if item.kind == MenuItemKind::Separator {
+            content = content.child(div().h_px().bg(separator_color));
+            continue;
+        }
+        let mut row = Row::new(format!("{id}-{i}"), item.label).disabled(item.disabled);
+        if let Some(selected) = item.selected {
+            row = row.selected(selected);
+        }
+        if let Some(icon) = item.icon {
+            row = row.leading_icon(icon);
+        }
+        if let Some(shortcut) = item.shortcut {
+            row = row.trailing_hint(shortcut);
+        }
+        if let Some(shortcuts) = item.aria_keyshortcuts {
+            row = row.aria_keyshortcuts(shortcuts);
+        }
+        if !item.disabled
+            && let Some(handler) = item.on_click
+        {
+            row = row.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        content = content.child(div().occlude().child(row.build(tokens)));
     }
     panel::frost_panel(id, 1.0, content, tokens)
 }
@@ -476,5 +643,87 @@ mod tests {
         let entries = sample();
         let _ = menu_panel("m", &entries, Some(3), Some(3), &tokens, |_| {}, |_| {});
         let _ = menu_panel("m", &entries, None, None, &tokens, |_| {}, |_| {});
+    }
+
+    #[test]
+    fn test_menu_entry_selected_and_aria_keyshortcuts_builders() {
+        let entry = MenuEntry::action("a", "Apple")
+            .selected(true)
+            .aria_keyshortcuts("a");
+        assert_eq!(entry.selected, Some(true));
+        assert_eq!(entry.aria_keyshortcuts.as_deref(), Some("a"));
+        let entry = MenuEntry::action("b", "Banana").selected(false);
+        assert_eq!(entry.selected, Some(false));
+        assert_eq!(entry.aria_keyshortcuts, None);
+        assert_eq!(MenuEntry::action("c", "Cherry").selected, None);
+    }
+
+    #[test]
+    fn test_menu_entry_selected_and_aria_keyshortcuts_forwarded_in_panel() {
+        let tokens = Tokens::default();
+        let entries = vec![
+            MenuEntry::action("a", "Apple")
+                .selected(true)
+                .aria_keyshortcuts("a"),
+            MenuEntry::submenu(
+                "s",
+                "Settings",
+                vec![
+                    MenuEntry::action("x", "X")
+                        .selected(false)
+                        .aria_keyshortcuts("x"),
+                ],
+            ),
+        ];
+        let _ = menu_panel("m", &entries, Some(1), None, &tokens, |_| {}, |_| {});
+    }
+
+    #[test]
+    fn test_simple_menu_item_builders() {
+        let item = SimpleMenuItem::action("a", "Apple")
+            .icon(IconName::Info)
+            .shortcut("Ctrl+A")
+            .aria_keyshortcuts("ctrl+a")
+            .selected(true)
+            .disabled(false)
+            .on_click(|_, _, _| {});
+        assert_eq!(item.id.as_ref(), "a");
+        assert_eq!(item.label.as_ref(), "Apple");
+        assert_eq!(item.icon, Some(IconName::Info));
+        assert_eq!(item.shortcut.as_deref(), Some("Ctrl+A"));
+        assert_eq!(item.aria_keyshortcuts.as_deref(), Some("ctrl+a"));
+        assert_eq!(item.selected, Some(true));
+        assert!(!item.disabled);
+        assert_eq!(item.kind, MenuItemKind::Action);
+        assert!(item.on_click.is_some());
+        let sep = SimpleMenuItem::separator();
+        assert_eq!(sep.kind, MenuItemKind::Separator);
+        assert!(sep.disabled);
+        assert!(sep.on_click.is_none());
+        assert!(
+            SimpleMenuItem::action("b", "Banana")
+                .disabled(true)
+                .disabled
+        );
+    }
+
+    #[test]
+    fn test_simple_menu_panel_builds() {
+        let tokens = Tokens::default();
+        let items = vec![
+            SimpleMenuItem::action("a", "Apple").on_click(|_, _, _| {}),
+            SimpleMenuItem::separator(),
+            SimpleMenuItem::action("b", "Banana")
+                .selected(true)
+                .aria_keyshortcuts("b")
+                .shortcut("Ctrl+B")
+                .on_click(|_, _, _| {}),
+            SimpleMenuItem::action("c", "Cherry")
+                .selected(false)
+                .disabled(true),
+            SimpleMenuItem::action("d", "Date"),
+        ];
+        let _ = simple_menu_panel("simple", items, &tokens);
+        let _ = simple_menu_panel("empty", Vec::new(), &tokens);
     }
 }
