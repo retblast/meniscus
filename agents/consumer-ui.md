@@ -457,3 +457,13 @@ in the opening paragraph.
 
 - `meniscus_ui::table`: `SortDirection`, `ColumnWidth`, `TableColumn`, `SortState`, `SelectionModel`, `VirtualRange`, `visible_row_range`, `NavKey`, `navigate_list_index`, `sortable_header`, `virtualized_container`.
 - `meniscus_ui::grid`: `GridLayout`, `compute_grid_layout`, `visible_grid_range`, `GridNavKey`, `navigate_grid_index`, `virtualized_grid_viewport`.
+
+## Drag and drop (`meniscus_ui::dnd`)
+- `DropTargetState { Idle, Active, Valid, Invalid }` — all four states have distinct border and background values in both normal and high-contrast modes.
+- `DragGhostSpec::new(label).count(n).icon(IconName)` plus `drag_ghost_card(spec: DragGhostSpec, tokens: &Tokens) -> impl IntoElement` (paints the accent background with `accent_ink` text).
+- `drop_target_border_color(state: DropTargetState, tokens: &Tokens) -> Rgba` and `drop_target_background(state: DropTargetState, tokens: &Tokens) -> Rgba`.
+
+## Context menu (`meniscus_ui::menu`)
+- `MenuEntry::action`, `MenuEntry::separator`, `MenuEntry::submenu`; builders `.icon(IconName)`, `.shortcut(impl Into<SharedString>)`, `.disabled(bool)`.
+- `MenuState`, `MenuKey`, `handle_menu_key(state: &mut MenuState, entries: &[MenuEntry], key: MenuKey) -> MenuKeyOutcome`, `next_enabled_index(entries, current, delta)`, `type_ahead_index(entries, ch, current)`.
+- `menu_panel(id: impl Into<SharedString>, entries: &[MenuEntry], open_submenu_index: Option<usize>, active_index: Option<usize>, tokens: &Tokens, on_select: impl Fn(&[usize]) + 'static, on_toggle_submenu: impl Fn(usize) + 'static) -> impl IntoElement`. Non-disabled actions wire `on_select(&[i])`; submenus wire `on_toggle_submenu(i)`; non-disabled submenu child actions wire `on_select(&[i, child_index])`; `shortcut` renders as the trailing hint.

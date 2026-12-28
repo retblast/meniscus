@@ -1,11 +1,13 @@
 //! GPUI components and materials for Meniscus.
 pub mod app;
 pub mod calendar;
+pub mod dnd;
 pub mod dock;
 pub mod fonts;
 pub mod grid;
 pub mod icons;
 pub mod level;
+pub mod menu;
 pub mod osd;
 pub mod palette;
 pub mod row;
