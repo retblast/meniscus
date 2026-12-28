@@ -819,3 +819,10 @@
 .mn-grid-cell:focus {
 	outline: 2px solid var(--mn-accent, #3584e4);
 }
+
+/* Drag-and-drop and menu primitives */
+.mn-drag-ghost { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 8px; }
+.mn-drop-target { border: 1px solid var(--mn-glass-hairline); }
+.mn-menu { display: flex; flex-direction: column; }
+.mn-menu-item { min-height: 32px; }
+.mn-menu-separator { height: 1px; background: var(--mn-glass-hairline); }
