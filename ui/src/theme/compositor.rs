@@ -205,17 +205,81 @@ pub fn compositor_tag(tag: SurfaceTag) -> CompositorTag {
 /// The surface size is in logical pixels. Invalid, empty and fully clipped
 /// regions return `None`. The radius is clamped to half the shorter clipped
 /// side. Preferences are not applied here; use [`regions`] for a
-/// preference-resolved list.
+/// preference-resolved list. A valid `clip_rect` is forwarded through the
+/// version 6 constructor; see [`convert_clipped`] for validation.
 pub fn region(region: SurfaceRegion, surface: [f32; 2]) -> Option<CompositorRegion> {
+    let clip_rect = region.clip_rect;
     let clipped = region.clipped(surface)?;
-    Some(CompositorRegion::new(
+    Some(convert_clipped(
+        clipped,
+        compositor_tag(clipped.tag),
+        clip_rect,
+        surface,
+    ))
+}
+
+/// Builds a compositor region from an already surface-clipped region.
+///
+/// A present `clip_rect` is validated before forwarding: every value must be
+/// finite and both dimensions must be positive. It is then intersected with
+/// the surface bounds and with the clipped region bounds. If the intersection
+/// is empty or disjoint, the clip rectangle is dropped and the plain
+/// constructor is used instead of forwarding an unusable clip.
+///
+/// A valid clip rectangle is forwarded through `CompositorRegion::new_v6`
+/// with `z_order` 0. Paint order (bottom-to-top list order) is preserved by
+/// the caller, so `z_order` carries no stacking meaning here.
+fn convert_clipped(
+    clipped: SurfaceRegion,
+    tag: CompositorTag,
+    clip_rect: Option<[f32; 4]>,
+    surface: [f32; 2],
+) -> CompositorRegion {
+    let Some(clip) = clip_rect.and_then(|clip| validated_clip(clip, clipped, surface)) else {
+        return CompositorRegion::new(
+            clipped.x,
+            clipped.y,
+            clipped.width,
+            clipped.height,
+            clipped.radius,
+            tag,
+        );
+    };
+    CompositorRegion::new_v6(
         clipped.x,
         clipped.y,
         clipped.width,
         clipped.height,
         clipped.radius,
-        compositor_tag(clipped.tag),
-    ))
+        tag,
+        Some(clip),
+        0,
+    )
+}
+
+/// Validates and intersects a clip rectangle, or returns `None` to drop it.
+fn validated_clip(clip: [f32; 4], clipped: SurfaceRegion, surface: [f32; 2]) -> Option<[f32; 4]> {
+    if !clip.iter().all(|value| value.is_finite())
+        || clip[2] <= 0.
+        || clip[3] <= 0.
+        || !surface.iter().all(|side| side.is_finite() && *side > 0.)
+    {
+        return None;
+    }
+    let left = clip[0].max(0.).max(clipped.x);
+    let top = clip[1].max(0.).max(clipped.y);
+    let right = (clip[0] + clip[2])
+        .min(surface[0])
+        .min(clipped.x + clipped.width);
+    let bottom = (clip[1] + clip[3])
+        .min(surface[1])
+        .min(clipped.y + clipped.height);
+    let width = right - left;
+    let height = bottom - top;
+    if width <= 0. || height <= 0. {
+        return None;
+    }
+    Some([left, top, width, height])
 }
 
 /// Converts ordered regions under the given preferences.
@@ -237,14 +301,13 @@ pub fn regions(
             if !effective.wants_blur() {
                 return None;
             }
+            let clip_rect = region.clip_rect;
             let clipped = region.clipped(surface)?;
-            Some(CompositorRegion::new(
-                clipped.x,
-                clipped.y,
-                clipped.width,
-                clipped.height,
-                clipped.radius,
+            Some(convert_clipped(
+                clipped,
                 compositor_tag(effective),
+                clip_rect,
+                surface,
             ))
         })
         .take(MAX_REGIONS)
@@ -529,6 +592,97 @@ mod tests {
         assert_eq!(bounded.len(), MAX_REGIONS);
         assert_eq!(bounded[0].x, 0.);
         assert_eq!(bounded[MAX_REGIONS - 1].x, (MAX_REGIONS - 1) as f32);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_regions_wire_clip_rect_into_new_v6() -> Result<()> {
+        let normal = supported();
+        let input = [
+            SurfaceRegion::new(10., 10., 60., 40., 8., SurfaceTag::Frost)
+                .with_clip_rect([2., 2., 20., 20.]),
+            SurfaceRegion::new(70., 10., 60., 40., 8., SurfaceTag::Glass),
+            SurfaceRegion::pebble(10., 60., 40., 20., SurfaceTag::DarkFrost)
+                .with_clip_rect([0., 0., 100., 100.]),
+        ];
+        let converted = regions(&input, [100., 100.], normal);
+        assert_eq!(converted.len(), 3);
+
+        // Clipped regions round-trip their clip rectangle through new_v6.
+        assert_eq!(converted[0].clip_rect, Some([10., 10., 12., 12.]));
+        assert_eq!(converted[2].clip_rect, Some([10., 60., 40., 20.]));
+        // Unclipped regions keep the plain constructor with no clip rect.
+        assert_eq!(converted[1].clip_rect, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_region_preserves_validated_clip_rect() -> Result<()> {
+        let converted = region(
+            SurfaceRegion::new(10., 10., 60., 40., 8., SurfaceTag::Frost)
+                .with_clip_rect([2., 2., 20., 20.]),
+            [100., 100.],
+        )
+        .ok_or("clipped region should survive")?;
+        assert_eq!(converted.clip_rect, Some([10., 10., 12., 12.]));
+        assert_eq!(converted.z_order, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_region_drops_disjoint_clip_rect() -> Result<()> {
+        // Clip entirely outside the surface.
+        let outside = region(
+            SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass)
+                .with_clip_rect([200., 200., 10., 10.]),
+            [100., 100.],
+        )
+        .ok_or("region should survive without its clip")?;
+        assert_eq!(outside.clip_rect, None);
+        // Clip entirely outside the (in-surface) region.
+        let beside = region(
+            SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass)
+                .with_clip_rect([60., 60., 10., 10.]),
+            [100., 100.],
+        )
+        .ok_or("region should survive without its clip")?;
+        assert_eq!(beside.clip_rect, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_region_drops_non_finite_clip_rect() -> Result<()> {
+        for clip in [
+            [f32::NAN, 0., 10., 10.],
+            [0., f32::INFINITY, 10., 10.],
+            [0., 0., f32::NAN, 10.],
+            [0., 0., 10., f32::NEG_INFINITY],
+        ] {
+            let converted = region(
+                SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass).with_clip_rect(clip),
+                [100., 100.],
+            )
+            .ok_or("region should survive without its clip")?;
+            assert_eq!(converted.clip_rect, None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_region_drops_non_positive_clip_dims() -> Result<()> {
+        for clip in [
+            [10., 10., 0., 10.],
+            [10., 10., -5., 10.],
+            [10., 10., 10., 0.],
+            [10., 10., 10., -5.],
+        ] {
+            let converted = region(
+                SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass).with_clip_rect(clip),
+                [100., 100.],
+            )
+            .ok_or("region should survive without its clip")?;
+            assert_eq!(converted.clip_rect, None);
+        }
         Ok(())
     }
 
