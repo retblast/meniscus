@@ -771,3 +771,51 @@
 	border-color: #242424;
 	color: #e4e4e0;
 }
+
+/* Table / grid primitives */
+.mn-table {
+	display: flex;
+	flex-direction: column;
+	border-radius: var(--mn-radius-container, 16px);
+	overflow: hidden;
+}
+
+.mn-table-header {
+	display: flex;
+	align-items: center;
+	gap: var(--mn-space-3, 8px);
+	padding: var(--mn-space-3, 8px) var(--mn-space-4, 10px);
+	background: var(--mn-paper);
+	font-weight: 600;
+}
+
+.mn-table-row {
+	display: flex;
+	align-items: center;
+	gap: var(--mn-space-3, 8px);
+	padding: var(--mn-space-3, 8px) var(--mn-space-4, 10px);
+	border-bottom: 1px solid var(--mn-paper-edge);
+}
+
+.mn-table-row.selected,
+.mn-table-row:focus {
+	background: var(--mn-selection);
+	outline: 2px solid var(--mn-accent, #3584e4);
+}
+
+.mn-grid {
+	display: grid;
+	gap: var(--mn-space-3, 8px);
+}
+
+.mn-grid-cell {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--mn-radius-button, 10px);
+}
+
+.mn-grid-cell.selected,
+.mn-grid-cell:focus {
+	outline: 2px solid var(--mn-accent, #3584e4);
+}

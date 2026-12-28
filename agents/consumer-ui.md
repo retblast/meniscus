@@ -452,3 +452,8 @@ in the opening paragraph.
 - `meniscus_ui::theme::button::icon_button_with_focus(..., focus_handle, ...)`.
 - `meniscus_core::theme::SurfaceRegion::with_clip_rect(clip)` and
   `intersect_clip(clip)`.
+
+## Table and grid primitives (`meniscus_ui`)
+
+- `meniscus_ui::table`: `SortDirection`, `ColumnWidth`, `TableColumn`, `SortState`, `SelectionModel`, `VirtualRange`, `visible_row_range`, `NavKey`, `navigate_list_index`, `sortable_header`, `virtualized_container`.
+- `meniscus_ui::grid`: `GridLayout`, `compute_grid_layout`, `visible_grid_range`, `GridNavKey`, `navigate_grid_index`, `virtualized_grid_viewport`.
