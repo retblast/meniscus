@@ -1,26 +1,80 @@
 //! Meniscus materials protocol v5 runtime types and emitter surface.
 //!
-//! Thin, GPUI/Wayland-free data layer. Apps and Meniscus queue profile and
-//! region updates through [`MaterialsV5Emitter`]; a future compositor bridge
-//! consumes the queued buffer.
+//! Thin, GPUI/Wayland-free data layer mirroring
+//! `docs/design/meniscus-material-manager.xml`. Apps and Meniscus queue profile
+//! and region updates through [`MaterialsV5Emitter`]; a future compositor
+//! bridge consumes the queued buffer.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MaterialKind {
-    None,
-    Glass,
-    Frost,
-    DarkFrost,
-    Droplet,
-    Panel,
+struct Fnv1a(u32);
+
+impl Fnv1a {
+    const OFFSET_BASIS: u32 = 0x811c_9dc5;
+    const PRIME: u32 = 0x0100_0193;
+
+    fn new() -> Self {
+        Self(Self::OFFSET_BASIS)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u32::from(b);
+            self.0 = self.0.wrapping_mul(Self::PRIME);
+        }
+    }
+
+    fn write_u8(&mut self, v: u8) {
+        self.write_bytes(&[v]);
+    }
+
+    fn write_bool(&mut self, v: bool) {
+        self.write_u8(u8::from(v));
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.write_bytes(&v.to_le_bytes());
+    }
+
+    fn write_f32(&mut self, v: f32) {
+        let bits = if v.is_nan() {
+            f32::NAN.to_bits()
+        } else if v == 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            v.to_bits()
+        };
+        self.write_bytes(&bits.to_le_bytes());
+    }
+
+    fn write_str(&mut self, s: &str) {
+        let bytes = s.as_bytes();
+        self.write_u32(bytes.len() as u32);
+        self.write_bytes(bytes);
+    }
+
+    fn finish(self) -> u32 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum MaterialKind {
+    None = 0,
+    Glass = 1,
+    Frost = 2,
+    DarkFrost = 3,
+    Droplet = 4,
+    Panel = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum BlurLevels {
-    None,
-    Half,
-    HalfAndQuarter,
+    None = 0,
+    Half = 1,
+    HalfAndQuarter = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,17 +96,21 @@ pub enum MotionCurve {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum ReducedMotionMode {
-    Full,
-    Reduced,
+    Normal = 0,
+    Reduced = 1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum IntentState {
-    Idle,
-    Hover,
-    Pressed,
-    Active,
+    Idle = 0,
+    Hover = 1,
+    HoverLeave = 2,
+    Press = 3,
+    Release = 4,
+    Activate = 5,
 }
 
 /// A material look profile.
@@ -85,14 +143,26 @@ pub struct MaterialProfile {
 
 impl MaterialProfile {
     pub fn content_hash(&self) -> u32 {
-        // FNV-1a 32-bit over a stable field encoding.
-        let mut hash: u32 = 0x811c_9dc5;
-        let bytes = format!("{:?}", self);
-        for b in bytes.bytes() {
-            hash ^= b as u32;
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-        hash
+        let mut h = Fnv1a::new();
+        h.write_u8(1);
+        h.write_u32(self.kind as u32);
+        h.write_f32(self.refraction_px);
+        h.write_f32(self.chromatic_fringe);
+        h.write_f32(self.absorption);
+        h.write_f32(self.press_shade);
+        h.write_f32(self.rest_x);
+        h.write_f32(self.rest_y);
+        h.write_f32(self.rim_reach);
+        h.write_f32(self.halo_radius);
+        h.write_f32(self.halo_opacity);
+        h.write_f32(self.rim_opacity);
+        h.write_f32(self.nested_rim_opacity);
+        h.write_u32(self.move_duration_ms);
+        h.write_u32(self.rest_duration_ms);
+        h.write_u32(self.blur_levels as u32);
+        h.write_u32(self.prefs.0);
+        h.write_bool(self.compositor_owned);
+        h.finish()
     }
 }
 
@@ -100,71 +170,99 @@ impl MaterialProfile {
 pub struct MotionProfile {
     pub duration_ms: u32,
     pub curve: MotionCurve,
-    pub reduced_motion: bool,
+    pub reduced_motion: ReducedMotionMode,
 }
 
 impl MotionProfile {
     pub fn content_hash(&self) -> u32 {
-        let mut hash: u32 = 0x811c_9dc5;
-        let bytes = format!("{:?}", self);
-        for b in bytes.bytes() {
-            hash ^= b as u32;
-            hash = hash.wrapping_mul(0x0100_0193);
+        let mut h = Fnv1a::new();
+        h.write_u8(2);
+        h.write_u32(self.duration_ms);
+        match self.curve {
+            MotionCurve::CubicBezier(x1, y1, x2, y2) => {
+                h.write_u32(0);
+                h.write_f32(x1);
+                h.write_f32(y1);
+                h.write_f32(x2);
+                h.write_f32(y2);
+            }
+            MotionCurve::Overshoot(k) => {
+                h.write_u32(1);
+                h.write_f32(k);
+            }
+            MotionCurve::Spring { omega, damping } => {
+                h.write_u32(2);
+                h.write_f32(omega);
+                h.write_f32(damping);
+            }
         }
-        hash
+        h.write_u32(self.reduced_motion as u32);
+        h.finish()
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShadowProfile {
-    pub blur: f32,
     pub offset_x: f32,
     pub offset_y: f32,
-    pub opacity: f32,
+    pub sigma: f32,
+    pub spread: f32,
+    pub color: String,
+    pub focused_opacity: f32,
+    pub unfocused_opacity: f32,
 }
 
 impl ShadowProfile {
     pub fn content_hash(&self) -> u32 {
-        let mut hash: u32 = 0x811c_9dc5;
-        let bytes = format!("{:?}", self);
-        for b in bytes.bytes() {
-            hash ^= b as u32;
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-        hash
+        let mut h = Fnv1a::new();
+        h.write_u8(3);
+        h.write_f32(self.offset_x);
+        h.write_f32(self.offset_y);
+        h.write_f32(self.sigma);
+        h.write_f32(self.spread);
+        h.write_str(&self.color);
+        h.write_f32(self.focused_opacity);
+        h.write_f32(self.unfocused_opacity);
+        h.finish()
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ManagedRegion {
-    pub region_id: u64,
+    pub region_id: u32,
+    pub tag: String,
     pub quad: [f32; 8],
     pub radius: f32,
-    pub profile_id: u64,
-    pub motion_id: u64,
-    pub shadow_id: Option<u64>,
+    pub clip_rect: [f32; 4],
+    pub z_order: i32,
+    pub profile_id: String,
+    pub motion_id: String,
+    pub shadow_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntentUpdate {
-    pub region_id: u64,
-    pub intent: IntentState,
+    pub region_id: u32,
+    pub state: IntentState,
+    pub timestamp_ms: u32,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MaterialsV5Command {
     SetProfile {
-        id: u64,
+        id: String,
         profile: MaterialProfile,
         hash: u32,
     },
     SetMotionProfile {
-        id: u64,
+        id: String,
         profile: MotionProfile,
         hash: u32,
     },
     SetShadowProfile {
-        id: u64,
+        id: String,
         profile: ShadowProfile,
         hash: u32,
     },
@@ -179,33 +277,34 @@ pub trait MaterialsV5Emitter {
 #[derive(Default)]
 pub struct MaterialsV5Buffer {
     queue: VecDeque<MaterialsV5Command>,
-    profile_hashes: std::collections::HashSet<u32>,
+    material_hashes: HashSet<u32>,
+    motion_hashes: HashSet<u32>,
+    shadow_hashes: HashSet<u32>,
+    last_regions: Vec<ManagedRegion>,
 }
 
 impl MaterialsV5Buffer {
     pub fn new() -> Self {
         Self::default()
     }
-}
 
-impl MaterialsV5Emitter for MaterialsV5Buffer {
-    fn queue(&mut self, cmd: MaterialsV5Command) {
-        let hash = match &cmd {
-            MaterialsV5Command::SetProfile { hash, .. }
-            | MaterialsV5Command::SetMotionProfile { hash, .. }
-            | MaterialsV5Command::SetShadowProfile { hash, .. } => Some(*hash),
-            _ => None,
-        };
-        if let Some(h) = hash
-            && !self.profile_hashes.insert(h)
-        {
-            return;
+    /// Queue a batched frame of managed regions, skipping emission when the
+    /// region list is identical to the previous committed frame.
+    ///
+    /// Returns `true` when commands were queued.
+    pub fn commit_frame(&mut self, regions: &[ManagedRegion]) -> bool {
+        if self.last_regions == regions {
+            return false;
         }
-        self.queue.push_back(cmd);
+        self.last_regions.clear();
+        self.last_regions.extend_from_slice(regions);
+        for region in regions {
+            self.queue
+                .push_back(MaterialsV5Command::AddManagedRegion(region.clone()));
+        }
+        true
     }
-}
 
-impl MaterialsV5Buffer {
     pub fn drain(&mut self) -> Vec<MaterialsV5Command> {
         self.queue.drain(..).collect()
     }
@@ -216,6 +315,21 @@ impl MaterialsV5Buffer {
 
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
+    }
+}
+
+impl MaterialsV5Emitter for MaterialsV5Buffer {
+    fn queue(&mut self, cmd: MaterialsV5Command) {
+        let inserted = match &cmd {
+            MaterialsV5Command::SetProfile { hash, .. } => self.material_hashes.insert(*hash),
+            MaterialsV5Command::SetMotionProfile { hash, .. } => self.motion_hashes.insert(*hash),
+            MaterialsV5Command::SetShadowProfile { hash, .. } => self.shadow_hashes.insert(*hash),
+            MaterialsV5Command::AddManagedRegion(_) | MaterialsV5Command::SetIntent(_) => true,
+        };
+        if !inserted {
+            return;
+        }
+        self.queue.push_back(cmd);
     }
 }
 
@@ -249,16 +363,33 @@ mod tests {
         MotionProfile {
             duration_ms: 90,
             curve: MotionCurve::Overshoot(1.2),
-            reduced_motion: false,
+            reduced_motion: ReducedMotionMode::Normal,
         }
     }
 
     fn sample_shadow_profile() -> ShadowProfile {
         ShadowProfile {
-            blur: 12.0,
             offset_x: 0.0,
             offset_y: 4.0,
-            opacity: 0.3,
+            sigma: 12.0,
+            spread: 0.0,
+            color: "#000000".to_string(),
+            focused_opacity: 0.3,
+            unfocused_opacity: 0.15,
+        }
+    }
+
+    fn sample_region(region_id: u32, z_order: i32) -> ManagedRegion {
+        ManagedRegion {
+            region_id,
+            tag: "glass.pebble".to_string(),
+            quad: [0.0, 0.0, 120.0, 0.0, 120.0, 40.0, 0.0, 40.0],
+            radius: 12.0,
+            clip_rect: [0.0, 0.0, 400.0, 300.0],
+            z_order,
+            profile_id: "glass".to_string(),
+            motion_id: "micro".to_string(),
+            shadow_id: "pebble-contact".to_string(),
         }
     }
 
@@ -269,7 +400,35 @@ mod tests {
             profile.content_hash(),
             sample_material_profile().content_hash()
         );
-        assert_eq!(profile.content_hash(), profile.content_hash());
+        // Signed zero normalizes to positive zero for canonical hashing.
+        let mut neg_zero = sample_material_profile();
+        neg_zero.rest_y = -0.0;
+        assert_eq!(profile.content_hash(), neg_zero.content_hash());
+    }
+
+    #[test]
+    fn test_write_f32_canonicalizes_nan_payloads_and_signed_zero() {
+        let mut nan_one = Fnv1a::new();
+        nan_one.write_f32(f32::from_bits(0x7fc0_0001));
+        let mut nan_two = Fnv1a::new();
+        nan_two.write_f32(f32::from_bits(0x7fc0_0002));
+        assert_eq!(nan_one.finish(), nan_two.finish());
+
+        let mut negative_zero = Fnv1a::new();
+        negative_zero.write_f32(-0.0);
+        let mut positive_zero = Fnv1a::new();
+        positive_zero.write_f32(0.0);
+        assert_eq!(negative_zero.finish(), positive_zero.finish());
+
+        // Canonicalization also applies through a profile content hash.
+        let mut nan_payload_one = sample_material_profile();
+        nan_payload_one.absorption = f32::from_bits(0x7fc0_0001);
+        let mut nan_payload_two = sample_material_profile();
+        nan_payload_two.absorption = f32::from_bits(0x7fc0_0002);
+        assert_eq!(
+            nan_payload_one.content_hash(),
+            nan_payload_two.content_hash()
+        );
     }
 
     #[test]
@@ -291,7 +450,7 @@ mod tests {
             sample_motion_profile().content_hash()
         );
         let mut changed_motion = motion.clone();
-        changed_motion.duration_ms = 120;
+        changed_motion.reduced_motion = ReducedMotionMode::Reduced;
         assert_ne!(motion.content_hash(), changed_motion.content_hash());
 
         let shadow = sample_shadow_profile();
@@ -299,84 +458,81 @@ mod tests {
             shadow.content_hash(),
             sample_shadow_profile().content_hash()
         );
-        let mut changed_shadow = shadow.clone();
-        changed_shadow.opacity = 0.4;
-        assert_ne!(shadow.content_hash(), changed_shadow.content_hash());
+        let mut changed_color = shadow.clone();
+        changed_color.color = "#112233".to_string();
+        assert_ne!(shadow.content_hash(), changed_color.content_hash());
+        let mut changed_opacity = shadow.clone();
+        changed_opacity.focused_opacity = 0.4;
+        assert_ne!(shadow.content_hash(), changed_opacity.content_hash());
     }
 
     #[test]
-    fn test_emitter_dedupes_already_registered_profile_hash() {
+    fn test_emitter_dedupes_per_profile_kind() {
         let mut buf = MaterialsV5Buffer::new();
-        let profile = sample_material_profile();
-        let hash = profile.content_hash();
+        let shared_hash = 0xdead_beef;
         buf.queue(MaterialsV5Command::SetProfile {
-            id: 1,
-            profile: profile.clone(),
-            hash,
+            id: "glass".to_string(),
+            profile: sample_material_profile(),
+            hash: shared_hash,
         });
-        // Same hash under a different id is still already registered.
+        // Duplicate within the same kind is dropped.
         buf.queue(MaterialsV5Command::SetProfile {
-            id: 2,
-            profile,
-            hash,
+            id: "glass-alt".to_string(),
+            profile: sample_material_profile(),
+            hash: shared_hash,
         });
-        assert_eq!(buf.len(), 1);
-        assert_eq!(buf.drain().len(), 1);
+        // Same hash in different profile kinds is kept.
+        buf.queue(MaterialsV5Command::SetMotionProfile {
+            id: "micro".to_string(),
+            profile: sample_motion_profile(),
+            hash: shared_hash,
+        });
+        buf.queue(MaterialsV5Command::SetShadowProfile {
+            id: "contact".to_string(),
+            profile: sample_shadow_profile(),
+            hash: shared_hash,
+        });
+        assert_eq!(buf.len(), 3);
+        assert_eq!(buf.drain().len(), 3);
         assert!(buf.is_empty());
     }
 
     #[test]
-    fn test_emitter_dedupes_across_profile_kinds_and_queues_distinct_hashes() {
+    fn test_commit_frame_batches_and_skips_unchanged_idle_frame() {
         let mut buf = MaterialsV5Buffer::new();
-        let motion = sample_motion_profile();
-        let hash = motion.content_hash();
-        buf.queue(MaterialsV5Command::SetMotionProfile {
-            id: 1,
-            profile: motion.clone(),
-            hash,
-        });
-        buf.queue(MaterialsV5Command::SetMotionProfile {
-            id: 1,
-            profile: motion,
-            hash,
-        });
-        buf.queue(MaterialsV5Command::SetShadowProfile {
-            id: 1,
-            profile: sample_shadow_profile(),
-            hash,
-        });
-        assert_eq!(buf.len(), 1);
-        buf.queue(MaterialsV5Command::SetShadowProfile {
-            id: 1,
-            profile: sample_shadow_profile(),
-            hash: sample_shadow_profile().content_hash(),
-        });
+        let frame = vec![sample_region(1, 0), sample_region(2, 1)];
+
+        assert!(buf.commit_frame(&frame));
+        assert_eq!(buf.len(), 2);
+        buf.drain();
+
+        // Identical idle frame emits zero requests.
+        assert!(!buf.commit_frame(&frame));
+        assert!(buf.is_empty());
+
+        // Changing clip_rect or z_order emits a new batch.
+        let mut moved = frame.clone();
+        moved[1].z_order = 5;
+        assert!(buf.commit_frame(&moved));
+        assert_eq!(buf.len(), 2);
+        buf.drain();
+
+        let mut clipped = moved.clone();
+        clipped[0].clip_rect = [10.0, 10.0, 200.0, 100.0];
+        assert!(buf.commit_frame(&clipped));
         assert_eq!(buf.len(), 2);
     }
 
     #[test]
-    fn test_emitter_queues_distinct_hashes_and_non_profile_commands() {
+    fn test_intent_update_fields_match_xml() {
         let mut buf = MaterialsV5Buffer::new();
-        buf.queue(MaterialsV5Command::SetProfile {
-            id: 1,
-            profile: sample_material_profile(),
-            hash: 0x1111_1111,
-        });
-        buf.queue(MaterialsV5Command::SetProfile {
-            id: 2,
-            profile: sample_material_profile(),
-            hash: 0x2222_2222,
-        });
-        let region = ManagedRegion {
-            region_id: 1,
-            quad: [0.0; 8],
-            radius: 8.0,
-            profile_id: 1,
-            motion_id: 1,
-            shadow_id: None,
-        };
-        buf.queue(MaterialsV5Command::AddManagedRegion(region.clone()));
-        buf.queue(MaterialsV5Command::AddManagedRegion(region));
-        assert_eq!(buf.len(), 4);
+        buf.queue(MaterialsV5Command::SetIntent(IntentUpdate {
+            region_id: 7,
+            state: IntentState::Press,
+            timestamp_ms: 1234,
+            anchor_x: 16.0,
+            anchor_y: 8.0,
+        }));
+        assert_eq!(buf.len(), 1);
     }
 }

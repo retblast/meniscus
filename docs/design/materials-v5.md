@@ -96,11 +96,24 @@ there is no duplication or precedence ambiguity for `rim_reach`,
 - `press_shade`: state-dependent opacity multiplier applied when the
   region is pressed (see §16).
 - `rest_x`, `rest_y`: rest aim as normalized coordinates (`0..1` within
-  the region, default `[0.15, 0.0]`, matching `SurfaceLight::REST_LIGHT`).
+  the region). Interactive cursor-light rest aim defaults to
+  `[0.15, 0.0]` (`SurfaceLight::REST_LIGHT` in `ui/src/theme/materials.rs`);
+  static/resting sea-glass faces default to `[0.30, 0.10]`
+  (`SEA_GLASS_REST_LIGHT` in `ui/src/theme/materials.rs`).
 - `rim_reach`, `halo_radius`, `halo_opacity`, `rim_opacity`,
   `nested_rim_opacity`: lighting response. Defaults come from
   `ControlLighting` (`rim_light_reach` 125 px, `cursor_halo_radius`
   85 px, `cursor_halo` 10%).
+  Soft-pebble lighting parameters (matching issue #56) derive from
+  `ui/src/theme/optics.rs`:
+  - **Band ratio:** `sea_glass_rim_band(material, geometry)` scales the
+    bevel rim width with material roughness and control geometry.
+  - **Specular exponent / roll-off:** `soft_light_reach(material, w, h)`
+    and `soft_light_alpha(material)` widen the lobe and reduce peak
+    opacity as roughness increases (0.15 peak at baseline roughness).
+  - **Opposite-side bevel weight:** `glass.rim.dark` shades the side
+    opposite the resting or active light vector so raised pebbles keep
+    clear directional depth without harsh outlines.
 - `move_duration_ms`, `rest_duration_ms`: light-travel easing durations
   (duration scale `micro` on move, `hero` on return to rest, matching
   `SurfaceLight::follow_output`).
@@ -182,10 +195,27 @@ v5 adds `add_managed_region`, which extends the v3 region model with:
   tilted panels keep blur aligned with rendered content.
 - `radius`: corner radius in surface-local logical pixels, clamped by
   the compositor to half the shorter side.
+- `clip_rect` (`clip_x`, `clip_y`, `clip_w`, `clip_h`): optional
+  surface-local clip rectangle in logical pixels (`add_managed_region_v6`,
+  `since="6"`). Nonpositive `clip_w` or `clip_h` means clipped only to
+  the target surface.
+- `z_order`: explicit integer elevation/layer index controlling
+  compositing order (`add_managed_region_v6`, `since="6"`; higher
+  values composite above lower values).
 - `profile_id`: FX profile to apply (includes light aim and travel
   durations). Empty falls back to tag defaults.
 - `motion_id`: motion profile for state transitions.
 - `shadow_id`: optional shadow profile.
+
+Version 6 preserves `add_managed_region` (`since="5"`) with its
+original wire signature for compatibility with v5 servers (such as
+`rcomp` PR #38). v6 clients send `add_managed_region_v6`.
+
+**Batched commits and idle no-op:** clients batch all
+`add_managed_region_v6` (or `add_managed_region`) and `set_intent`
+updates for a frame before a single `wl_surface.commit`, so menus and
+dense popovers do not emit N separate commits. Unchanged idle frames
+emit zero protocol requests.
 
 **Content vs. backdrop (superseded by §15):** the compositor never
 warps base-layer content (terminal grids, web views). It *does* warp
@@ -252,8 +282,9 @@ quad to each output's intersection with the surface.
 
 ## 8. Compositor shadows
 
-Compositor-side SDF shadows for floating and tiled windows, using a
-shadow profile sent by the client:
+Compositor-side SDF shadows for floating and tiled windows, and for
+per-element/button contact shadows when referenced by a managed
+region's `shadow_id`, using a shadow profile sent by the client:
 
 - `offset_x`, `offset_y`, `sigma` (blur radius), `spread`
 - `color`: RGB hex string of the form `#rrggbb`. Colored shadows are
