@@ -124,6 +124,56 @@ pub fn icon_button(
     }
 }
 
+/// Like [`icon_button`] but tracks an external focus handle.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "external focus handle is required by rterm's new_terminal_button to avoid a custom tool_focus wrapper"
+)]
+pub fn icon_button_with_focus(
+    id: impl Into<SharedString>,
+    aria_label: impl Into<SharedString>,
+    icon: impl IntoElement,
+    selected: Option<bool>,
+    enabled: bool,
+    tokens: &Tokens,
+    focus_handle: &gpui::FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let size = px(tokens.controls.target);
+    let content = gpui::div()
+        .w(size)
+        .h(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .child(icon);
+    let style = Style::circle();
+    let control = pebble::control_with_face(
+        id,
+        aria_label,
+        content,
+        selected,
+        selected,
+        enabled,
+        style,
+        Role::Button,
+        style.shape.radius(tokens),
+        px(0.),
+        tokens,
+    );
+    let control = if enabled {
+        control.track_focus(focus_handle)
+    } else {
+        control
+    };
+    if enabled {
+        control.on_click(on_click)
+    } else {
+        control
+    }
+}
+
 /// A pebble button with a custom fill and ink.
 #[expect(
     clippy::too_many_arguments,
@@ -266,6 +316,23 @@ mod tests {
             None,
             true,
             &tokens,
+            |_, _, _| {},
+        );
+    }
+
+    #[test]
+    fn test_icon_button_with_focus_builds_with_focus_handle() {
+        let tokens = Tokens::default();
+        let app = gpui::TestApp::new();
+        let focus_handle = app.read(|app| app.focus_handle());
+        let _ = icon_button_with_focus(
+            "new-terminal",
+            "New terminal",
+            "plus",
+            None,
+            true,
+            &tokens,
+            &focus_handle,
             |_, _, _| {},
         );
     }

@@ -26,6 +26,29 @@ pub const INITIAL_RETRY: Duration = Duration::from_millis(250);
 /// Longest delay between provider connection attempts.
 pub const MAX_RETRY: Duration = Duration::from_secs(30);
 
+/// Wayland blur/material capability reported by a compositor.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum BlurEffects {
+    #[default]
+    None,
+    Desktop,
+    Materials,
+}
+
+/// Select the highest-priority blur/material capability from a list of
+/// advertised Wayland interfaces.
+pub fn select_blur_effects(interfaces: &[&str]) -> BlurEffects {
+    if interfaces.contains(&"meniscus_material_manager_v1") {
+        BlurEffects::Materials
+    } else if interfaces.iter().any(|iface| {
+        *iface == "ext_background_effect_manager_v1" || *iface == "org_kde_kwin_blur_manager"
+    }) {
+        BlurEffects::Desktop
+    } else {
+        BlurEffects::None
+    }
+}
+
 /// Handle for the background `org.meniscus.Appearance1` subscriber.
 ///
 /// Snapshots replace the complete appearance state. The channel keeps only
@@ -260,5 +283,45 @@ mod tests {
     fn test_client_appearance_retry_bounds_are_ordered() {
         assert!(INITIAL_RETRY > Duration::ZERO);
         assert!(INITIAL_RETRY < MAX_RETRY);
+    }
+
+    #[test]
+    fn test_select_blur_effects_materials_priority() {
+        assert_eq!(
+            select_blur_effects(&[
+                "ext_background_effect_manager_v1",
+                "meniscus_material_manager_v1"
+            ]),
+            BlurEffects::Materials
+        );
+        assert_eq!(
+            select_blur_effects(&["org_kde_kwin_blur_manager", "meniscus_material_manager_v1"]),
+            BlurEffects::Materials
+        );
+    }
+
+    #[test]
+    fn test_select_blur_effects_desktop() {
+        assert_eq!(
+            select_blur_effects(&["ext_background_effect_manager_v1"]),
+            BlurEffects::Desktop
+        );
+        assert_eq!(
+            select_blur_effects(&["org_kde_kwin_blur_manager"]),
+            BlurEffects::Desktop
+        );
+        assert_eq!(
+            select_blur_effects(&[
+                "ext_background_effect_manager_v1",
+                "org_kde_kwin_blur_manager"
+            ]),
+            BlurEffects::Desktop
+        );
+    }
+
+    #[test]
+    fn test_select_blur_effects_none() {
+        assert_eq!(select_blur_effects(&[]), BlurEffects::None);
+        assert_eq!(select_blur_effects(&["wl_compositor"]), BlurEffects::None);
     }
 }

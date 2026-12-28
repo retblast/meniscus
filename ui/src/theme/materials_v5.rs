@@ -1,5 +1,8 @@
 //! Meniscus materials protocol v5 runtime types and emitter surface.
 //!
+//! This module implements the v6-compatible protocol surface while keeping
+//! the module name intact so downstream imports do not break.
+//!
 //! Thin, GPUI/Wayland-free data layer mirroring
 //! `docs/design/meniscus-material-manager.xml`. Apps and Meniscus queue profile
 //! and region updates through [`MaterialsV5Emitter`]; a future compositor

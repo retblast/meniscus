@@ -137,6 +137,9 @@ pub struct SurfaceRegion {
 
     /// Semantic material role, not a request for one fixed shader effect.
     pub tag: SurfaceTag,
+
+    /// Optional clip rectangle in surface-local logical pixels: [x, y, width, height].
+    pub clip_rect: Option<[f32; 4]>,
 }
 
 impl SurfaceRegion {
@@ -156,12 +159,39 @@ impl SurfaceRegion {
             height,
             radius,
             tag,
+            clip_rect: None,
         }
     }
 
     /// A pill-shaped pebble region, with radius half its height.
     pub const fn pebble(x: f32, y: f32, width: f32, height: f32, tag: SurfaceTag) -> Self {
         Self::new(x, y, width, height, height / 2., tag)
+    }
+
+    /// Attach a clip rectangle to this region.
+    pub fn with_clip_rect(self, clip: [f32; 4]) -> Self {
+        Self {
+            clip_rect: Some(clip),
+            ..self
+        }
+    }
+
+    /// Intersect this region's clip rectangle with `clip`.
+    pub fn intersect_clip(self, clip: [f32; 4]) -> Self {
+        let new_clip = match self.clip_rect {
+            Some(existing) => intersect_rects(existing, clip),
+            None => {
+                if clip[2] > 0. && clip[3] > 0. {
+                    Some(clip)
+                } else {
+                    None
+                }
+            }
+        };
+        Self {
+            clip_rect: new_clip,
+            ..self
+        }
     }
 
     /// Clamp the region to a surface of `size` logical pixels and to half its
@@ -197,6 +227,23 @@ impl SurfaceRegion {
     /// The compositor's default optics guidance for this semantic tag.
     pub fn optics(self, preferences: Preferences) -> SurfaceOptics {
         self.tag.optics(preferences)
+    }
+}
+
+fn intersect_rects(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    if a[2] <= 0. || a[3] <= 0. || b[2] <= 0. || b[3] <= 0. {
+        return None;
+    }
+    let left = a[0].max(b[0]);
+    let top = a[1].max(b[1]);
+    let right = (a[0] + a[2]).min(b[0] + b[2]);
+    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+    let width = right - left;
+    let height = bottom - top;
+    if width <= 0. || height <= 0. {
+        None
+    } else {
+        Some([left, top, width, height])
     }
 }
 
@@ -337,5 +384,32 @@ mod tests {
                 .clipped([64., 40.])
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_surface_region_clip_rect_with_and_intersect() {
+        let base = SurfaceRegion::new(0., 0., 100., 100., 0., SurfaceTag::Glass);
+        assert_eq!(base.clip_rect, None);
+
+        let clipped = base.with_clip_rect([10., 10., 60., 60.]);
+        assert_eq!(clipped.clip_rect, Some([10., 10., 60., 60.]));
+        assert_eq!(clipped.tag, SurfaceTag::Glass);
+
+        let narrowed = clipped.intersect_clip([20., 20., 50., 50.]);
+        assert_eq!(narrowed.clip_rect, Some([20., 20., 50., 50.]));
+
+        // Empty/non-positive clips collapse to None.
+        let empty = clipped.intersect_clip([90., 90., 0., 60.]);
+        assert_eq!(empty.clip_rect, None);
+        let nonpositive = clipped.intersect_clip([0., 0., -5., -5.]);
+        assert_eq!(nonpositive.clip_rect, None);
+        let disjoint = clipped.intersect_clip([90., 90., 10., 10.]);
+        assert_eq!(disjoint.clip_rect, None);
+
+        // No existing clip: a valid clip is attached, a bad one is not.
+        let from_none = base.intersect_clip([5., 5., 90., 90.]);
+        assert_eq!(from_none.clip_rect, Some([5., 5., 90., 90.]));
+        let bad_from_none = base.intersect_clip([0., 0., 0., 0.]);
+        assert_eq!(bad_from_none.clip_rect, None);
     }
 }
