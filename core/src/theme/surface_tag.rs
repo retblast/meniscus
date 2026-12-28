@@ -112,6 +112,29 @@ impl SurfaceTag {
     }
 }
 
+/// Whether a static backdrop blur may be cached for a [`SurfaceRegion`].
+///
+/// Caching is opt-out: [`BackdropRetention::Retained`] is the default and
+/// lets the compositor reuse a sampled, blurred backdrop for a region whose
+/// backdrop does not change between frames. Use
+/// [`BackdropRetention::Bypass`] for animated or continuously changing
+/// regions (live meters, dragging chrome, video-like content) so the
+/// compositor re-samples the backdrop every frame instead of serving a
+/// stale cached blur.
+///
+/// A retained entry is valid only while its cache key is unchanged. The
+/// compositor must invalidate the cached backdrop when any of these change:
+/// overlapping damage within the filter margin, `z_order` stacking changes,
+/// `clip_rect`, glass/pad geometry, output scale, or `params_hash`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum BackdropRetention {
+    /// Cache the static backdrop blur; the default.
+    #[default]
+    Retained,
+    /// Bypass the cache and re-sample the backdrop every frame.
+    Bypass,
+}
+
 /// One logical-pixel region a client exposes to the compositor for optional
 /// special treatment.
 ///
@@ -140,6 +163,11 @@ pub struct SurfaceRegion {
 
     /// Optional clip rectangle in surface-local logical pixels: [x, y, width, height].
     pub clip_rect: Option<[f32; 4]>,
+
+    /// Whether the compositor may cache this region's static backdrop blur.
+    /// Defaults to [`BackdropRetention::Retained`]; opt out with
+    /// [`SurfaceRegion::bypass_backdrop_cache`] for animated regions.
+    pub backdrop_retention: BackdropRetention,
 }
 
 impl SurfaceRegion {
@@ -160,12 +188,38 @@ impl SurfaceRegion {
             radius,
             tag,
             clip_rect: None,
+            backdrop_retention: BackdropRetention::Retained,
         }
     }
 
     /// A pill-shaped pebble region, with radius half its height.
     pub const fn pebble(x: f32, y: f32, width: f32, height: f32, tag: SurfaceTag) -> Self {
         Self::new(x, y, width, height, height / 2., tag)
+    }
+
+    /// Set whether the compositor may cache this region's backdrop blur.
+    ///
+    /// Use [`BackdropRetention::Bypass`] for animated or continuously
+    /// changing regions. See [`BackdropRetention`] for the invalidation
+    /// invariants that apply to retained entries.
+    pub const fn with_backdrop_retention(self, retention: BackdropRetention) -> Self {
+        Self {
+            backdrop_retention: retention,
+            ..self
+        }
+    }
+
+    /// Opt out of static backdrop blur caching for this region.
+    ///
+    /// Equivalent to `with_backdrop_retention(BackdropRetention::Bypass)`.
+    /// Use for animated or continuously changing regions.
+    pub const fn bypass_backdrop_cache(self) -> Self {
+        self.with_backdrop_retention(BackdropRetention::Bypass)
+    }
+
+    /// Whether the compositor may cache this region's backdrop blur.
+    pub const fn backdrop_retained(self) -> bool {
+        matches!(self.backdrop_retention, BackdropRetention::Retained)
     }
 
     /// Attach a clip rectangle to this region.
@@ -221,7 +275,12 @@ impl SurfaceRegion {
         } else {
             0.
         };
+        // Preserve `backdrop_retention` through clipping. `clip_rect` is
+        // not carried over, matching the pre-existing behavior: the
+        // clipped region already bounds the surface, and callers re-attach
+        // a clip with `with_clip_rect` after clipping when they need one.
         Some(Self::new(left, top, width, height, radius, self.tag))
+            .map(|region| region.with_backdrop_retention(self.backdrop_retention))
     }
 
     /// The compositor's default optics guidance for this semantic tag.
@@ -411,5 +470,52 @@ mod tests {
         assert_eq!(from_none.clip_rect, Some([5., 5., 90., 90.]));
         let bad_from_none = base.intersect_clip([0., 0., 0., 0.]);
         assert_eq!(bad_from_none.clip_rect, None);
+    }
+
+    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn test_surface_tag_backdrop_retention_default_is_retained() -> Result<()> {
+        assert_eq!(BackdropRetention::default(), BackdropRetention::Retained);
+        assert_ne!(BackdropRetention::Retained, BackdropRetention::Bypass);
+        Ok(())
+    }
+
+    #[test]
+    fn test_surface_region_defaults_to_retained_backdrop() -> Result<()> {
+        let region = SurfaceRegion::new(0., 0., 100., 40., 8., SurfaceTag::Glass);
+        assert_eq!(region.backdrop_retention, BackdropRetention::Retained);
+        assert!(region.backdrop_retained());
+        let pebble = SurfaceRegion::pebble(0., 0., 100., 40., SurfaceTag::Frost);
+        assert_eq!(pebble.backdrop_retention, BackdropRetention::Retained);
+        Ok(())
+    }
+
+    #[test]
+    fn test_surface_region_bypass_backdrop_cache_opts_out() -> Result<()> {
+        let base = SurfaceRegion::new(0., 0., 100., 40., 8., SurfaceTag::Glass);
+        let bypassed = base.bypass_backdrop_cache();
+        assert_eq!(bypassed.backdrop_retention, BackdropRetention::Bypass);
+        assert!(!bypassed.backdrop_retained());
+        let explicit = base.with_backdrop_retention(BackdropRetention::Bypass);
+        assert_eq!(explicit, bypassed);
+        let restored = explicit.with_backdrop_retention(BackdropRetention::Retained);
+        assert_eq!(restored, base);
+        Ok(())
+    }
+
+    #[test]
+    fn test_surface_region_clipped_preserves_backdrop_retention() -> Result<()> {
+        let bypassed = SurfaceRegion::pebble(-4., 6., 80., 30., SurfaceTag::Glass)
+            .bypass_backdrop_cache()
+            .clipped([64., 40.])
+            .ok_or("bypassed region should survive clipping")?;
+        assert_eq!(bypassed.backdrop_retention, BackdropRetention::Bypass);
+        assert!(!bypassed.backdrop_retained());
+        let retained = SurfaceRegion::pebble(-4., 6., 80., 30., SurfaceTag::Glass)
+            .clipped([64., 40.])
+            .ok_or("retained region should survive clipping")?;
+        assert_eq!(retained.backdrop_retention, BackdropRetention::Retained);
+        Ok(())
     }
 }

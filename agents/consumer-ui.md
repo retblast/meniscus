@@ -452,6 +452,11 @@ in the opening paragraph.
 - `meniscus_ui::theme::button::icon_button_with_focus(..., focus_handle, ...)`.
 - `meniscus_core::theme::SurfaceRegion::with_clip_rect(clip)` and
   `intersect_clip(clip)`.
+- Static backdrop blur caching is opt-out: `SurfaceRegion` defaults to
+  `BackdropRetention::Retained`; use `bypass_backdrop_cache()` (or
+  `with_backdrop_retention(BackdropRetention::Bypass)`) for animated or
+  continuously changing regions. See the "Static backdrop cache contract"
+  section in `docs/design-guide.md` for the invalidation invariants.
 
 ## Table and grid primitives (`meniscus_ui`)
 

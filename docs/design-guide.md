@@ -333,6 +333,24 @@ the result with `cx.set_global(families)`.
 
 Meniscus exposes **feature-agnostic region hints** for compositor-owned effects. A surface submits `SurfaceRegion { x, y, width, height, radius, tag }` values in logical surface pixels. The `tag` is the semantic material role (`SurfaceTag`); the request does not name a blur or shader. The compositor decides what special treatment to apply, and may batch all regions on an output into one pass. A pill pebble uses `SurfaceRegion::pebble(...)`, whose radius is half its height. `SurfaceRegion::clipped` clamps the region to the surface and clamps the radius to half the shorter side.
 
+### Static backdrop cache contract (opt-out)
+
+Static backdrop blur caching is opt-out. Every `SurfaceRegion` defaults to
+`BackdropRetention::Retained`, so a compositor may cache the sampled, blurred
+backdrop for a region whose backdrop does not change between frames. Animated
+or continuously changing regions opt out with
+`SurfaceRegion::bypass_backdrop_cache()` (or
+`with_backdrop_retention(BackdropRetention::Bypass)`), and the compositor
+re-samples the backdrop every frame for those regions. `SurfaceRegion::clipped`
+preserves the retention setting.
+
+A retained entry is valid only while its cache key is unchanged. The
+compositor must invalidate the cached backdrop when any of these change:
+overlapping damage within the filter margin, `z_order` stacking changes,
+`clip_rect`, glass/pad geometry, output scale, or `params_hash`. rcomp keys
+the cache by a `BackdropCacheKey` covering exactly those inputs; a key that
+omits any of them serves stale blur.
+
 ### Optical stacking contract (rcomp `meniscus_material_manager_v1`)
 
 The earlier "never stack glass on glass" rule is replaced. Meniscus stacks

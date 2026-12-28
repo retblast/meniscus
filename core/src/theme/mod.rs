@@ -20,5 +20,7 @@ pub use depth::{Card, Margin, Pointer};
 pub use meniscus::{Meniscus, Palette};
 pub use motion::{CubicBezier, DockMotion, DragMotion, Motion};
 pub use preferences::Preferences;
-pub use surface_tag::{BlurCapability, SurfaceOptics, SurfaceRegion, SurfaceTag};
+pub use surface_tag::{
+    BackdropRetention, BlurCapability, SurfaceOptics, SurfaceRegion, SurfaceTag,
+};
 pub use tokens::{ControlState, MaterialType, RiverSlate, SeaGlassMaterial, Tokens};
