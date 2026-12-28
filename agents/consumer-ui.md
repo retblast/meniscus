@@ -416,7 +416,28 @@ Use the real kit classes (`mn-card`, `mn-pebble`, `mn-sea-field`, `mn-row`,
   Legitimate exceptions (such as a custom viewport canvas) can opt out on that
   line with a `// meniscus-allow: <reason>` comment.
 
-## 9. Keeping this guide current
+## 9. App exit and picker results
+
+`meniscus_ui::app::ExitSlot<T>` and `meniscus_ui::app::AppOutcome<T>` are the
+public app-lifecycle helpers for typed picker/modal exit values:
+
+- `AppOutcome<T>` is `Accepted(T)` or `Cancelled`.
+- `ExitSlot<T>` is a one-shot, single-threaded (`Rc<RefCell<...>>`) result slot
+  matching GPUI conventions. `resolve` is idempotent and never panics on
+  double-resolve; dropping without resolving yields `Cancelled`.
+
+Use these when a background D-Bus portal listener spawns
+`open_window::<PickerApp>` windows on demand and resolves responses on close or
+cancel. The host owns the slot, the D-Bus thread sends outcomes over a channel,
+and the GPUI thread calls `resolve` exactly once. `resolve` is idempotent:
+only the first call takes effect, later calls return `false` and never panic.
+`App::on_window_closed` is a global subscription that fires for any window,
+so a close handler must filter by the picker's `WindowId` before resolving
+`Cancelled`; `into_outcome` on an unresolved slot reports `Cancelled`.
+`MeniscusApp` and `run_app::<A>()` are unchanged. See
+`docs/design/meniscus-app.md` section 8 for the full recommended pattern.
+
+## 10. Keeping this guide current
 
 Whenever a pull request in `retblast/meniscus` adds, removes, renames, or
 changes the signature of any consumer-facing control, material helper, token
