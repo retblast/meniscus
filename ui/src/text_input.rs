@@ -486,6 +486,9 @@ impl InputState {
             self.wake_cursor();
             cx.notify();
         }
+        // Keep enclosing panel/dialog mouse-down handlers from stealing
+        // focus back after this input focused itself.
+        cx.stop_propagation();
     }
 
     fn on_mouse_move(
@@ -1025,6 +1028,7 @@ impl Render for InputState {
             .flex_1()
             .min_w_0()
             .h_full()
+            .min_h(px(input_min_height(&Tokens::default())))
             .cursor_text()
             .child(content)
     }
@@ -1034,6 +1038,9 @@ impl Render for InputState {
 pub struct Input {
     state: Entity<InputState>,
     prefix: Option<AnyElement>,
+    suffix: Option<AnyElement>,
+    leading_actions: Vec<AnyElement>,
+    trailing_actions: Vec<AnyElement>,
     full_width: bool,
 }
 
@@ -1043,6 +1050,9 @@ impl Input {
         Self {
             state: state.clone(),
             prefix: None,
+            suffix: None,
+            leading_actions: Vec::new(),
+            trailing_actions: Vec::new(),
             full_width: false,
         }
     }
@@ -1058,6 +1068,46 @@ impl Input {
         self
     }
 
+    /// Renders a trailing element after the text field.
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    /// Appends an inline action element before the text area.
+    ///
+    /// Actions render inside the field height, after any [`Input::prefix`].
+    pub fn leading_action(mut self, action: impl IntoElement) -> Self {
+        self.leading_actions.push(action.into_any_element());
+        self
+    }
+
+    /// Replaces the inline actions rendered before the text area.
+    pub fn leading_actions(mut self, actions: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.leading_actions = actions
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
+        self
+    }
+
+    /// Appends an inline action element after the text area.
+    ///
+    /// Actions render inside the field height, before any [`Input::suffix`].
+    pub fn trailing_action(mut self, action: impl IntoElement) -> Self {
+        self.trailing_actions.push(action.into_any_element());
+        self
+    }
+
+    /// Replaces the inline actions rendered after the text area.
+    pub fn trailing_actions(mut self, actions: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.trailing_actions = actions
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
+        self
+    }
+
     /// Expands the input to fill its container width.
     pub fn w_full(mut self) -> Self {
         self.full_width = true;
@@ -1069,17 +1119,39 @@ impl IntoElement for Input {
     type Element = gpui::Div;
 
     fn into_element(self) -> Self::Element {
-        div()
+        let mut el = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .min_w_0()
             .h_full()
-            .min_h(px(CARET_HEIGHT))
-            .when(self.full_width, |el| el.w_full())
-            .when_some(self.prefix, |el, prefix| el.child(prefix))
-            .child(self.state)
+            .min_h(px(input_min_height(&Tokens::default())))
+            .when(self.full_width, |el| el.w_full());
+        if let Some(prefix) = self.prefix {
+            el = el.child(prefix);
+        }
+        for action in self.leading_actions {
+            el = el.child(action);
+        }
+        el = el.child(self.state);
+        for action in self.trailing_actions {
+            el = el.child(action);
+        }
+        if let Some(suffix) = self.suffix {
+            el = el.child(suffix);
+        }
+        el
     }
+}
+
+/// Minimum height for the input row, so it keeps a usable target in flex
+/// wrappers that do not set `.h_full()`.
+///
+/// Derived from the caret height plus one vertical spacing step on each
+/// side, floored at the control target height, so it tracks token
+/// spacing and density instead of a fixed pixel value.
+fn input_min_height(tokens: &Tokens) -> f32 {
+    (CARET_HEIGHT + 2. * tokens.spacing.scale[2]).max(tokens.controls.target)
 }
 
 fn plain(modifiers: &gpui::Modifiers) -> bool {
@@ -1233,6 +1305,69 @@ mod tests {
         assert_eq!(next_word_boundary(s, 0), 5);
         assert_eq!(next_word_boundary(s, 5), 14);
         assert_eq!(next_word_boundary(s, 14), s.len());
+    }
+
+    #[test]
+    fn test_ui_text_input_min_height_exceeds_caret_height() {
+        let default_height = input_min_height(&Tokens::default());
+        assert!(default_height > CARET_HEIGHT);
+        assert!(default_height >= Tokens::default().controls.target);
+
+        let mut spaced = Tokens::default();
+        spaced.spacing.scale[2] += 4.;
+        assert!(input_min_height(&spaced) > default_height);
+
+        let mut targeted = Tokens::default();
+        targeted.controls.target = default_height + 8.;
+        assert_eq!(input_min_height(&targeted), targeted.controls.target);
+    }
+
+    #[gpui::test]
+    fn test_ui_text_input_action_builders_append_and_replace(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let state = cx.new(|cx| InputState::new(window, cx));
+                let appended = Input::new(&state)
+                    .leading_action(div().id("lead-1"))
+                    .leading_action(div().id("lead-2"))
+                    .trailing_action(div().id("trail-1"));
+                assert_eq!(appended.leading_actions.len(), 2);
+                assert_eq!(appended.trailing_actions.len(), 1);
+                assert!(appended.prefix.is_none());
+                assert!(appended.suffix.is_none());
+
+                let replaced = Input::new(&state)
+                    .leading_action(div().id("lead-old"))
+                    .leading_actions([div().id("lead-new")])
+                    .trailing_actions([div().id("trail-a"), div().id("trail-b")]);
+                assert_eq!(replaced.leading_actions.len(), 1);
+                assert_eq!(replaced.trailing_actions.len(), 2);
+                div().child(appended).child(replaced)
+            }
+        }
+        let _ = cx.add_window_view(|_, _| Probe);
+    }
+
+    #[gpui::test]
+    fn test_ui_text_input_prefix_suffix_coexist_with_actions(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let state = cx.new(|cx| InputState::new(window, cx));
+                let input = Input::new(&state)
+                    .prefix(div().id("prefix"))
+                    .leading_action(div().id("lead"))
+                    .trailing_action(div().id("trail"))
+                    .suffix(div().id("suffix"));
+                assert!(input.prefix.is_some());
+                assert!(input.suffix.is_some());
+                assert_eq!(input.leading_actions.len(), 1);
+                assert_eq!(input.trailing_actions.len(), 1);
+                div().child(input)
+            }
+        }
+        let _ = cx.add_window_view(|_, _| Probe);
     }
 
     #[test]
