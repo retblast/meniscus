@@ -70,6 +70,97 @@ pub fn soft_light_reach(material: &SeaGlassMaterial, width: f32, height: f32) ->
     ]
 }
 
+/// Proximity of a cursor light to the nearest edge of a `width` by `height`
+/// face, using the same reach as the soft-light glow pass.
+///
+/// `light` is normalized to the face bounds. Returns 0 when the light is at
+/// least one reach away from every edge and 1 on an edge. The falloff is a
+/// smoothstep, so reveal grows continuously as the light approaches.
+pub(crate) fn cursor_light_proximity(
+    light: [f32; 2],
+    width: f32,
+    height: f32,
+    reach: [f32; 2],
+) -> f32 {
+    if width <= 0. || height <= 0. || reach[0] <= 0. || reach[1] <= 0. {
+        return 0.;
+    }
+    let clamped = [light[0].clamp(0., 1.), light[1].clamp(0., 1.)];
+    let dx = clamped[0].min(1. - clamped[0]) * width;
+    let dy = clamped[1].min(1. - clamped[1]) * height;
+    let falloff = (dx / reach[0]).max(dy / reach[1]).clamp(0., 1.);
+    let t = 1. - falloff;
+    t * t * (3. - 2. * t)
+}
+
+/// Soft-edge reveal driven by cursor-light proximity.
+///
+/// The edge fades in only where the cursor light reaches, scaled by the
+/// layer's own fade/press amount so the reveal never exceeds the glow.
+/// Solid and high-contrast fallbacks paint their own fill or outline and
+/// never use the translucent edge. Reduced motion snaps to the layer
+/// amount instead of smoothing through the falloff.
+pub(crate) fn soft_edge_reveal(
+    proximity: f32,
+    amount: f32,
+    reduced_motion: bool,
+    solid_fallback: bool,
+    high_contrast: bool,
+) -> f32 {
+    if solid_fallback || high_contrast {
+        return 0.;
+    }
+    let amount = amount.clamp(0., 1.);
+    if reduced_motion {
+        return amount;
+    }
+    amount * proximity.clamp(0., 1.)
+}
+
+/// Soft-edge reveal for a cursor light on a translucent surface.
+///
+/// Single entry point shared by pebbles, sea-glass surfaces, tracks and
+/// beads: derives reach from `material` and delegates to [`soft_edge_reveal`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "light, material, geometry, amount and fallback flags are explicit surface inputs"
+)]
+pub(crate) fn soft_edge_reveal_for_light(
+    light: [f32; 2],
+    material: &SeaGlassMaterial,
+    width: f32,
+    height: f32,
+    amount: f32,
+    reduced_motion: bool,
+    solid_fallback: bool,
+    high_contrast: bool,
+) -> f32 {
+    let proximity = cursor_light_proximity(
+        light,
+        width,
+        height,
+        soft_light_reach(material, width, height),
+    );
+    soft_edge_reveal(
+        proximity,
+        amount,
+        reduced_motion,
+        solid_fallback,
+        high_contrast,
+    )
+}
+
+/// Scale inset edge shadows by a soft-edge reveal factor.
+pub(crate) fn reveal_soft_edge_shadows(
+    mut shadows: Vec<gpui::BoxShadow>,
+    reveal: f32,
+) -> Vec<gpui::BoxShadow> {
+    for shadow in &mut shadows {
+        shadow.color.a *= reveal.clamp(0., 1.);
+    }
+    shadows
+}
+
 /// Specular highlight opacity for `paint_soft_light`, driven by the material's
 /// roughness and backlight intensity.
 pub fn soft_light_alpha(material: &SeaGlassMaterial) -> f32 {
@@ -206,6 +297,71 @@ mod tests {
         let wider = soft_light_reach(&rough, 100.0, 40.0);
         assert!(wider[0] > reach[0] && wider[1] > reach[1]);
         assert!(soft_light_alpha(&rough) < soft_light_alpha(&material));
+    }
+
+    #[test]
+    fn test_optics_soft_edge_reveal_follows_cursor_light_proximity()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        let reach = soft_light_reach(&tokens.sea_glass, 100., 40.);
+        let centre = cursor_light_proximity([0.5, 0.5], 100., 40., [10., 10.]);
+        assert_eq!(centre, 0.);
+        assert_eq!(soft_edge_reveal(centre, 1., false, false, false), 0.);
+        let edge = cursor_light_proximity([0., 0.], 100., 40., reach);
+        assert_eq!(edge, 1.);
+        assert_eq!(soft_edge_reveal(edge, 1., false, false, false), 1.);
+        let mut previous = 0.;
+        for step in 1..=10 {
+            let at = 0.5 - 0.05 * step as f32;
+            let proximity = cursor_light_proximity([at, at], 100., 40., reach);
+            let reveal = soft_edge_reveal(proximity, 1., false, false, false);
+            assert!(
+                proximity > previous,
+                "proximity should increase toward the edge"
+            );
+            assert!(reveal >= previous);
+            previous = proximity;
+        }
+        assert_eq!(soft_edge_reveal(1., 0., false, false, false), 0.);
+        assert_eq!(soft_edge_reveal(1., 0.5, false, false, false), 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_optics_soft_edge_reveal_respects_fallbacks() {
+        assert_eq!(soft_edge_reveal(1., 1., false, true, false), 0.);
+        assert_eq!(soft_edge_reveal(1., 1., false, false, true), 0.);
+        assert_eq!(soft_edge_reveal(0., 1., true, false, false), 1.);
+        assert_eq!(soft_edge_reveal(0.25, 0.5, true, false, false), 0.5);
+        assert_eq!(cursor_light_proximity([0., 0.], 0., 40., [10., 10.]), 0.);
+        assert_eq!(cursor_light_proximity([0., 0.], 100., 40., [0., 10.]), 0.);
+    }
+
+    #[test]
+    fn test_optics_soft_edge_reveal_for_light_matches_panel_and_pebble_callers() {
+        // Panel/surface and pebble callers pass the same light, material and
+        // bounds; the shared helper must give identical results for both.
+        let material = SeaGlassMaterial::light();
+        for light in [[0., 0.], [0.3, 0.1], [0.5, 0.5], [1., 1.]] {
+            let via_helper =
+                soft_edge_reveal_for_light(light, &material, 120., 48., 1., false, false, false);
+            let manual = soft_edge_reveal(
+                cursor_light_proximity(light, 120., 48., soft_light_reach(&material, 120., 48.)),
+                1.,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(via_helper, manual);
+        }
+        assert_eq!(
+            soft_edge_reveal_for_light([0., 0.], &material, 120., 48., 1., false, true, false),
+            0.
+        );
+        assert_eq!(
+            soft_edge_reveal_for_light([0.5, 0.5], &material, 120., 48., 1., true, false, false),
+            1.
+        );
     }
 
     #[test]
