@@ -231,6 +231,52 @@ pub(super) fn soft_edge_shadows(
     ]
 }
 
+/// Proximity of a cursor light to the nearest edge of a `width` by `height`
+/// face, using the same reach as the soft-light glow pass.
+///
+/// `light` is normalized to the face bounds. Returns 0 when the light is at
+/// least one reach away from every edge and 1 on an edge. The falloff is a
+/// smoothstep, so reveal grows continuously as the light approaches.
+pub(super) fn cursor_light_proximity(
+    light: [f32; 2],
+    width: f32,
+    height: f32,
+    reach: [f32; 2],
+) -> f32 {
+    if width <= 0. || height <= 0. || reach[0] <= 0. || reach[1] <= 0. {
+        return 0.;
+    }
+    let dx = light[0].clamp(0., 1.).min(1. - light[0].clamp(0., 1.)) * width;
+    let dy = light[1].clamp(0., 1.).min(1. - light[1].clamp(0., 1.)) * height;
+    let falloff = (dx / reach[0]).max(dy / reach[1]).clamp(0., 1.);
+    let t = 1. - falloff;
+    t * t * (3. - 2. * t)
+}
+
+/// Soft-edge reveal driven by cursor-light proximity.
+///
+/// The edge fades in only where the cursor light reaches, scaled by the
+/// layer's own fade/press amount so the reveal never exceeds the glow.
+/// Solid and high-contrast fallbacks paint their own fill or outline and
+/// never use the translucent edge. Reduced motion snaps to the layer
+/// amount instead of smoothing through the falloff.
+pub(super) fn soft_edge_reveal(
+    proximity: f32,
+    amount: f32,
+    reduced_motion: bool,
+    solid_fallback: bool,
+    high_contrast: bool,
+) -> f32 {
+    if solid_fallback || high_contrast {
+        return 0.;
+    }
+    let amount = amount.clamp(0., 1.);
+    if reduced_motion {
+        return amount;
+    }
+    amount * proximity.clamp(0., 1.)
+}
+
 /// Paint the shared pebble fill texture: a sea-glass gradient fill, soft inset
 /// edge shadows and the soft top-left highlight. Callers draw their own drop
 /// shadow first when the surface needs one.
@@ -371,6 +417,7 @@ impl Face {
         light: [f32; 2],
         opacity: f32,
         radius: f32,
+        edge_reveal: f32,
         window: &mut Window,
     ) {
         let corner_px = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
@@ -405,7 +452,7 @@ impl Face {
             };
             let mut edge_shadows = soft_edge_shadows(edge_base, &self.material, geometry);
             for shadow in &mut edge_shadows {
-                shadow.color.a *= opacity;
+                shadow.color.a *= opacity * edge_reveal;
             }
             shadows.extend(edge_shadows);
         }
@@ -759,7 +806,18 @@ pub(crate) fn face_layer(
                 if opacity > 0.
                     && let Some(layer) = layer
                 {
-                    layer.paint(bounds, pos, opacity, radius, window);
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    let proximity =
+                        cursor_light_proximity(pos, w, h, soft_light_reach(&material, w, h));
+                    let edge_reveal = soft_edge_reveal(
+                        proximity,
+                        opacity,
+                        prefs.reduced_motion,
+                        solid_fallback,
+                        prefs.high_contrast,
+                    );
+                    layer.paint(bounds, pos, opacity, radius, edge_reveal, window);
                 }
             }
         },
@@ -870,6 +928,51 @@ mod tests {
         assert!(thick[0].blur_radius > light[0].blur_radius);
         assert!(thick[1].spread_radius > light[1].spread_radius);
         Ok(())
+    }
+
+    #[test]
+    fn test_pebble_soft_edge_reveal_follows_cursor_light_proximity()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        let reach = soft_light_reach(&tokens.sea_glass, 100., 40.);
+        // Light at the centre is beyond a short reach from every edge: no reveal.
+        let centre = cursor_light_proximity([0.5, 0.5], 100., 40., [10., 10.]);
+        assert_eq!(centre, 0.);
+        assert_eq!(soft_edge_reveal(centre, 1., false, false, false), 0.);
+        // Light on an edge is full proximity and full reveal at full fade.
+        let edge = cursor_light_proximity([0., 0.], 100., 40., reach);
+        assert_eq!(edge, 1.);
+        assert_eq!(soft_edge_reveal(edge, 1., false, false, false), 1.);
+        // Reveal grows monotonically as the light moves toward the edge.
+        let mut previous = 0.;
+        for step in 1..=10 {
+            let at = 0.5 - 0.05 * step as f32;
+            let proximity = cursor_light_proximity([at, at], 100., 40., reach);
+            let reveal = soft_edge_reveal(proximity, 1., false, false, false);
+            assert!(
+                proximity > previous,
+                "proximity should increase toward the edge"
+            );
+            assert!(reveal >= previous);
+            previous = proximity;
+        }
+        // Partial fade caps the reveal, and zero fade reveals nothing.
+        assert_eq!(soft_edge_reveal(1., 0., false, false, false), 0.);
+        assert_eq!(soft_edge_reveal(1., 0.5, false, false, false), 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_pebble_soft_edge_reveal_respects_fallbacks() {
+        // Solid and high-contrast fallbacks paint their own fill or outline.
+        assert_eq!(soft_edge_reveal(1., 1., false, true, false), 0.);
+        assert_eq!(soft_edge_reveal(1., 1., false, false, true), 0.);
+        // Reduced motion snaps to the layer amount without the falloff.
+        assert_eq!(soft_edge_reveal(0., 1., true, false, false), 1.);
+        assert_eq!(soft_edge_reveal(0.25, 0.5, true, false, false), 0.5);
+        // Degenerate geometry or reach yields no proximity.
+        assert_eq!(cursor_light_proximity([0., 0.], 0., 40., [10., 10.]), 0.);
+        assert_eq!(cursor_light_proximity([0., 0.], 100., 40., [0., 10.]), 0.);
     }
 
     #[test]
