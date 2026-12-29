@@ -10,7 +10,7 @@ use super::controls::{
     focus_ring, project_panel_padding, projected_content, shadow_layer,
 };
 use super::materials::{stone_gradient, to_rgba};
-use super::{Color, Preferences, SurfaceTag, Tokens};
+use super::{Color, Preferences, SurfaceTag, Tokens, lift_for_hover};
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
     Display, Div, Element, ElementId, FlexDirection, FontWeight, GlobalElementId,
@@ -754,7 +754,12 @@ pub fn tab_folder_styled(
     } else {
         river_slate.inactive_face
     };
-    let inactive_hover_bg = to_rgba(inactive_face_color.mix(style.selected_face, 0.35));
+    let inactive_hover_bg = to_rgba(lift_for_hover(
+        inactive_face_color,
+        tokens.accent,
+        style.inactive_ink,
+        1.3,
+    ));
     let hover_bg = if style.flat_selected_face {
         to_rgba(style.selected_face)
     } else {

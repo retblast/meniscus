@@ -266,13 +266,20 @@ as a compatibility alias for the compact chip radius.
 Choose the tab fill strategy based on whether the content paints on the stone
 sheet or replaces it with an opaque surface:
 
-- **Paint-on-stone content** (native UI, editors, translucent terminal grids):
-  paint the stone gradient and hover accent across the unified tab ear and sheet
-  polygon together so there is no seam between ear and panel.
-- **Opaque / embedded content** (web views such as `rweb`, video, offscreen
-  surfaces): fit the full content inside the tab sheet with rounded corners
-  matching `TabStyle::panel_radius` and overflow clipping enabled. Do not let
-  sharp corners poke past the folder sheet.
+- **Paint-on-stone content** (terminals, code/text/diff editors, logs, native
+  lists): paint the stone gradient and hover accent across the unified tab ear
+  and sheet polygon together so there is no seam between ear and panel. Skip
+  default background cells so the River Slate stone shows through, and blend
+  explicit colored fills (selection, syntax, diff, cursor) softly over the stone
+  rather than drawing opaque rectangles. Every foreground on such a fill must
+  still meet 4.5:1 contrast against the composed fill over the stone; use
+  `contrast::ensure_contrast` with token-supplied light/dark endpoints to lift
+  a failing foreground instead of hardcoding black or white.
+- **Opaque / embedded content** (web browsers like `rweb`, images, video,
+  offscreen surfaces): excluded from the paint-on-stone fill rule above. Fit
+  the full content inside the tab sheet with rounded corners matching
+  `TabStyle::panel_radius` and overflow clipping enabled. Do not let sharp
+  corners poke past the folder sheet.
 - **Smart ear blend for embedded content:** optionally paint the stone gradient
   top-to-bottom on the tab ears only and blend the ear's bottom edge into the
   embedded content's top surface color. Scrolled content then reads as
