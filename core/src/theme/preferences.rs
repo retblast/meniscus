@@ -55,4 +55,39 @@ pub struct Preferences {
     /// The least radius of a concentric inner corner in px, or `None` for
     /// the token's.
     pub min_corner_radius: Option<u8>,
+
+    /// Enable UI snapshot capture for agent inspection.
+    ///
+    /// Off by default. When enabled, the host may capture a semantic/layout
+    /// snapshot of the window for inspection. Capture itself requires a
+    /// GPUI revision with the UI snapshot API; see `meniscus_ui::app`.
+    pub ui_snapshot_enabled: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Preferences;
+
+    #[test]
+    fn test_preferences_ui_snapshot_defaults_off() {
+        assert!(!Preferences::default().ui_snapshot_enabled);
+    }
+
+    #[test]
+    fn test_preferences_ui_snapshot_round_trip_through_copy() {
+        // Preferences is `Copy` and has no serde representation in this
+        // crate; the round trip is the copy used when hosts pass
+        // preferences into `AppContext::new` / `set_preferences`.
+        let prefs = Preferences {
+            ui_snapshot_enabled: true,
+            ..Default::default()
+        };
+        let copied = prefs;
+        assert!(copied.ui_snapshot_enabled);
+        let off = Preferences {
+            ui_snapshot_enabled: false,
+            ..copied
+        };
+        assert!(!off.ui_snapshot_enabled);
+    }
 }
