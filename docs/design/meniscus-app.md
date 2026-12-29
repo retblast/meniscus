@@ -67,6 +67,7 @@ The API follows `rust10x` conventions: small types, explicit ownership, `Default
 use std::path::PathBuf;
 use gpui::{AnyElement, Context, IntoElement, Pixels, Size, Window};
 use meniscus_core::theme::{Preferences, Tokens};
+use meniscus_ui::theme::materials_v5::IntentState;
 use meniscus_ui::{osd::OsdNotice, toast::ToastData};
 
 /// Static metadata declared by an application at startup.
@@ -102,17 +103,30 @@ pub struct AppHost<'a> {
 }
 
 impl<'a> AppHost<'a> {
-    /// Queue a toast notification on the host-owned overlay layer.
+    /// Queue a toast notification on the in-window overlay.
     pub fn show_toast(&mut self, data: ToastData) { /* ... */ }
 
-    /// Queue a transient OSD notice on the host-owned overlay layer.
+    /// Queue a transient OSD notice on the in-window overlay.
     pub fn show_osd(&mut self, notice: OsdNotice) { /* ... */ }
 
-    /// Register a Materials v5 intent for the current frame.
-    pub fn set_surface_intent(&mut self, region_id: u64, intent: SurfaceIntent) { /* ... */ }
+    /// Record a Materials v5 intent (region ids are `u32`; see
+    /// `theme::materials_v5::IntentState`). The update is queued in-process
+    /// only: no compositor bridge is wired yet, so this does not reach
+    /// `meniscus_material_manager_v1`. A host compositor slot that drains
+    /// the queue is planned, not implemented.
+    pub fn set_surface_intent(&mut self, region_id: u32, intent: IntentState) { /* ... */ }
 
     /// Mark the root focus handle for restoration after the next render.
     pub fn request_focus_restore(&mut self) { /* ... */ }
+}
+
+impl AppContext {
+    // The shipped API is `AppContext` (owned, not borrowed): `show_toast`,
+    // `show_osd`, `set_surface_intent`, `current_toast`, `current_osd`,
+    // `take_intent_commands`, and `clear_overlays`. `AppHost` renders the
+    // queued toast/OSD in-window above content. There is no separate
+    // compositor overlay layer in the shipped host; layer-surface delivery
+    // is planned for shell hosts.
 }
 
 /// Typed context available when initializing an application.
@@ -187,8 +201,8 @@ Every `MeniscusApp` host enforces these invariants without opt-in boilerplate:
 5. **Tab content and stone gradient rule.** Tabbed views use `tab::tab_folder_styled` with `TabStyle::from_tokens`. Translucent content paints directly on the unified sea-glass ear-and-sheet stone surface. Opaque or embedded native surfaces clip to `TabStyle::panel_radius` so sharp corners never poke past the sheet. An optional top-to-bottom ear blend softens the transition when the app uses a distinct content fill.
 6. **Focus restoration, keyboard/pointer parity, and accessibility.** The host owns a persistent root `FocusHandle`. Whenever a page, tab, or overlay switches and drops a previously focused child, the host runs `restore_focus_after_render` on the next two frames. `Tab` and `Shift-Tab` cycle focus cleanly at the root. Interactive elements keep explicit `Role`, accessible name, and state attributes.
 7. **Resource-smart animation gating (`#47`).** Ambient animations and pointer-light loops pause automatically when the window is paused, hidden, unfocused, or under `reduced_motion`. Small sub-threshold deltas are deadbanded. Repaints scope damage to the animated subtree instead of redrawing the entire window at idle.
-8. **Overlay host (toast, OSD, command palette).** The host owns `toast::ToastRenderer`, `osd::OsdPresenter`, and the command palette surface. It renders them in the overlay layer above `render_content` without the app managing frame timers, presence state machines, or dismissal wiring.
-9. **Materials v5 hook point.** When the compositor advertises `meniscus_material_manager_v1` (`docs/design/materials-v5.md`), the host registers the app's material profile, assigns stable managed region IDs, forwards `set_intent` updates from `AppHost`, and emits `cursor_light_leave` on pointer exit. On compositors without v5, all hooks compile to no-ops and static sea-glass rendering remains active.
+8. **Overlay host (toast, OSD, command palette).** The host owns a `ToastPresenter` and an `OsdPresenter` and renders them in-window above `render_content` (toast via `toast::toast_card`, OSD via `osd::PillRenderer`) without the app managing frame timers, presence state machines, or dismissal wiring. A separate compositor overlay layer is planned, not implemented; the command palette surface is not yet part of `AppHost`.
+9. **Materials v5 hook point.** Planned, not implemented: when the compositor advertises `meniscus_material_manager_v1` (`docs/design/materials-v5.md`), the host registers the app's material profile, assigns stable managed region IDs, forwards `set_intent` updates, and emits `cursor_light_leave` on pointer exit. Today `AppContext::set_surface_intent` only queues `IntentUpdate` values in a `MaterialsV5Buffer`, drainable with `take_intent_commands`. Profile registration and region assignment do not exist yet.
 
 ## 4. Gallery Port Plan
 
@@ -279,9 +293,11 @@ The recommended pattern for a background D-Bus portal listener that spawns
    channel instead of holding the slot.
 3. **GPUI thread resolves.** Drain the channel in a `cx.spawn` task and call
    `slot.resolve(...)`. The first resolution wins; later ones are ignored.
-4. **Open the picker on demand.** Call `open_window::<PickerApp>(cx)` when a
-   request arrives. `PickerApp: MeniscusApp` and `run_app::<PickerApp>()` stay
-   unchanged.
+4. **Open the picker on demand.** Call `open_window_with::<PickerApp, _>(cx, spec)`
+   when a request arrives, passing the per-instance spec (including the exit
+   slot) directly to `MeniscusApp::init_with`. `open_window::<PickerApp>(cx)`
+   remains available for apps that need no per-instance state, and
+   `run_app::<PickerApp>()` stays unchanged.
 5. **Resolve Cancelled on close.** `App::on_window_closed` is a global
    subscription that fires for any closed window with its `WindowId`, not a
    per-window callback. Register one handler, capture the picker's `WindowId`,
