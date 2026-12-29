@@ -20,6 +20,12 @@ use meniscus_core::appearance::{
 };
 use zbus::{Connection, MatchRule, MessageStream};
 
+pub mod materials;
+pub use materials::{
+    FlushOutcome, MaterialIntent, MaterialIntentState, MaterialsBridge, MaterialsError,
+    MaterialsHandle,
+};
+
 /// Initial delay before the first provider connection attempt.
 pub const INITIAL_RETRY: Duration = Duration::from_millis(250);
 

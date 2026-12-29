@@ -3228,6 +3228,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "log",
+ "meniscus-client",
  "meniscus-core",
  "rustix",
  "serde_json",
