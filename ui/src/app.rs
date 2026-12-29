@@ -7,17 +7,23 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, IntoElement, Pixels, Render, Size,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, size,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 
 use crate::fonts;
 use crate::icons;
+use crate::osd::{OsdNotice, OsdPresenter, PillMotion, PillRenderer};
+use crate::theme::materials_v5::{
+    IntentState, IntentUpdate, MaterialsV5Buffer, MaterialsV5Command, MaterialsV5Emitter,
+};
 use crate::theme::smooth_resize::SmoothResize;
 use crate::theme::{BlurCapability, Meniscus, Preferences, Tokens};
+use crate::toast::{ToastData, ToastPresenter, toast_card, toast_size};
 
 /// Static metadata declared by an application at startup.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +122,9 @@ pub struct AppContext {
     resize: SmoothResize,
     last_settled_size: Option<Size<Pixels>>,
     focus: FocusHandle,
+    toasts: ToastPresenter,
+    osd: OsdPresenter,
+    intents: MaterialsV5Buffer,
 }
 
 impl AppContext {
@@ -130,6 +139,9 @@ impl AppContext {
             resize: SmoothResize::default(),
             last_settled_size: None,
             focus,
+            toasts: ToastPresenter::default(),
+            osd: OsdPresenter::default(),
+            intents: MaterialsV5Buffer::default(),
         }
     }
 
@@ -218,11 +230,78 @@ impl AppContext {
         });
     }
 
+    /// Queue a toast on the in-window overlay. The host renders it above
+    /// content until [`crate::toast::TOAST_DURATION`] elapses.
+    pub fn show_toast(&mut self, data: ToastData) {
+        let version = self.toasts.revision().wrapping_add(1);
+        self.toasts.present(data, version, Instant::now());
+    }
+
+    /// Queue a transient OSD notice on the in-window overlay.
+    pub fn show_osd(&mut self, notice: OsdNotice) {
+        self.osd.publish(notice);
+    }
+
+    /// Record a Materials v5 surface intent in the in-process queue.
+    ///
+    /// No compositor bridge is wired yet, so this records the update only;
+    /// drain it with [`Self::take_intent_commands`]. See
+    /// `docs/design/meniscus-app.md` for the planned host slot.
+    pub fn set_surface_intent(&mut self, region_id: u32, state: IntentState) {
+        let timestamp_ms = u32::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO)
+                .as_millis(),
+        )
+        .unwrap_or(0);
+        self.intents
+            .queue(MaterialsV5Command::SetIntent(IntentUpdate {
+                region_id,
+                state,
+                timestamp_ms,
+                anchor_x: 0.,
+                anchor_y: 0.,
+            }));
+    }
+
+    /// Current toast entry, if any. Expiry is applied by the host render.
+    pub fn current_toast(&self) -> Option<&crate::toast::ToastEntry> {
+        self.toasts.current()
+    }
+
+    /// Current OSD notice, if any.
+    pub fn current_osd(&self) -> Option<&OsdNotice> {
+        self.osd.notice()
+    }
+
+    /// Drain queued Materials v5 commands recorded via [`Self::set_surface_intent`].
+    pub fn take_intent_commands(&mut self) -> Vec<MaterialsV5Command> {
+        self.intents.drain()
+    }
+
+    /// Clear the current toast and OSD notice.
+    pub fn clear_overlays(&mut self) {
+        self.toasts.clear();
+        self.osd.clear();
+    }
+
     /// Open a secondary [`MeniscusApp`] window from within an existing host context.
     pub fn open_window<A: MeniscusApp>(
         cx: &mut App,
     ) -> gpui::Task<gpui::Result<WindowHandle<AppHost<A>>>> {
         open_window::<A>(cx)
+    }
+
+    /// Open a secondary window with per-instance initialization state.
+    pub fn open_window_with<A: MeniscusApp, I>(
+        cx: &mut App,
+        init: I,
+    ) -> gpui::Task<gpui::Result<WindowHandle<AppHost<A>>>>
+    where
+        I: 'static,
+    {
+        open_window_with::<A, I>(cx, init)
     }
 }
 
@@ -235,6 +314,19 @@ pub trait MeniscusApp: 'static + Sized {
 
     /// Initialize application state with the host [`AppContext`].
     fn init(ctx: &mut AppContext, window: &mut Window, cx: &mut Context<AppHost<Self>>) -> Self;
+
+    /// Initialize with per-instance state passed to `open_window_with`.
+    ///
+    /// The default ignores `init` and delegates to [`Self::init`], so
+    /// existing implementations are unchanged.
+    fn init_with(
+        ctx: &mut AppContext,
+        window: &mut Window,
+        cx: &mut Context<AppHost<Self>>,
+        _init: Box<dyn std::any::Any>,
+    ) -> Self {
+        Self::init(ctx, window, cx)
+    }
 
     /// Render the application's content inside the host-owned window shell.
     fn render_content(
@@ -273,6 +365,7 @@ pub trait MeniscusApp: 'static + Sized {
 pub struct AppHost<A: MeniscusApp> {
     ctx: AppContext,
     app: A,
+    osd_renderer: PillRenderer,
 }
 
 impl<A: MeniscusApp> AppHost<A> {
@@ -285,9 +378,26 @@ impl<A: MeniscusApp> AppHost<A> {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        Self::new_with(preferences, blur, window, cx, ())
+    }
+
+    /// Create a host, passing per-instance `init` state to [`MeniscusApp::init_with`].
+    pub fn new_with<I: 'static>(
+        preferences: Preferences,
+        blur: BlurCapability,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        init: I,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         let mut ctx = AppContext::new(preferences, blur, focus);
-        let app = A::init(&mut ctx, window, cx);
-        Self { ctx, app }
+        let app = A::init_with(&mut ctx, window, cx, Box::new(init));
+        Self {
+            ctx,
+            app,
+            osd_renderer: PillRenderer::new(),
+        }
     }
 
     /// Borrow the host [`AppContext`].
@@ -319,7 +429,13 @@ impl<A: MeniscusApp> Render for AppHost<A> {
         }
         let content = self.app.render_content(&mut self.ctx, window, cx);
         let focus = self.ctx.focus_handle().clone();
-        div()
+        let now = Instant::now();
+        self.ctx.toasts.expire(now);
+        self.ctx.osd.expire(now);
+        let toast = self.ctx.toasts.current().cloned();
+        let osd_notice = self.ctx.osd.notice().cloned();
+        let tokens = self.ctx.tokens.clone();
+        let mut shell = div()
             .id("meniscus-app-shell")
             .track_focus(&focus)
             .on_key_down(|event, window, cx| {
@@ -334,7 +450,49 @@ impl<A: MeniscusApp> Render for AppHost<A> {
             })
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .size_full()
-            .child(content)
+            .child(content);
+        if let Some(entry) = toast {
+            let data = entry.data.clone();
+            let margin = px(tokens.spacing.scale[3]);
+            shell = shell.child(
+                div()
+                    .absolute()
+                    .right(margin)
+                    .bottom(margin)
+                    .w(toast_size(&data, &tokens).width)
+                    .h(toast_size(&data, &tokens).height)
+                    .child(toast_card(
+                        &data,
+                        &tokens,
+                        cx,
+                        |_, _| {},
+                        |_, _, _| {},
+                        |window, cx| {
+                            if let Some(Some(root)) = window.root::<Self>() {
+                                root.update(cx, |host, _| host.ctx.clear_overlays());
+                            }
+                        },
+                    )),
+            );
+        }
+        if let Some(notice) = osd_notice {
+            let layout = crate::osd::OsdLayout::new(&notice, &tokens, None, cx);
+            let pose = PillMotion::new(&tokens).pose(1., false, f32::from(layout.pill.top()));
+            let frame = crate::osd::PillFrame {
+                notice: &notice,
+                layout: &layout,
+                pose,
+                backdrop: None,
+            };
+            shell = shell.child(
+                div()
+                    .absolute()
+                    .top(px(tokens.spacing.scale[3]))
+                    .left(px(tokens.spacing.scale[3]))
+                    .child(self.osd_renderer.render(frame, &tokens, window, cx)),
+            );
+        }
+        shell
     }
 }
 
@@ -342,6 +500,21 @@ impl<A: MeniscusApp> Render for AppHost<A> {
 pub fn open_window<A: MeniscusApp>(
     cx: &mut App,
 ) -> gpui::Task<gpui::Result<WindowHandle<AppHost<A>>>> {
+    open_window_with::<A, ()>(cx, ())
+}
+
+/// Open a [`MeniscusApp`] window with per-instance initialization state.
+///
+/// `init` is passed verbatim to [`MeniscusApp::init_with`], so callers can
+/// supply a picker spec, exit slot, or any other per-window state without
+/// thread-local or global handoff.
+pub fn open_window_with<A: MeniscusApp, I>(
+    cx: &mut App,
+    init: I,
+) -> gpui::Task<gpui::Result<WindowHandle<AppHost<A>>>>
+where
+    I: 'static,
+{
     let config = A::config();
     let mut options = WindowOptions::default();
     if let Some(default_size) = config.default_size {
@@ -353,7 +526,15 @@ pub fn open_window<A: MeniscusApp>(
     }
     cx.open_window(options, move |window, cx| {
         window.set_window_title(&config.title);
-        cx.new(|cx| AppHost::new(Preferences::default(), BlurCapability::Unknown, window, cx))
+        cx.new(|cx| {
+            AppHost::new_with(
+                Preferences::default(),
+                BlurCapability::Unknown,
+                window,
+                cx,
+                init,
+            )
+        })
     })
 }
 
@@ -653,5 +834,122 @@ mod tests {
         assert!(!handle.resolve(AppOutcome::Accepted(8)));
         assert_eq!(slot.outcome(), Some(AppOutcome::Accepted(7)));
         assert_eq!(handle.outcome(), Some(AppOutcome::Accepted(7)));
+    }
+
+    struct PickerSpec {
+        label: String,
+        slot: ExitSlot<String>,
+    }
+
+    struct PickerApp {
+        label: String,
+        slot: ExitSlot<String>,
+    }
+
+    impl MeniscusApp for PickerApp {
+        fn init(
+            _ctx: &mut AppContext,
+            _window: &mut Window,
+            _cx: &mut Context<AppHost<Self>>,
+        ) -> Self {
+            Self {
+                label: String::new(),
+                slot: ExitSlot::new(),
+            }
+        }
+        fn init_with(
+            ctx: &mut AppContext,
+            window: &mut Window,
+            cx: &mut Context<AppHost<Self>>,
+            init: Box<dyn std::any::Any>,
+        ) -> Self {
+            match init.downcast_ref::<PickerSpec>() {
+                Some(PickerSpec { label, slot }) => Self {
+                    label: label.clone(),
+                    slot: slot.clone(),
+                },
+                None => Self::init(ctx, window, cx),
+            }
+        }
+        fn render_content(
+            &mut self,
+            _ctx: &mut AppContext,
+            _window: &mut Window,
+            _cx: &mut Context<AppHost<Self>>,
+        ) -> AnyElement {
+            div()
+                .child(self.label.clone())
+                .child(format!("resolved: {}", self.slot.is_resolved()))
+                .into_any_element()
+        }
+    }
+
+    #[test]
+    fn test_app_context_show_toast_osd_and_intent() {
+        // Direct presenter checks mirror what AppContext delegates to.
+        let mut toasts = ToastPresenter::default();
+        let version = toasts.revision().wrapping_add(1);
+        toasts.present(
+            ToastData {
+                app: "Test".into(),
+                summary: "Hi".into(),
+                ..Default::default()
+            },
+            version,
+            Instant::now(),
+        );
+        assert_eq!(
+            toasts.current().map(|e| e.data.summary.as_str()),
+            Some("Hi")
+        );
+        let mut osd = OsdPresenter::default();
+        osd.publish(OsdNotice::message("Volume 50%"));
+        assert_eq!(
+            osd.notice().map(|n| n.text()),
+            Some("Volume 50%".to_string())
+        );
+        let mut buffer = MaterialsV5Buffer::default();
+        buffer.queue(MaterialsV5Command::SetIntent(IntentUpdate {
+            region_id: 7,
+            state: IntentState::Hover,
+            timestamp_ms: 0,
+            anchor_x: 0.,
+            anchor_y: 0.,
+        }));
+        assert_eq!(buffer.drain().len(), 1);
+    }
+
+    #[gpui::test]
+    fn test_app_context_show_toast_osd_and_intent_via_context(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            ctx.show_toast(ToastData { app: "Test".into(), summary: "Hi".into(), ..Default::default() });
+            assert_eq!(ctx.current_toast().map(|e| e.data.summary.as_str()), Some("Hi"));
+            ctx.show_osd(OsdNotice::message("Volume 50%"));
+            assert_eq!(ctx.current_osd().map(|n| n.text()), Some("Volume 50%".to_string()));
+            ctx.set_surface_intent(7, IntentState::Hover);
+            let commands = ctx.take_intent_commands();
+            assert_eq!(commands.len(), 1);
+            assert!(matches!(commands.into_iter().next(), Some(MaterialsV5Command::SetIntent(update)) if update.region_id == 7 && update.state == IntentState::Hover));
+            ctx.clear_overlays();
+            assert!(ctx.current_toast().is_none());
+            assert!(ctx.current_osd().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn test_open_window_with_accepts_per_instance_state(cx: &mut gpui::TestAppContext) {
+        // Compile-time signature check: per-instance state (label + slot)
+        // flows into open_window_with without any thread-local handoff.
+        cx.update(|cx| {
+            let spec = PickerSpec {
+                label: "Pick a file".into(),
+                slot: ExitSlot::new(),
+            };
+            let task: gpui::Task<gpui::Result<WindowHandle<AppHost<PickerApp>>>> =
+                open_window_with::<PickerApp, _>(cx, spec);
+            drop(task);
+        });
     }
 }
