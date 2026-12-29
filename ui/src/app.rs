@@ -19,9 +19,11 @@
 //! `Window::ui_snapshot_json`, logging each dump. The pinned GPUI
 //! revision (`4c7dbb764c9881860b9fbd31472899d16ccba777`) also provides
 //! `Window::ui_snapshot`, `Window::start_ui_snapshot_socket`, and
-//! `GPUI_UI_SNAPSHOT` startup handling. The host does not start the
-//! snapshot socket; applications that want live inspection start it
-//! themselves with `Window::start_ui_snapshot_socket`.
+//! `GPUI_UI_SNAPSHOT` startup handling. When `GPUI_UI_SNAPSHOT_SOCKET` is
+//! set, [`AppHost`] starts the snapshot socket on window creation through
+//! [`start_ui_snapshot_socket_from_env`]; applications that want a custom
+//! socket path can start one themselves with
+//! `Window::start_ui_snapshot_socket`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -151,6 +153,41 @@ pub enum UiSnapshotMode {
     Layout,
     /// Semantic nodes, layout, hitboxes, text runs and painted quads.
     Full,
+}
+
+/// Start the live UI snapshot socket when `GPUI_UI_SNAPSHOT_SOCKET` is set.
+///
+/// Returns `None` immediately, with no window or socket work, when the
+/// variable is unset or empty. When set, enables snapshot capture on
+/// `window` and starts the socket at the given path, returning the handle
+/// that keeps the server running. A start failure is logged and returns
+/// `None` rather than failing window creation.
+pub fn start_ui_snapshot_socket_from_env(
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<gpui::UiSnapshotIpcHandle> {
+    let path = ui_snapshot_socket_path_from_env()?;
+    window.set_ui_snapshot_enabled(true);
+    match window.start_ui_snapshot_socket(path, cx) {
+        Ok(handle) => {
+            log::info!("UI snapshot socket started");
+            Some(handle)
+        }
+        Err(error) => {
+            log::warn!("Failed to start UI snapshot socket: {error}");
+            None
+        }
+    }
+}
+
+/// Read the socket path from `GPUI_UI_SNAPSHOT_SOCKET`.
+///
+/// Returns `None` when the variable is unset, empty, or whitespace only.
+fn ui_snapshot_socket_path_from_env() -> Option<std::path::PathBuf> {
+    std::env::var("GPUI_UI_SNAPSHOT_SOCKET")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(std::path::PathBuf::from)
 }
 
 /// A pending UI snapshot request recorded by [`AppContext`].
@@ -536,6 +573,7 @@ pub struct AppHost<A: MeniscusApp> {
     ctx: AppContext,
     app: A,
     osd_renderer: PillRenderer,
+    snapshot_socket: Option<gpui::UiSnapshotIpcHandle>,
 }
 
 impl<A: MeniscusApp> AppHost<A> {
@@ -563,10 +601,15 @@ impl<A: MeniscusApp> AppHost<A> {
         focus.focus(window, cx);
         let mut ctx = AppContext::new(preferences, blur, focus);
         let app = A::init_with(&mut ctx, window, cx, Box::new(init));
+        let snapshot_socket = start_ui_snapshot_socket_from_env(window, cx);
+        if snapshot_socket.is_some() {
+            ctx.set_ui_snapshot_enabled(true);
+        }
         Self {
             ctx,
             app,
             osd_renderer: PillRenderer::new(),
+            snapshot_socket,
         }
     }
 
@@ -588,6 +631,11 @@ impl<A: MeniscusApp> AppHost<A> {
     /// Mutably borrow the hosted application state.
     pub fn app_mut(&mut self) -> &mut A {
         &mut self.app
+    }
+
+    /// Whether the env-configured UI snapshot socket is running.
+    pub fn snapshot_socket_active(&self) -> bool {
+        self.snapshot_socket.is_some()
     }
 }
 
@@ -1011,6 +1059,39 @@ mod tests {
             })
         );
         assert_eq!(ctx.take_ui_snapshot_request(), None);
+    }
+
+    #[test]
+    fn test_ui_snapshot_socket_path_from_env_unset_and_empty() {
+        // SAFETY: this test is the only one mutating this variable, and it
+        // restores the unset state before returning.
+        unsafe {
+            std::env::remove_var("GPUI_UI_SNAPSHOT_SOCKET");
+        }
+        assert_eq!(ui_snapshot_socket_path_from_env(), None);
+        // SAFETY: see above.
+        unsafe {
+            std::env::set_var("GPUI_UI_SNAPSHOT_SOCKET", "");
+        }
+        assert_eq!(ui_snapshot_socket_path_from_env(), None);
+        // SAFETY: see above.
+        unsafe {
+            std::env::set_var("GPUI_UI_SNAPSHOT_SOCKET", "  ");
+        }
+        assert_eq!(ui_snapshot_socket_path_from_env(), None);
+        // SAFETY: see above.
+        unsafe {
+            std::env::set_var("GPUI_UI_SNAPSHOT_SOCKET", "/tmp/meniscus-ui-snapshot.sock");
+        }
+        assert_eq!(
+            ui_snapshot_socket_path_from_env(),
+            Some(std::path::PathBuf::from("/tmp/meniscus-ui-snapshot.sock"))
+        );
+        // SAFETY: see above.
+        unsafe {
+            std::env::remove_var("GPUI_UI_SNAPSHOT_SOCKET");
+        }
+        assert_eq!(ui_snapshot_socket_path_from_env(), None);
     }
 
     #[test]
