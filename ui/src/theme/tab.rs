@@ -1031,7 +1031,7 @@ pub fn tab_folder_styled(
         let mut group = div()
             .id(ElementId::from(entry_id.clone()))
             .role(Role::TabList)
-            .aria_label(entry_label)
+            .aria_label(SharedString::from(format!("{entry_label} panes")))
             .relative()
             .flex()
             .items_center()
