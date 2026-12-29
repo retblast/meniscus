@@ -149,12 +149,18 @@ button::button(
     cx.listener(|this, _, _, _| { /* action */ }),
 )
 
-// Filled semantic tone (Neutral / Accent / Danger)
-button::droplet_with_icon(
+// Filled semantic tone (Neutral / Accent / Danger): build the icon-plus-
+// label content and use `button::button` (or `pebble::button_with_style`
+// for a custom `Style`, such as `Tone::style(&tokens)`).
+button::button(
     "save",
     "Save",
-    IconName::Info,
-    button::Tone::Accent,
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(icons::sized_icon(IconName::Info, 15., ink))
+        .child("Save"),
     None,
     true,
     &tokens,
@@ -368,15 +374,10 @@ if let Some(size) = resize.settled_size() {
 
 ## 6. Bundled icons (`meniscus_ui::icons::IconName`)
 
-Currently bundled (45 icons):
-
-`Accessibility`, `Activity`, `AppWindow`, `ArrowLeft`, `BatteryCharging`,
-`BatteryFull`, `BatteryLow`, `BatteryMedium`, `Bell`, `Bluetooth`, `Calendar`,
-`Camera`, `ChevronRight`, `CircleAlert`, `Clipboard`, `Coffee`, `EthernetPort`,
-`Grid2x2`, `Image`, `Info`, `Joystick`, `Keyboard`, `LayoutDashboard`, `Lock`,
-`Monitor`, `Network`, `Palette`, `Pause`, `Play`, `Power`, `Search`, `Settings`,
-`Sun`, `Unplug`, `Volume`, `Volume1`, `Volume2`, `VolumeX`, `Wifi`, `WifiHigh`,
-`WifiLow`, `WifiOff`, `WifiSync`, `WifiZero`, `X`.
+Currently bundled (2214 icons). The authoritative list is the
+`IconName` enum in `ui/src/icons.rs`; do not copy the full list here.
+A unit test in `ui/tests/consumer_ui_docs.rs` checks this count
+against that enum.
 
 Use `icons::icon(name, ink)` (15 px default) or `icons::sized_icon(name, size, ink)`.
 Never pass raw SVG paths into components.
@@ -449,7 +450,9 @@ in the opening paragraph.
 
 - `meniscus_client::BlurEffects` and `select_blur_effects(interfaces)` for
   Wayland blur/material capability selection.
-- `meniscus_ui::theme::button::icon_button_with_focus(..., focus_handle, ...)`.
+- `meniscus_ui::theme::button::icon_button_with_focus(id: impl Into<SharedString>, aria_label: impl Into<SharedString>, icon: impl IntoElement, selected: Option<bool>, enabled: bool, tokens: &Tokens, focus_handle: &FocusHandle, on_click: ...)`.
+- `Tokens.colors` is a field (`core::theme::Palette`), not a method: use `tokens.colors.ink`, not `tokens.colors()`.
+- `button::droplet` and `button::droplet_with_icon` are deprecated. Use `button::button` or `pebble::button_with_style` instead. For reference, `button::droplet(id: impl Into<SharedString>, aria_label: impl Into<SharedString>, content: impl IntoElement, tone: Tone, selected: Option<bool>, enabled: bool, tokens: &Tokens, on_click: ...)`; `pebble::button_with_style` takes `label: impl Into<SharedString>`.
 - `meniscus_core::theme::SurfaceRegion::with_clip_rect(clip)` and
   `intersect_clip(clip)`.
 - Static backdrop blur caching is opt-out: `SurfaceRegion` defaults to

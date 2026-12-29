@@ -175,6 +175,13 @@ pub struct VirtualRange {
     pub bottom_spacer_px: f32,
 }
 
+/// Compute the rows to render for a virtualized list.
+///
+/// Overscan is retained during overscroll past the end of the list.
+/// The range is clamped so `end == total_rows`, but `start` may remain
+/// below `end` (for example `start = total_rows - overscan_rows`).
+/// Keeping those trailing rows avoids blank frames while the scroll
+/// offset settles back into range.
 pub fn visible_row_range(
     total_rows: usize,
     row_height_px: f32,

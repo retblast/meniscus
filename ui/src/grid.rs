@@ -58,6 +58,13 @@ pub fn compute_grid_layout(
     }
 }
 
+/// Compute the grid rows to render for a virtualized grid.
+///
+/// Overscan is retained during overscroll past the end of the list.
+/// The range is clamped so `end == layout.rows`, but `start` may remain
+/// below `end` (for example `start = layout.rows - overscan_rows`).
+/// Keeping those trailing rows avoids blank frames while the scroll
+/// offset settles back into range.
 pub fn visible_grid_range(
     layout: GridLayout,
     viewport_height_px: f32,
