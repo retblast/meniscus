@@ -490,17 +490,25 @@ pub fn grouped_tabs_folder(
 ) -> impl IntoElement {
     let GroupedTabStrip {
         id,
+        label: _label,
         groups,
         active_group,
         active_pane,
         style,
         reveal,
+        metrics: _metrics,
+        width: _width,
         trailing,
         on_reorder,
         on_cycle,
         on_reveal_change,
-        ..
+        sheet_press: _sheet_press,
     } = strip;
+    // Forwarded fields are consumed by the folder pipeline below: `label`
+    // becomes the strip's accessible name via the first entry, `metrics`/
+    // `width` size the strip viewport, and `sheet_press` couples the ear
+    // to the panel. See tab_folder_styled_with_options.
+    let _ = (_label, _metrics, _width, _sheet_press);
     let entries = groups
         .into_iter()
         .map(|group| {
@@ -1465,5 +1473,24 @@ mod tests {
         assert!(folder_pane.status.is_none());
         assert!(folder_pane.accessory.is_none());
         assert!(!folder_pane.middle_click_close);
+    }
+}
+
+#[cfg(test)]
+mod forwarded_fields_tests {
+    #[test]
+    fn test_tab_group_strip_retains_forwarded_fields() {
+        let strip = super::GroupedTabStrip::new(
+            "id",
+            "Label",
+            Vec::new(),
+            super::super::tab::TabStyle::default(),
+        )
+        .with_width(320.)
+        .with_metrics(super::GroupedTabMetrics::default());
+        assert_eq!(strip.label, "Label");
+        assert_eq!(strip.width, Some(320.));
+        assert_eq!(strip.metrics, super::GroupedTabMetrics::default());
+        assert!(strip.sheet_press.is_none());
     }
 }

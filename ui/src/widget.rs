@@ -24,7 +24,24 @@ pub fn fill(tokens: &Tokens) -> Rgba {
         return materials::blend_toward(base, Rgba { a: 1., ..ink }, 0.08);
     }
     let track = materials::to_rgba(tokens.controls.segmented.track);
-    materials::blend_toward(track, Rgba { a: track.a, ..ink }, 0.10)
+    let paper = materials::to_rgba(tokens.paper.background);
+    // Dark themes darken the track toward black; light themes tint
+    // toward ink. Blending toward ink unconditionally lightens dark
+    // widgets (ink is near-white there).
+    if 0.2126 * paper.r + 0.7152 * paper.g + 0.0722 * paper.b < 0.18 {
+        materials::blend_toward(
+            track,
+            Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: track.a,
+            },
+            0.10,
+        )
+    } else {
+        materials::blend_toward(track, Rgba { a: track.a, ..ink }, 0.10)
+    }
 }
 
 /// Quiet ink for the Widget metadata; tabular numerals are applied by the
@@ -203,7 +220,7 @@ impl Widget {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .child(pebble::face_layer(Some(false), true, style, radius, tokens))
+                .child(pebble::face_layer(None, interactive, style, radius, tokens))
                 .when_some(layer, |circle, layer| circle.child(layer))
                 .child(circle_content)
                 .into_any_element()
@@ -300,6 +317,26 @@ mod tests {
         assert!((translucent.a - track.a).abs() < 1e-6);
         assert!(translucent.r <= track.r + 0.05);
         assert!(translucent.g <= track.g + 0.05);
+    }
+
+    #[test]
+    fn test_ui_widget_fill_dark_saturated_blue_uses_luminance() {
+        let mut tokens = Tokens::default();
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
+        // Saturated blue: channel sum is 1.0 (> 0.35) but luminance is 0.0722 (< 0.18).
+        tokens.paper.background = crate::theme::Color::from_rgb(0, 0, 255);
+        let track = materials::to_rgba(tokens.controls.segmented.track);
+        let expected = materials::blend_toward(
+            track,
+            gpui::Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: track.a,
+            },
+            0.10,
+        );
+        assert_eq!(fill(&tokens), expected);
     }
 
     #[test]

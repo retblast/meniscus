@@ -487,6 +487,11 @@ impl AppContext {
         self.intents.drain()
     }
 
+    /// Dismiss only the current toast, leaving the OSD untouched.
+    pub fn dismiss_toast(&mut self) {
+        self.toasts.clear();
+    }
+
     /// Clear the current toast and OSD notice.
     pub fn clear_overlays(&mut self) {
         self.toasts.clear();
@@ -574,6 +579,14 @@ pub struct AppHost<A: MeniscusApp> {
     app: A,
     osd_renderer: PillRenderer,
     snapshot_socket: Option<gpui::UiSnapshotIpcHandle>,
+    window_handle: gpui::AnyWindowHandle,
+    scheduled_expiry: Option<Instant>,
+}
+
+impl<A: MeniscusApp> Drop for AppHost<A> {
+    fn drop(&mut self) {
+        crate::theme::compositor::clear_window_regions(self.window_handle);
+    }
 }
 
 impl<A: MeniscusApp> AppHost<A> {
@@ -584,8 +597,8 @@ impl<A: MeniscusApp> AppHost<A> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        // Focus setup lives in new_with; doing it here too created a
+        // duplicate FocusHandle setup for the same handle.
         Self::new_with(preferences, blur, window, cx, ())
     }
 
@@ -605,11 +618,14 @@ impl<A: MeniscusApp> AppHost<A> {
         if snapshot_socket.is_some() {
             ctx.set_ui_snapshot_enabled(true);
         }
+        let window_handle = window.window_handle();
         Self {
             ctx,
             app,
             osd_renderer: PillRenderer::new(),
             snapshot_socket,
+            window_handle,
+            scheduled_expiry: None,
         }
     }
 
@@ -655,6 +671,40 @@ impl<A: MeniscusApp> Render for AppHost<A> {
         let now = Instant::now();
         self.ctx.toasts.expire(now);
         self.ctx.osd.expire(now);
+        // Schedule a timer for the earliest overlay deadline so toasts/OSDs
+        // disappear without waiting for an unrelated repaint.
+        let deadline = self
+            .ctx
+            .toasts
+            .current()
+            .and_then(|entry| entry.until)
+            .into_iter()
+            .chain(self.ctx.osd.deadline())
+            .min();
+        if deadline != self.scheduled_expiry {
+            self.scheduled_expiry = deadline;
+            if let Some(deadline) = deadline {
+                let delay = deadline.saturating_duration_since(now);
+                let weak = cx.weak_entity();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = weak.update(cx, |host, cx| {
+                        if host.scheduled_expiry != Some(deadline) {
+                            return;
+                        }
+                        let now = Instant::now();
+                        let changed = host.ctx.toasts.expire(now);
+                        let osd_before = host.ctx.osd.notice().is_some();
+                        host.ctx.osd.expire(now);
+                        if changed || osd_before != host.ctx.osd.notice().is_some() {
+                            host.scheduled_expiry = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
         let toast = self.ctx.toasts.current().cloned();
         let osd_notice = self.ctx.osd.notice().cloned();
         let tokens = self.ctx.tokens.clone();
@@ -726,7 +776,11 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                         |_, _, _| {},
                         |window, cx| {
                             if let Some(Some(root)) = window.root::<Self>() {
-                                root.update(cx, |host, _| host.ctx.clear_overlays());
+                                root.update(cx, |host, cx| {
+                                    host.ctx.dismiss_toast();
+                                    host.scheduled_expiry = None;
+                                    cx.notify();
+                                });
                             }
                         },
                     )),

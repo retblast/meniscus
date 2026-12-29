@@ -139,11 +139,11 @@ impl Gallery {
             ("Apply", button::Tone::Accent),
             ("Remove", button::Tone::Danger),
         ] {
-            actions = actions.child(button::droplet(
+            actions = actions.child(button::styled(
                 label,
                 label,
                 label,
-                tone,
+                tone.style(tokens),
                 None,
                 true,
                 tokens,
