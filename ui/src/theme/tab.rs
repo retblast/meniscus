@@ -380,6 +380,8 @@ pub struct TabFolderEntry {
     pub active_pane: usize,
     pub reveal: Option<GroupedTabReveal>,
     pub on_reveal_change: Option<GroupedNotifyHandler>,
+    pub on_reorder: Option<GroupedReorderHandler>,
+    pub on_cycle: Option<GroupedCycleHandler>,
 }
 
 /// Resolve the coupled `(depth, tilt)` press plane shared by a tab and its panel.
@@ -831,6 +833,8 @@ pub fn tab_folder_styled(
             active_pane,
             reveal,
             on_reveal_change,
+            on_reorder,
+            on_cycle,
         } = entry;
         if panes.is_empty() {
             let close_id = SharedString::from(format!("{entry_id}-close"));
@@ -1041,6 +1045,27 @@ pub fn tab_folder_styled(
                         notify(window, cx);
                     }
                 });
+        }
+        if let Some(reorder) = on_reorder.clone() {
+            let target = entry_id.clone();
+            let preview = entry_id.clone();
+            group = group
+                .on_drag(preview, |_, _, _, cx| {
+                    cx.new(|_| crate::theme::tab_group::GroupedTabDragPreview)
+                })
+                .on_drop(move |dragged: &SharedString, window, cx| {
+                    reorder(dragged, &target, window, cx);
+                });
+        }
+        if let Some(cycle) = on_cycle.clone() {
+            group = group.on_scroll(move |event, window, cx| {
+                let delta = event.delta.pixel_delta(px(16.));
+                if let Some(forward) =
+                    crate::theme::tab_group::cycle_direction(f32::from(delta.x), f32::from(delta.y))
+                {
+                    cycle(forward, window, cx);
+                }
+            });
         }
         if !selected {
             group = group
@@ -1414,6 +1439,8 @@ pub fn tab_folder_styled(
         .w_full()
         .flex_1()
         .min_h_0()
+        .flex()
+        .flex_col()
         .capture_any_mouse_down(|_, _, cx| {
             cx.default_global::<ButtonLightFocus>().control_down = false;
         });
@@ -2713,6 +2740,8 @@ mod tests {
                     active_pane: 0,
                     reveal: None,
                     on_reveal_change: None,
+                    on_reorder: None,
+                    on_cycle: None,
                 };
                 let group = TabFolderEntry {
                     id: "group".into(),
@@ -2750,6 +2779,8 @@ mod tests {
                     active_pane: 0,
                     reveal: Some(self.reveal.clone()),
                     on_reveal_change: None,
+                    on_reorder: None,
+                    on_cycle: None,
                 };
                 let entries = vec![group, single("a"), single("b"), single("c"), single("d")];
                 let mut style = TabStyle::from_tokens(&tokens);

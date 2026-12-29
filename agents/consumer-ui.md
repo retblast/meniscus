@@ -175,10 +175,12 @@ use meniscus_ui::tab::{
 
 let style = TabStyle::from_tokens(&tokens);
 let strip = GroupedTabStrip::new("app-tabs", "Tabs", entries, style);
-// Set strip.active_group, strip.active_pane, strip.reveal, strip.trailing,
-// strip.on_reorder, strip.on_cycle, strip.on_reveal_change as needed.
+// Prefer the builders: strip.active(0, 0), strip.with_reorder(...),
+// strip.with_cycle(...), strip.with_reveal_change(...), strip.with_trailing(...).
 let el = grouped_tabs(strip, &tokens, window, cx);
 ```
+
+`grouped_tabs_folder(strip, panel_content, on_drag_start, &tokens, window, cx)` fuses the same strip to a panel and forwards `on_reorder` (drag a group ear onto another) and `on_cycle` (scroll over a group ear) the same way. `TabFolderEntry` also carries `on_reorder` / `on_cycle` (`None` for plain entries).
 
 - Do not clone `Tokens` to theme dark tabs; override fields on `TabStyle` instead.
 - Do not use deprecated `tab_item` / `tab_panel`.

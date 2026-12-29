@@ -496,6 +496,8 @@ impl Gallery {
                         active_pane: 0,
                         reveal: Some(self.grouped_reveal.clone()),
                         on_reveal_change: Some(reveal_notify.clone()),
+                        on_reorder: None,
+                        on_cycle: None,
                     }
                 } else {
                     let make_pane = |pane: &GalleryPane| -> tab::TabPane {
@@ -550,6 +552,8 @@ impl Gallery {
                         active_pane,
                         reveal: Some(self.grouped_reveal.clone()),
                         on_reveal_change: Some(reveal_notify.clone()),
+                        on_reorder: None,
+                        on_cycle: None,
                     }
                 }
             })
