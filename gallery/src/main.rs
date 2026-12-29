@@ -100,6 +100,7 @@ fn demo_toast_data() -> toast::ToastData {
                 label: "Later".into(),
             },
         ],
+        ..Default::default()
     }
 }
 

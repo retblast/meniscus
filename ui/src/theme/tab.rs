@@ -27,6 +27,14 @@ const TAB_SCROLL_SPEED: f32 = 40.;
 const TAB_SCROLL_PAUSE: f32 = 0.6;
 pub(super) const FOLDER_TAB_TILT: f32 = 0.35;
 
+/// Share of an embedded content surface blended into the selected tab ear
+/// by [`TabStyle::with_embedded_surface_blend`].
+pub const EMBEDDED_SURFACE_BLEND_RATIO: f32 = 0.35;
+const _: () = assert!(
+    EMBEDDED_SURFACE_BLEND_RATIO > 0.0 && EMBEDDED_SURFACE_BLEND_RATIO < 1.0,
+    "blend ratio must be a partial step"
+);
+
 fn next_title_scroll_offset(window: &Window, hover_started: Option<Instant>, overflow: f32) -> f32 {
     window.request_animation_frame();
     let elapsed = hover_started
@@ -196,6 +204,21 @@ impl TabStyle {
 
     pub fn with_selected_face(mut self, face: Color) -> Self {
         self.selected_face = face;
+        self
+    }
+
+    /// Blend the selected tab ear toward an opaque/embedded content surface
+    /// (for example a web view or terminal) by
+    /// [`EMBEDDED_SURFACE_BLEND_RATIO`], so the ear joins the content top
+    /// instead of contrasting with it. The ear's alpha is preserved.
+    pub fn with_embedded_surface_blend(mut self, surface: Color) -> Self {
+        // `Color::mix` moves alpha too; restore the ear's alpha so the
+        // blend changes only its colour, not its opacity.
+        let alpha = self.selected_face.alpha;
+        self.selected_face = self
+            .selected_face
+            .mix(surface, EMBEDDED_SURFACE_BLEND_RATIO);
+        self.selected_face.alpha = alpha;
         self
     }
 
@@ -2633,6 +2656,39 @@ mod tests {
                 .with_flat_selected_face(false)
                 .flat_selected_face
         );
+    }
+
+    #[test]
+    fn test_tab_style_embedded_surface_blend_moves_toward_surface_preserving_alpha()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let face = Color::new(0x10, 0x20, 0x30, 0x80);
+        let surface = Color::from_rgb(0xF0, 0xF0, 0xF0);
+        let blended = TabStyle::default()
+            .with_selected_face(face)
+            .with_embedded_surface_blend(surface);
+        assert_eq!(blended.selected_face.alpha, face.alpha);
+        assert_ne!(blended.selected_face, face);
+        assert_ne!(blended.selected_face, surface);
+        for (blended_channel, from, to) in [
+            (blended.selected_face.red, face.red, surface.red),
+            (blended.selected_face.green, face.green, surface.green),
+            (blended.selected_face.blue, face.blue, surface.blue),
+        ] {
+            assert!(
+                blended_channel > from && blended_channel < to,
+                "channel {blended_channel} should move from {from} toward {to}"
+            );
+        }
+        // The blend is a partial step, not a full replacement: with the
+        // default ratio the result stays closer to the original face.
+        let distance = |color: Color| -> i32 {
+            i32::from(color.red) - i32::from(face.red) + i32::from(color.green)
+                - i32::from(face.green)
+                + i32::from(color.blue)
+                - i32::from(face.blue)
+        };
+        assert!(distance(blended.selected_face).abs() < distance(surface).abs());
+        Ok(())
     }
 
     #[test]

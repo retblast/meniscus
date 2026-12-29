@@ -231,7 +231,8 @@ impl AppContext {
     }
 
     /// Queue a toast on the in-window overlay. The host renders it above
-    /// content until [`crate::toast::TOAST_DURATION`] elapses.
+    /// content until its [`crate::toast::ToastData::duration`] elapses, or
+    /// until dismissed when that duration is `None` (persistent).
     pub fn show_toast(&mut self, data: ToastData) {
         let version = self.toasts.revision().wrapping_add(1);
         self.toasts.present(data, version, Instant::now());
