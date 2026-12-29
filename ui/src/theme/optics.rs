@@ -70,6 +70,31 @@ pub fn soft_light_reach(material: &SeaGlassMaterial, width: f32, height: f32) ->
     ]
 }
 
+/// Normalize a pointer position to element bounds, falling back to `rest` when
+/// there is no pointer, the pointer is outside the bounds, or the bounds are
+/// empty.
+pub(crate) fn normalize_cursor_light(
+    origin: [f32; 2],
+    size: [f32; 2],
+    pointer: Option<[f32; 2]>,
+    rest: [f32; 2],
+) -> [f32; 2] {
+    let Some([px, py]) = pointer else {
+        return rest;
+    };
+    let [ox, oy] = origin;
+    let [w, h] = size;
+    if w <= 0. || h <= 0. {
+        return rest;
+    }
+    let rx = (px - ox) / w;
+    let ry = (py - oy) / h;
+    if !(0. ..=1.).contains(&rx) || !(0. ..=1.).contains(&ry) {
+        return rest;
+    }
+    [rx, ry]
+}
+
 /// Proximity of a cursor light to the nearest edge of a `width` by `height`
 /// face, using the same reach as the soft-light glow pass.
 ///
@@ -362,6 +387,46 @@ mod tests {
             soft_edge_reveal_for_light([0.5, 0.5], &material, 120., 48., 1., true, false, false),
             1.
         );
+    }
+
+    #[test]
+    fn test_optics_normalize_cursor_light_and_reveal_round_trip() {
+        let rest = [0.30, 0.10];
+        let material = SeaGlassMaterial::light();
+        // Unhovered / absent pointer uses rest light.
+        assert_eq!(
+            normalize_cursor_light([10., 20.], [100., 50.], None, rest),
+            rest
+        );
+        // Pointer outside bounds returns to rest light.
+        assert_eq!(
+            normalize_cursor_light([10., 20.], [100., 50.], Some([5., 30.]), rest),
+            rest
+        );
+        assert_eq!(
+            normalize_cursor_light([10., 20.], [100., 50.], Some([120., 30.]), rest),
+            rest
+        );
+        // Empty bounds fall back to rest light.
+        assert_eq!(
+            normalize_cursor_light([0., 0.], [0., 50.], Some([0., 25.]), rest),
+            rest
+        );
+        // Pointer near an edge increases reveal compared to the interior.
+        let near_edge = normalize_cursor_light([10., 20.], [100., 50.], Some([11., 21.]), rest);
+        let center = normalize_cursor_light([10., 20.], [100., 50.], Some([60., 45.]), rest);
+        let edge_reveal =
+            soft_edge_reveal_for_light(near_edge, &material, 100., 50., 1., false, false, false);
+        let center_reveal =
+            soft_edge_reveal_for_light(center, &material, 100., 50., 1., false, false, false);
+        assert!(edge_reveal > center_reveal);
+        // Leaving returns to the exact rest-light reveal.
+        let left = normalize_cursor_light([10., 20.], [100., 50.], None, rest);
+        let left_reveal =
+            soft_edge_reveal_for_light(left, &material, 100., 50., 1., false, false, false);
+        let rest_reveal =
+            soft_edge_reveal_for_light(rest, &material, 100., 50., 1., false, false, false);
+        assert_eq!(left_reveal, rest_reveal);
     }
 
     #[test]
