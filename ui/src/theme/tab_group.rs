@@ -496,6 +496,8 @@ pub fn grouped_tabs_folder(
         style,
         reveal,
         trailing,
+        on_reorder,
+        on_cycle,
         on_reveal_change,
         ..
     } = strip;
@@ -534,6 +536,8 @@ pub fn grouped_tabs_folder(
                 active_pane,
                 reveal: Some(reveal.clone()),
                 on_reveal_change: on_reveal_change.clone(),
+                on_reorder: on_reorder.clone(),
+                on_cycle: on_cycle.clone(),
             }
         })
         .collect();
@@ -551,7 +555,25 @@ pub fn grouped_tabs_folder(
     )
 }
 
-struct GroupedTabDragPreview;
+/// Drag preview rendered while a grouped tab ear is being dragged.
+pub(crate) struct GroupedTabDragPreview;
+
+/// Direction to cycle in for a scroll delta, or `None` when the delta is zero.
+/// The dominant axis wins, matching the standalone grouped tab strip.
+pub(crate) fn cycle_direction(delta_x: f32, delta_y: f32) -> Option<bool> {
+    let primary = if delta_x.abs() > delta_y.abs() {
+        delta_x
+    } else {
+        delta_y
+    };
+    if primary > 0. {
+        Some(true)
+    } else if primary < 0. {
+        Some(false)
+    } else {
+        None
+    }
+}
 
 impl Render for GroupedTabDragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -1198,15 +1220,8 @@ pub fn grouped_tabs(
         .when_some(on_cycle, |el, cycle| {
             el.on_scroll(move |event, window, cx| {
                 let delta = event.delta.pixel_delta(px(16.));
-                let primary = if delta.x.abs() > delta.y.abs() {
-                    delta.x
-                } else {
-                    delta.y
-                };
-                if f32::from(primary) > 0. {
-                    cycle(true, window, cx);
-                } else if f32::from(primary) < 0. {
-                    cycle(false, window, cx);
+                if let Some(forward) = cycle_direction(f32::from(delta.x), f32::from(delta.y)) {
+                    cycle(forward, window, cx);
                 }
             })
         })
@@ -1388,6 +1403,28 @@ mod tests {
             },
         );
         assert!(grouped_tab_projection(pose, &high_contrast).is_none());
+    }
+
+    #[test]
+    fn test_tab_group_cycle_direction_dominant_axis() {
+        assert_eq!(cycle_direction(0., 0.), None);
+        assert_eq!(cycle_direction(8., 2.), Some(true));
+        assert_eq!(cycle_direction(-8., 2.), Some(false));
+        assert_eq!(cycle_direction(2., 8.), Some(true));
+        assert_eq!(cycle_direction(2., -8.), Some(false));
+        assert_eq!(cycle_direction(4., 4.), Some(true));
+        assert_eq!(cycle_direction(-4., -4.), Some(false));
+    }
+
+    #[test]
+    fn test_tab_group_strip_builders_store_reorder_and_cycle_handlers() {
+        let style = TabStyle::default();
+        let strip = GroupedTabStrip::new("tabs", "Tabs", Vec::new(), style.clone());
+        assert!(strip.on_reorder.is_none());
+        assert!(strip.on_cycle.is_none());
+        let strip = strip.with_reorder(|_, _, _, _| {}).with_cycle(|_, _, _| {});
+        assert!(strip.on_reorder.is_some());
+        assert!(strip.on_cycle.is_some());
     }
 
     #[test]
