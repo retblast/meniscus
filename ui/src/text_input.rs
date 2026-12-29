@@ -62,6 +62,7 @@ pub struct InputState {
     selecting_with_pointer: bool,
     last_text_bounds: Option<Bounds<Pixels>>,
     last_line: Option<ShapedLine>,
+    tokens: Option<Tokens>,
     placeholder: SharedString,
     placeholder_color: Color,
     masked: bool,
@@ -102,6 +103,7 @@ impl InputState {
             selecting_with_pointer: false,
             last_text_bounds: None,
             last_line: None,
+            tokens: None,
             placeholder: SharedString::default(),
             placeholder_color: tokens.colors.ink_3,
             masked: false,
@@ -115,6 +117,43 @@ impl InputState {
             on_submit: None,
             on_cancel: None,
         }
+    }
+
+    /// Stores live `tokens` and re-derives the token-owned colours.
+    pub fn tokens(mut self, tokens: &Tokens) -> Self {
+        self.apply_tokens(tokens);
+        self
+    }
+
+    /// Stores live `tokens` and re-derives the token-owned colours.
+    pub fn set_tokens(&mut self, tokens: &Tokens, cx: &mut Context<Self>) {
+        let before = (
+            self.placeholder_color,
+            self.cursor_color,
+            self.selection_color,
+        );
+        self.apply_tokens(tokens);
+        if before
+            != (
+                self.placeholder_color,
+                self.cursor_color,
+                self.selection_color,
+            )
+        {
+            cx.notify();
+        }
+    }
+
+    fn apply_tokens(&mut self, tokens: &Tokens) {
+        self.tokens = Some(tokens.clone());
+        self.placeholder_color = tokens.colors.ink_3;
+        self.cursor_color = tokens.controls.text_cursor;
+        self.selection_color = Color::new(
+            tokens.colors.accent.red,
+            tokens.colors.accent.green,
+            tokens.colors.accent.blue,
+            72,
+        );
     }
 
     fn wake_cursor(&mut self) {
@@ -1028,7 +1067,7 @@ impl Render for InputState {
             .flex_1()
             .min_w_0()
             .h_full()
-            .min_h(px(input_min_height(&Tokens::default())))
+            .min_h(px(input_min_height(&resolve_tokens(&self.tokens))))
             .cursor_text()
             .child(content)
     }
@@ -1042,6 +1081,7 @@ pub struct Input {
     leading_actions: Vec<AnyElement>,
     trailing_actions: Vec<AnyElement>,
     full_width: bool,
+    tokens: Option<Tokens>,
 }
 
 impl Input {
@@ -1054,6 +1094,7 @@ impl Input {
             leading_actions: Vec::new(),
             trailing_actions: Vec::new(),
             full_width: false,
+            tokens: None,
         }
     }
 
@@ -1108,6 +1149,16 @@ impl Input {
         self
     }
 
+    /// Uses live `tokens` for the row's min height and inline gap.
+    ///
+    /// Without this, [`Input`] and [`InputState`] fall back to
+    /// [`Tokens::default`]. Pair with [`InputState::tokens`] to keep the
+    /// inner field's colours and min height on the same live tokens.
+    pub fn with_tokens(mut self, tokens: &Tokens) -> Self {
+        self.tokens = Some(tokens.clone());
+        self
+    }
+
     /// Expands the input to fill its container width.
     pub fn w_full(mut self) -> Self {
         self.full_width = true;
@@ -1119,13 +1170,14 @@ impl IntoElement for Input {
     type Element = gpui::Div;
 
     fn into_element(self) -> Self::Element {
+        let tokens = resolve_tokens(&self.tokens);
         let mut el = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(tokens.spacing.scale[1]))
             .min_w_0()
             .h_full()
-            .min_h(px(input_min_height(&Tokens::default())))
+            .min_h(px(input_min_height(&tokens)))
             .when(self.full_width, |el| el.w_full());
         if let Some(prefix) = self.prefix {
             el = el.child(prefix);
@@ -1150,6 +1202,10 @@ impl IntoElement for Input {
 /// Derived from the caret height plus one vertical spacing step on each
 /// side, floored at the control target height, so it tracks token
 /// spacing and density instead of a fixed pixel value.
+fn resolve_tokens(tokens: &Option<Tokens>) -> Tokens {
+    tokens.clone().unwrap_or_default()
+}
+
 fn input_min_height(tokens: &Tokens) -> f32 {
     (CARET_HEIGHT + 2. * tokens.spacing.scale[2]).max(tokens.controls.target)
 }
@@ -1320,6 +1376,49 @@ mod tests {
         let mut targeted = Tokens::default();
         targeted.controls.target = default_height + 8.;
         assert_eq!(input_min_height(&targeted), targeted.controls.target);
+    }
+
+    #[gpui::test]
+    fn test_ui_text_input_with_tokens_uses_live_tokens_for_min_height(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut live = Tokens::default();
+        live.controls.target = 64.;
+        live.spacing.scale[2] = 12.;
+
+        let default_height = input_min_height(&Tokens::default());
+        assert_ne!(input_min_height(&live), default_height);
+
+        struct Probe {
+            live: Tokens,
+        }
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let state = cx.new(|cx| InputState::new(window, cx).tokens(&self.live));
+                assert!(state.read(cx).tokens.is_some());
+                assert_eq!(state.read(cx).cursor_color, self.live.controls.text_cursor);
+                assert_eq!(state.read(cx).placeholder_color, self.live.colors.ink_3);
+
+                let input = Input::new(&state).with_tokens(&self.live);
+                assert!(input.tokens.is_some());
+                assert_eq!(
+                    input_min_height(&resolve_tokens(&input.tokens)),
+                    input_min_height(&self.live)
+                );
+                assert_ne!(
+                    input_min_height(&resolve_tokens(&input.tokens)),
+                    input_min_height(&Tokens::default())
+                );
+
+                let plain = Input::new(&state);
+                assert_eq!(
+                    input_min_height(&resolve_tokens(&plain.tokens)),
+                    input_min_height(&Tokens::default())
+                );
+                div().child(input).child(plain)
+            }
+        }
+        let _ = cx.add_window_view(|_, _| Probe { live });
     }
 
     #[gpui::test]
