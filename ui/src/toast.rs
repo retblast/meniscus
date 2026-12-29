@@ -35,15 +35,47 @@ pub struct ToastAction {
 }
 
 /// Application-supplied notification data.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToastData {
     pub app: String,
     pub summary: String,
     pub body: String,
     pub actions: Vec<ToastAction>,
+    /// How long the toast stays visible before timing out. `None` keeps it
+    /// visible until dismissed with [`ToastPresenter::clear`] (or the host
+    /// equivalent, such as `AppContext::clear_overlays`).
+    pub duration: Option<Duration>,
+}
+
+impl Default for ToastData {
+    fn default() -> Self {
+        Self {
+            app: String::new(),
+            summary: String::new(),
+            body: String::new(),
+            actions: Vec::new(),
+            duration: Some(TOAST_DURATION),
+        }
+    }
 }
 
 impl ToastData {
+    /// Whether this toast stays visible until explicitly dismissed.
+    pub fn is_persistent(&self) -> bool {
+        self.duration.is_none()
+    }
+
+    /// Return this toast with `duration`; `None` makes it persistent.
+    pub fn with_duration(mut self, duration: Option<Duration>) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    /// Return this toast as persistent: it never auto-expires.
+    pub fn persistent(mut self) -> Self {
+        self.duration = None;
+        self
+    }
     /// The visible actions: the implicit `"default"` action is attached to
     /// the body and is not shown as a button.
     pub fn visible_actions(&self) -> impl Iterator<Item = &ToastAction> {
@@ -99,7 +131,8 @@ impl ToastLayout {
 pub struct ToastEntry {
     pub data: ToastData,
     pub version: u64,
-    pub until: Instant,
+    /// Expiry deadline, or `None` for a persistent toast.
+    pub until: Option<Instant>,
 }
 
 /// Holds the current toast, its version and timeout.
@@ -113,20 +146,22 @@ impl ToastPresenter {
     /// Replace the current toast with `data`. Each toast carries its own
     /// deadline so an earlier timeout cannot clear a later replacement.
     pub fn present(&mut self, data: ToastData, version: u64, now: Instant) {
+        let until = data.duration.map(|duration| now + duration);
         self.current = Some(ToastEntry {
             data,
             version,
-            until: now + TOAST_DURATION,
+            until,
         });
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Drop the toast once its deadline has passed.
+    /// Drop the toast once its deadline has passed. Persistent toasts have
+    /// no deadline and never expire here.
     pub fn expire(&mut self, now: Instant) -> bool {
         if self
             .current
             .as_ref()
-            .is_some_and(|toast| now >= toast.until)
+            .is_some_and(|toast| toast.until.is_some_and(|deadline| now >= deadline))
         {
             self.clear();
             true
@@ -460,18 +495,60 @@ mod tests {
         assert_eq!(presenter.current().map(|entry| entry.version), Some(1));
         let first = presenter
             .current()
-            .map(|entry| entry.until)
+            .and_then(|entry| entry.until)
             .ok_or("deadline")?;
         presenter.present(data, 2, start + Duration::from_millis(2));
         let second = presenter
             .current()
-            .map(|entry| entry.until)
+            .and_then(|entry| entry.until)
             .ok_or("deadline")?;
         assert!(second > first);
         assert!(!presenter.expire(first));
         assert_eq!(presenter.current().map(|entry| entry.version), Some(2));
         assert!(presenter.expire(second));
         assert!(presenter.current().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_presenter_persistent_never_expires_and_timed_expires() -> Result<()> {
+        let start = Instant::now();
+        let mut presenter = ToastPresenter::default();
+
+        let persistent = ToastData {
+            app: "Editor".into(),
+            summary: "Still open".into(),
+            ..ToastData::default()
+        }
+        .persistent();
+        assert!(persistent.is_persistent());
+        assert_eq!(persistent.duration, None);
+        presenter.present(persistent, 1, start);
+        assert_eq!(presenter.current().and_then(|entry| entry.until), None);
+        assert!(!presenter.expire(start + Duration::from_secs(60 * 60)));
+        assert_eq!(presenter.current().map(|entry| entry.version), Some(1));
+        presenter.clear();
+        assert!(presenter.current().is_none());
+
+        let timed = ToastData {
+            app: "Editor".into(),
+            summary: "Saved".into(),
+            ..ToastData::default()
+        }
+        .with_duration(Some(Duration::from_secs(2)));
+        assert!(!timed.is_persistent());
+        presenter.present(timed, 2, start);
+        let deadline = presenter
+            .current()
+            .and_then(|entry| entry.until)
+            .ok_or("deadline")?;
+        assert_eq!(deadline, start + Duration::from_secs(2));
+        assert!(!presenter.expire(deadline - Duration::from_millis(1)));
+        assert!(presenter.expire(deadline));
+        assert!(presenter.current().is_none());
+
+        // The default duration is unchanged.
+        assert_eq!(ToastData::default().duration, Some(TOAST_DURATION));
         Ok(())
     }
 
@@ -492,6 +569,7 @@ mod tests {
                     label: "Save".into(),
                 },
             ],
+            ..Default::default()
         };
         assert_eq!(data.visible_actions().count(), 1);
         assert_eq!(
@@ -611,7 +689,7 @@ mod tests {
         presenter.present(data.clone(), 1, start);
         let deadline = presenter
             .current()
-            .map(|entry| entry.until)
+            .and_then(|entry| entry.until)
             .ok_or("deadline")?;
         assert!(!presenter.expire(deadline - Duration::from_millis(1)));
         assert!(presenter.expire(deadline));
@@ -622,7 +700,7 @@ mod tests {
         presenter.present(data.clone(), 2, start);
         let first = presenter
             .current()
-            .map(|entry| entry.until)
+            .and_then(|entry| entry.until)
             .ok_or("deadline")?;
         presenter.present(data, 3, start + Duration::from_millis(10));
         assert_eq!(presenter.current().map(|entry| entry.version), Some(3));
@@ -670,6 +748,7 @@ mod tests {
                         key: "later".into(),
                         label: "Later".into(),
                     }],
+                    ..Default::default()
                 };
                 let mut renderer = ToastRenderer::new();
                 div().w(px(TOAST_WIDTH)).h(px(200.)).child(renderer.render(
