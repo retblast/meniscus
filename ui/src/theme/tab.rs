@@ -15,7 +15,7 @@ use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask, Corners,
     Display, Div, Element, ElementId, FlexDirection, FontWeight, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, PathBuilder, Pixels, Rgba, Role, SharedString,
-    Stateful, Style, Window, canvas, div, point, prelude::*, px, relative, rgba, size,
+    Stateful, Style, Window, canvas, div, point, prelude::*, px, relative, size,
 };
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -142,8 +142,8 @@ impl Default for TabStyle {
             height: meniscus.controls.target,
             pane_width: 112.,
             close_size: meniscus.controls.target.min(24.),
-            close_radius: meniscus.radii.chip,
-            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
+            close_radius: meniscus.radii.button,
+            close_hover: meniscus.colors.ink_3,
             close_glyph: "×".into(),
             fill_width: false,
             flat_selected_face: false,
@@ -185,7 +185,7 @@ impl TabStyle {
             pane_width: 112.,
             close_size: tokens.controls.target.min(24.),
             close_radius: tokens.radii.button,
-            close_hover: Color::new(0x2e, 0x34, 0x36, 0x1f),
+            close_hover: tokens.fallbacks.utility.mix(tokens.accent, 0.08),
             close_glyph: "×".into(),
             fill_width: false,
             flat_selected_face: false,
@@ -1472,7 +1472,13 @@ pub fn tab_folder_styled(
         .into_any_element();
 
     let ear_shadow = BoxShadow {
-        color: rgba(0x182a3812).into(),
+        // Derived from the paper edge so dark/high-contrast themes stay
+        // consistent instead of using a hardcoded light-theme shade.
+        color: Rgba {
+            a: 0.07,
+            ..paper_edge
+        }
+        .into(),
         offset: point(px(0.), px(2.)),
         blur_radius: px(6.),
         spread_radius: px(0.),
@@ -2326,7 +2332,8 @@ fn folder_outer_style() -> Style {
         size: size(relative(1.).into(), gpui::auto()),
         flex_grow: 1.,
         flex_shrink: 1.,
-        min_size: size(px(0.).into(), px(0.).into()),
+        min_size: size(px(0.).into(), relative(1.).into()),
+        flex_basis: relative(1.).into(),
         ..Default::default()
     }
 }
@@ -2976,12 +2983,22 @@ mod tests {
     }
 
     #[test]
+    fn test_tab_folder_outer_style_fills_block_parent() {
+        // FolderTabsElement must fill height even under a plain block div:
+        // relative(1.) min_size/basis, not px(0.).
+        let style = folder_outer_style();
+        assert_eq!(style.flex_direction, FlexDirection::Column);
+        assert_eq!(style.min_size.height, relative(1.).into());
+    }
+
+    #[test]
     fn test_tab_folder_outer_style_grows_to_fill_parent() {
         let style = folder_outer_style();
         assert_eq!(style.display, Display::Flex);
         assert_eq!(style.flex_direction, FlexDirection::Column);
         assert_eq!(style.flex_grow, 1.);
         assert_eq!(style.flex_shrink, 1.);
-        assert_eq!(style.min_size.height, px(0.).into());
+        assert_eq!(style.min_size.height, relative(1.).into());
+        assert_eq!(style.flex_basis, relative(1.).into());
     }
 }

@@ -435,11 +435,11 @@ impl Render for Gallery {
             );
             options = options.child(toggle);
         }
-        let action = button::droplet(
+        let action = button::styled(
             "reset",
             "Reset gallery",
             "Reset gallery",
-            button::Tone::Accent,
+            button::Tone::Accent.style(tokens),
             None,
             true,
             tokens,

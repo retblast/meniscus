@@ -141,10 +141,14 @@ pub fn window_shell(
         edge.unwrap_or_else(|| materials::to_rgba(tokens.hairline))
     };
 
+    let shell_id: SharedString = id.into();
+    let surface_id = SharedString::from(format!("{shell_id}-surface"));
     div()
-        .id(ElementId::from(id.into()))
+        .id(ElementId::from(shell_id))
         .relative()
         .size_full()
+        .flex()
+        .flex_col()
         .rounded(radius)
         .overflow_hidden()
         .text_color(ink)
@@ -152,7 +156,9 @@ pub fn window_shell(
             shell.bg(fill).border_1().border_color(border)
         })
         .when(translucent, |shell| {
-            shell.child(materials::sea_glass_surface_layer(fill, radius_f32, tokens))
+            shell.child(materials::sea_glass_surface_layer_with_id(
+                surface_id, fill, radius_f32, tokens,
+            ))
         })
         .child(super::compositor::surface_hint(
             radius_f32,
