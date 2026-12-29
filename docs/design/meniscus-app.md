@@ -110,10 +110,12 @@ impl<'a> AppHost<'a> {
     pub fn show_osd(&mut self, notice: OsdNotice) { /* ... */ }
 
     /// Record a Materials v5 intent (region ids are `u32`; see
-    /// `theme::materials_v5::IntentState`). The update is queued in-process
-    /// only: no compositor bridge is wired yet, so this does not reach
-    /// `meniscus_material_manager_v1`. A host compositor slot that drains
-    /// the queue is planned, not implemented.
+    /// `theme::materials_v5::IntentState`). The update is queued
+    /// in-process and flushed through the connected `meniscus-client`
+    /// materials handle by `AppHost` on the next render. With no handle
+    /// connected (headless, or the compositor lacks
+    /// `meniscus_material_manager_v1`), the flush drops the intent
+    /// gracefully and reports it in `FlushOutcome::dropped`.
     pub fn set_surface_intent(&mut self, region_id: u32, intent: IntentState) { /* ... */ }
 
     /// Mark the root focus handle for restoration after the next render.
@@ -122,7 +124,9 @@ impl<'a> AppHost<'a> {
 
 impl AppContext {
     // The shipped API is `AppContext` (owned, not borrowed): `show_toast`,
-    // `show_osd`, `set_surface_intent`, `current_toast`, `current_osd`,
+    // `show_osd`, `set_surface_intent`, `connect_materials_handle`,
+    // `disconnect_materials_handle`, `materials_connected`,
+    // `flush_intent_commands`, `current_toast`, `current_osd`,
     // `take_intent_commands`, and `clear_overlays`. `AppHost` renders the
     // queued toast/OSD in-window above content. There is no separate
     // compositor overlay layer in the shipped host; layer-surface delivery
@@ -202,7 +206,7 @@ Every `MeniscusApp` host enforces these invariants without opt-in boilerplate:
 6. **Focus restoration, keyboard/pointer parity, and accessibility.** The host owns a persistent root `FocusHandle`. Whenever a page, tab, or overlay switches and drops a previously focused child, the host runs `restore_focus_after_render` on the next two frames. `Tab` and `Shift-Tab` cycle focus cleanly at the root. Interactive elements keep explicit `Role`, accessible name, and state attributes.
 7. **Resource-smart animation gating (`#47`).** Ambient animations and pointer-light loops pause automatically when the window is paused, hidden, unfocused, or under `reduced_motion`. Small sub-threshold deltas are deadbanded. Repaints scope damage to the animated subtree instead of redrawing the entire window at idle.
 8. **Overlay host (toast, OSD, command palette).** The host owns a `ToastPresenter` and an `OsdPresenter` and renders them in-window above `render_content` (toast via `toast::toast_card`, OSD via `osd::PillRenderer`) without the app managing frame timers, presence state machines, or dismissal wiring. A separate compositor overlay layer is planned, not implemented; the command palette surface is not yet part of `AppHost`.
-9. **Materials v5 hook point.** Planned, not implemented: when the compositor advertises `meniscus_material_manager_v1` (`docs/design/materials-v5.md`), the host registers the app's material profile, assigns stable managed region IDs, forwards `set_intent` updates, and emits `cursor_light_leave` on pointer exit. Today `AppContext::set_surface_intent` only queues `IntentUpdate` values in a `MaterialsV5Buffer`, drainable with `take_intent_commands`. Profile registration and region assignment do not exist yet.
+9. **Materials v5 intent bridge.** Wired for intents: `AppContext::set_surface_intent` queues `IntentUpdate` values in a `MaterialsV5Buffer`; `AppHost` calls `AppContext::flush_intent_commands` every render, which converts `SetIntent` commands to `meniscus_client::materials::MaterialIntent` and flushes them through a connected `MaterialsHandle`. The handle is a protocol-agnostic seam in `meniscus-client` (`MaterialsBridge`); a Wayland backend implementing it for `meniscus_material_manager_v1` (v5/v6) is the remaining protocol-only gap, so no Wayland bindings are generated or linked yet. When disconnected, the flush drains and drops intents and reports them in `FlushOutcome::dropped` (graceful no-op, no panic). Still not implemented: profile/motion/shadow registration, managed-region assignment, and `cursor_light_leave` on pointer exit — non-intent commands drained by the flush are counted as dropped until a send path exists.
 
 ## 4. Gallery Port Plan
 

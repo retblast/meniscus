@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 meniscus-core = { path = "../core" }
+meniscus-client = { path = "../client" }
 gpui = { git = "https://github.com/retblast/gpui.git", branch = "meniscus" }
 gpui_platform = { git = "https://github.com/retblast/gpui.git", branch = "meniscus", features = ["wayland"] }
 accesskit = "=0.24.1"
