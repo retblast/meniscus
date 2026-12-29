@@ -4,6 +4,24 @@
 //! accessibility defaults, compositor blur resolution, focus restoration,
 //! [`SmoothResize`] tracking, and font/emoji startup, while applications own
 //! domain state and content views.
+//!
+//! ## UI snapshots
+//!
+//! UI snapshot capture is opt-in and off by default. The host owns the
+//! toggle state through [`Preferences::ui_snapshot_enabled`] and
+//! [`AppContext::set_ui_snapshot_enabled`]; the in-window fallback toggle
+//! renders only while snapshots are enabled, and `Ctrl+Shift+S` toggles the
+//! state in any window, so resting chrome stays clean.
+//!
+//! [`AppHost::render`] syncs the toggle to
+//! `Window::set_ui_snapshot_enabled` and drains requests recorded with
+//! [`AppContext::request_ui_snapshot`] through
+//! `Window::ui_snapshot_json`, logging each dump. The pinned GPUI
+//! revision (`4c7dbb764c9881860b9fbd31472899d16ccba777`) also provides
+//! `Window::ui_snapshot`, `Window::start_ui_snapshot_socket`, and
+//! `GPUI_UI_SNAPSHOT` startup handling. The host does not start the
+//! snapshot socket; applications that want live inspection start it
+//! themselves with `Window::start_ui_snapshot_socket`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -120,8 +138,31 @@ pub trait WindowApp: 'static {
     fn window_spec(&self) -> WindowSpec;
 }
 
+/// Detail level requested for a UI snapshot.
+///
+/// Mirrors `gpui::UiSnapshotMode`; [`AppHost::render`] maps it when it
+/// drains the request through `Window::ui_snapshot_json`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UiSnapshotMode {
+    /// Semantic accessibility nodes only.
+    #[default]
+    Semantic,
+    /// Semantic nodes plus layout geometry.
+    Layout,
+    /// Semantic nodes, layout, hitboxes, text runs and painted quads.
+    Full,
+}
+
+/// A pending UI snapshot request recorded by [`AppContext`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UiSnapshotRequest {
+    /// Detail level requested.
+    pub mode: UiSnapshotMode,
+}
+
 /// Host services and theme state owned by [`AppHost`].
 pub struct AppContext {
+    pending_snapshot: Option<UiSnapshotRequest>,
     tokens: Tokens,
     preferences: Preferences,
     blur: BlurCapability,
@@ -150,6 +191,7 @@ impl AppContext {
             osd: OsdPresenter::default(),
             intents: MaterialsV5Buffer::default(),
             materials_bridge: MaterialsBridge::default(),
+            pending_snapshot: None,
         }
     }
 
@@ -178,6 +220,68 @@ impl AppContext {
     /// Whether reduced motion is active.
     pub fn reduced_motion(&self) -> bool {
         self.preferences.reduced_motion
+    }
+
+    /// Whether UI snapshot capture is enabled.
+    pub fn ui_snapshot_enabled(&self) -> bool {
+        self.preferences.ui_snapshot_enabled
+    }
+
+    /// Enable or disable UI snapshot capture.
+    ///
+    /// Updates [`Preferences::ui_snapshot_enabled`] through
+    /// [`Self::set_preferences`] so the blur capability stays in sync.
+    /// [`AppHost::render`] syncs the state to
+    /// `Window::set_ui_snapshot_enabled` on the next render.
+    pub fn set_ui_snapshot_enabled(&mut self, enabled: bool) {
+        let mut preferences = self.preferences;
+        if preferences.ui_snapshot_enabled == enabled {
+            return;
+        }
+        preferences.ui_snapshot_enabled = enabled;
+        self.set_preferences(preferences);
+    }
+
+    /// Toggle UI snapshot capture and return the new state.
+    pub fn toggle_ui_snapshot(&mut self) -> bool {
+        let enabled = !self.ui_snapshot_enabled();
+        self.set_ui_snapshot_enabled(enabled);
+        enabled
+    }
+
+    /// Record a snapshot request at `mode`.
+    ///
+    /// [`AppHost::render`] drains it with
+    /// [`Self::take_ui_snapshot_request`] and calls
+    /// `Window::ui_snapshot_json` with the mapped `gpui::UiSnapshotMode`.
+    pub fn request_ui_snapshot(&mut self, mode: UiSnapshotMode) {
+        self.pending_snapshot = Some(UiSnapshotRequest { mode });
+    }
+
+    /// Take the pending snapshot request, if any.
+    pub fn take_ui_snapshot_request(&mut self) -> Option<UiSnapshotRequest> {
+        self.pending_snapshot.take()
+    }
+
+    /// Drain a pending snapshot request and log its JSON dump.
+    ///
+    /// `Window::ui_snapshot_json` captures the last rendered frame, so a
+    /// request drained during `render` dumps the previous frame.
+    fn dump_pending_ui_snapshot(&mut self, window: &Window) {
+        let Some(request) = self.take_ui_snapshot_request() else {
+            return;
+        };
+        let mode = match request.mode {
+            UiSnapshotMode::Semantic => gpui::UiSnapshotMode::Semantic,
+            UiSnapshotMode::Layout => gpui::UiSnapshotMode::Layout,
+            UiSnapshotMode::Full => gpui::UiSnapshotMode::Full,
+        };
+        log::info!("UI snapshot requested (mode={mode:?})");
+        let json = window.ui_snapshot_json(gpui::UiSnapshotOptions {
+            mode,
+            include_hidden: false,
+        });
+        log::debug!("UI snapshot JSON: {json}");
     }
 
     /// Persistent root focus handle for the hosted window.
@@ -489,6 +593,8 @@ impl<A: MeniscusApp> AppHost<A> {
 
 impl<A: MeniscusApp> Render for AppHost<A> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_ui_snapshot_enabled(self.ctx.ui_snapshot_enabled());
+        self.ctx.dump_pending_ui_snapshot(window);
         if let Some(settled) = self.ctx.update_resize(window.bounds(), Instant::now()) {
             self.app
                 .on_resize_settled(settled, &mut self.ctx, window, cx);
@@ -508,6 +614,19 @@ impl<A: MeniscusApp> Render for AppHost<A> {
             .id("meniscus-app-shell")
             .track_focus(&focus)
             .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "s"
+                    && event.keystroke.modifiers.control
+                    && event.keystroke.modifiers.shift
+                {
+                    if let Some(Some(root)) = window.root::<Self>() {
+                        root.update(cx, |host, cx| {
+                            host.ctx.toggle_ui_snapshot();
+                            cx.notify();
+                        });
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "tab" {
                     if event.keystroke.modifiers.shift {
                         window.focus_prev(cx);
@@ -520,6 +639,27 @@ impl<A: MeniscusApp> Render for AppHost<A> {
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .size_full()
             .child(content);
+        if self.ctx.ui_snapshot_enabled() {
+            let margin = px(tokens.spacing.scale[3]);
+            shell = shell.child(div().absolute().left(margin).bottom(margin).child(
+                crate::theme::button::button(
+                    "meniscus-ui-snapshot-toggle",
+                    "Disable UI snapshot",
+                    "Snapshot",
+                    Some(true),
+                    true,
+                    &tokens,
+                    |_, window, cx| {
+                        if let Some(Some(root)) = window.root::<Self>() {
+                            root.update(cx, |host, cx| {
+                                host.ctx.set_ui_snapshot_enabled(false);
+                                cx.notify();
+                            });
+                        }
+                    },
+                ),
+            ));
+        }
         if let Some(entry) = toast {
             let data = entry.data.clone();
             let margin = px(tokens.spacing.scale[3]);
@@ -837,6 +977,40 @@ mod tests {
             ctx.update_resize(next, now),
             Some(size(px(1024.), px(768.)))
         );
+    }
+
+    #[gpui::test]
+    fn test_app_context_ui_snapshot_default_off_and_toggle(cx: &mut gpui::TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+        assert!(!ctx.ui_snapshot_enabled());
+        assert!(!ctx.preferences().ui_snapshot_enabled);
+        assert!(ctx.toggle_ui_snapshot());
+        assert!(ctx.ui_snapshot_enabled());
+        assert!(ctx.preferences().ui_snapshot_enabled);
+        assert!(!ctx.toggle_ui_snapshot());
+        assert!(!ctx.ui_snapshot_enabled());
+        ctx.set_ui_snapshot_enabled(true);
+        assert!(ctx.ui_snapshot_enabled());
+        ctx.set_ui_snapshot_enabled(true);
+        assert!(ctx.ui_snapshot_enabled());
+        ctx.set_ui_snapshot_enabled(false);
+        assert!(!ctx.ui_snapshot_enabled());
+    }
+
+    #[gpui::test]
+    fn test_app_context_ui_snapshot_request_round_trip(cx: &mut gpui::TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+        assert_eq!(ctx.take_ui_snapshot_request(), None);
+        ctx.request_ui_snapshot(UiSnapshotMode::Full);
+        assert_eq!(
+            ctx.take_ui_snapshot_request(),
+            Some(UiSnapshotRequest {
+                mode: UiSnapshotMode::Full
+            })
+        );
+        assert_eq!(ctx.take_ui_snapshot_request(), None);
     }
 
     #[test]
