@@ -584,6 +584,16 @@ pub fn projective_control_pressed(
 /// compositor glass region automatically. The host still owns the window or
 /// layer surface lifecycle.
 pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -> gpui::Div {
+    ambient_chrome_with_id("ambient-chrome", content, radius, tokens)
+}
+
+/// Ambient chrome with a caller-supplied scoped id for its surface layer.
+pub fn ambient_chrome_with_id(
+    id: impl Into<SharedString>,
+    content: impl IntoElement,
+    radius: f32,
+    tokens: &Tokens,
+) -> gpui::Div {
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Ambient, tokens);
     let border = if tokens.preferences().high_contrast {
         to_rgba(tokens.fallbacks.edge)
@@ -596,7 +606,12 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
         .border_1()
         .border_color(border)
         .text_color(ink)
-        .child(sea_glass_surface_layer(fill, radius, tokens))
+        .child(sea_glass_surface_layer_with_id(
+            id.into(),
+            fill,
+            radius,
+            tokens,
+        ))
         .child(super::compositor::surface_hint(
             radius,
             super::SurfaceTag::Glass,
@@ -607,6 +622,11 @@ pub fn ambient_chrome(content: impl IntoElement, radius: f32, tokens: &Tokens) -
 
 /// The resting light direction shared by every sea-glass surface.
 pub(crate) const SEA_GLASS_REST_LIGHT: [f32; 2] = [0.30, 0.10];
+
+/// Quantize a light coordinate to 0.02 steps (pointer deadband).
+pub(crate) fn quantize_light(value: f32) -> f32 {
+    (value / 0.02).round() * 0.02
+}
 
 /// The one translucent sea-glass surface texture used by panels, pebbles and
 /// wells: sea-glass gradient, soft inset edge absorption, dark-aware veil and
@@ -737,6 +757,16 @@ pub(crate) fn sea_glass_surface_layer(
     radius: f32,
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
+    sea_glass_surface_layer_with_id(SharedString::from("sea-glass-surface"), fill, radius, tokens)
+}
+
+/// Sea-glass surface layer with a caller-supplied scoped global id.
+pub(crate) fn sea_glass_surface_layer_with_id(
+    id: SharedString,
+    fill: Rgba,
+    radius: f32,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
     let material = tokens.sea_glass;
     let prefs = tokens.preferences();
     let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
@@ -746,7 +776,7 @@ pub(crate) fn sea_glass_surface_layer(
     let settle = tokens.motion.durations.hero;
     canvas(
         move |_, window, _| {
-            window.with_global_id("sea-glass-surface".into(), |id, window| {
+            window.with_global_id(ElementId::Name(id.clone()), |id, window| {
                 window.with_element_state(id, |state: Option<SurfaceLight>, _| {
                     let state = state.unwrap_or_default();
                     if reduced_motion || !translucent {
@@ -768,12 +798,21 @@ pub(crate) fn sea_glass_surface_layer(
                     if phase != gpui::DispatchPhase::Capture {
                         return;
                     }
-                    let target = normalize_cursor_light(
+                    let margin = px(12.);
+                    if event.position.x < bounds.left() - margin
+                        || event.position.x > bounds.right() + margin
+                        || event.position.y < bounds.top() - margin
+                        || event.position.y > bounds.bottom() + margin
+                    {
+                        return;
+                    }
+                    let raw = normalize_cursor_light(
                         [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
                         [f32::from(bounds.size.width), f32::from(bounds.size.height)],
                         Some([f32::from(event.position.x), f32::from(event.position.y)]),
                         SEA_GLASS_REST_LIGHT,
                     );
+                    let target = [quantize_light(raw[0]), quantize_light(raw[1])];
                     let duration = if target == SEA_GLASS_REST_LIGHT {
                         settle
                     } else {
@@ -1257,9 +1296,11 @@ pub(super) fn lit_edge(
     } else {
         follow
     };
+    let edge_id = SharedString::from("lit-edge");
+    let reflection_id = SharedString::from("reflection-target");
     let edge = canvas(
         move |bounds, window, _| {
-            window.with_global_id("lit-edge".into(), |id, window| {
+            window.with_global_id(ElementId::Name(edge_id.clone()), |id, window| {
                 window.with_element_state(id, |state: Option<SurfaceLight>, _| {
                     let state = state.unwrap_or_default();
                     if preferences.reduced_motion {
@@ -1286,7 +1327,7 @@ pub(super) fn lit_edge(
     }
     element.child(
         div()
-            .id("reflection-target")
+            .id(reflection_id)
             .absolute()
             .inset_0()
             .when(!preferences.reduced_motion, |target| {
@@ -2490,3 +2531,12 @@ mod tests {
 }
 
 // endregion: --- Tests
+
+#[cfg(test)]
+mod scoped_id_tests {
+    #[test]
+    fn test_materials_quantize_light_deadband() {
+        assert!((super::quantize_light(0.301) - 0.30).abs() < 1e-6);
+        assert!((super::quantize_light(0.311) - 0.32).abs() < 1e-6);
+    }
+}

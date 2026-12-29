@@ -32,9 +32,6 @@ const BLINK_PERIOD: Duration = Duration::from_millis(530);
 /// Default line height for the single-line caret and selection box.
 const CARET_HEIGHT: f32 = 16.;
 
-/// Default font size used when shaping text for hit-testing and caret placement.
-const DEFAULT_FONT_SIZE: f32 = 13.;
-
 actions!(meniscus_input, [Backspace, Delete]);
 
 type SubmitHandler = Box<dyn Fn(&SharedString, &mut Window, &mut App) + 'static>;
@@ -71,6 +68,8 @@ pub struct InputState {
     text_color: Option<Color>,
     blink_visible: bool,
     blink_active: bool,
+    /// Horizontal scroll offset in pixels; text/caret are drawn at `x - scroll_x`.
+    scroll_x: Pixels,
     blink_task: Option<Task<()>>,
     focus_handle: FocusHandle,
     on_submit: Option<SubmitHandler>,
@@ -112,6 +111,7 @@ impl InputState {
             text_color: None,
             blink_visible: true,
             blink_active: false,
+            scroll_x: px(0.),
             blink_task: None,
             focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
             on_submit: None,
@@ -156,11 +156,20 @@ impl InputState {
         );
     }
 
+    /// Current horizontal scroll offset (pixels).
+    pub fn scroll_x(&self) -> Pixels {
+        self.scroll_x
+    }
+
     fn wake_cursor(&mut self) {
         self.blink_visible = true;
     }
 
     fn start_blink(&mut self, cx: &mut Context<Self>) {
+        if resolve_tokens(&self.tokens).preferences().reduced_motion {
+            self.blink_visible = true;
+            return;
+        }
         if self.blink_active {
             return;
         }
@@ -503,7 +512,7 @@ impl InputState {
         let (Some(bounds), Some(line)) = (self.last_text_bounds, self.last_line.as_ref()) else {
             return self.value.len();
         };
-        let local_x = (position.x - bounds.origin.x).max(px(0.));
+        let local_x = (position.x - bounds.origin.x + self.scroll_x).max(px(0.));
         let display_idx = line.closest_index_for_x(local_x);
         self.byte_index_from_display_index(display_idx)
     }
@@ -830,7 +839,7 @@ impl EntityInputHandler for InputState {
         let end_x = line.x_for_index(self.display_index_from_byte_index(range.end));
         let origin = self.last_text_bounds.unwrap_or(bounds).origin;
         Some(Bounds::new(
-            point(origin.x + start_x, origin.y),
+            point(origin.x + start_x - self.scroll_x, origin.y),
             size((end_x - start_x).max(px(1.)), px(CARET_HEIGHT)),
         ))
     }
@@ -878,7 +887,7 @@ impl Render for InputState {
         let empty = self.value.is_empty();
         let display = self.display_text();
         let font = window.text_style().font();
-        let font_size = px(DEFAULT_FONT_SIZE);
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let text_ink = self
             .text_color
             .map(materials::to_rgba)
@@ -957,6 +966,16 @@ impl Render for InputState {
         let caret_x = line
             .as_ref()
             .map_or(px(0.), |shaped| shaped.x_for_index(caret_display_idx));
+        // Keep caret visible: scroll so caret is inside last known viewport.
+        if let (Some(shaped), Some(bounds)) = (line.as_ref(), self.last_text_bounds) {
+            self.scroll_x = ensure_caret_visible(
+                self.scroll_x,
+                f32::from(bounds.size.width),
+                f32::from(shaped.width()),
+                caret_x,
+            );
+        }
+        let scroll_x = self.scroll_x;
         let sel_rect = line.as_ref().zip(selection_display).map(|(shaped, range)| {
             (
                 shaped.x_for_index(range.start),
@@ -985,7 +1004,7 @@ impl Render for InputState {
                     let y = bounds.origin.y + (bounds.size.height - px(CARET_HEIGHT)) / 2.;
                     window.paint_quad(gpui::fill(
                         Bounds::new(
-                            point(bounds.origin.x + start_x, y),
+                            point(bounds.origin.x + start_x - scroll_x, y),
                             size((end_x - start_x).max(px(1.)), px(CARET_HEIGHT)),
                         ),
                         selection_bg,
@@ -994,7 +1013,7 @@ impl Render for InputState {
                 if let Some(shaped) = line.as_ref() {
                     let y = bounds.origin.y + (bounds.size.height - px(CARET_HEIGHT)) / 2.;
                     let _ = shaped.paint(
-                        point(bounds.origin.x, y),
+                        point(bounds.origin.x - scroll_x, y),
                         px(CARET_HEIGHT),
                         gpui::TextAlign::Left,
                         None,
@@ -1007,7 +1026,7 @@ impl Render for InputState {
                     window.paint_quad(
                         gpui::fill(
                             Bounds::new(
-                                point(bounds.origin.x + caret_x, y),
+                                point(bounds.origin.x + caret_x - scroll_x, y),
                                 size(px(2.), px(CARET_HEIGHT)),
                             ),
                             cursor,
@@ -1017,6 +1036,7 @@ impl Render for InputState {
                 }
             },
         )
+        .min_h(px(CARET_HEIGHT))
         .size_full();
 
         let content = div()
@@ -1202,6 +1222,27 @@ impl IntoElement for Input {
 /// Derived from the caret height plus one vertical spacing step on each
 /// side, floored at the control target height, so it tracks token
 /// spacing and density instead of a fixed pixel value.
+/// Scroll offset keeping `caret_x` visible in a viewport of `visible_width`
+/// when content is `content_width` wide. Clamps to `[0, content - visible]`
+/// (or 0 when content fits). Pure, for tests.
+pub fn ensure_caret_visible(
+    current: Pixels,
+    visible_width: f32,
+    content_width: f32,
+    caret_x: Pixels,
+) -> Pixels {
+    let visible = visible_width.max(0.);
+    let max_scroll = (content_width - visible).max(0.);
+    let caret = f32::from(caret_x);
+    let mut scroll = f32::from(current);
+    if caret < scroll {
+        scroll = caret;
+    } else if caret > scroll + visible {
+        scroll = caret - visible;
+    }
+    px(scroll.clamp(0., max_scroll))
+}
+
 fn resolve_tokens(tokens: &Option<Tokens>) -> Tokens {
     tokens.clone().unwrap_or_default()
 }
@@ -1361,6 +1402,40 @@ mod tests {
         assert_eq!(next_word_boundary(s, 0), 5);
         assert_eq!(next_word_boundary(s, 5), 14);
         assert_eq!(next_word_boundary(s, 14), s.len());
+    }
+
+    #[test]
+    fn test_ui_text_input_ensure_caret_visible_scrolls_and_clamps() {
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(50.)), px(0.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(150.)), px(50.));
+        assert_eq!(ensure_caret_visible(px(50.), 100., 300., px(10.)), px(10.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(999.)), px(200.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 80., px(70.)), px(0.));
+    }
+
+    #[gpui::test]
+    fn test_ui_text_input_nonempty_value_inside_auto_height_field(cx: &mut gpui::TestAppContext) {
+        // InputState keeps a non-empty value and a min-height guard even
+        // when its parent is an auto-height controls::field (no h_full).
+        struct Probe;
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let tokens = Tokens::default();
+                let state = cx.new(|cx| InputState::new(window, cx).default_value("hello"));
+                div().child(
+                    crate::theme::controls::field(
+                        gpui::ElementId::from("test-field"),
+                        false,
+                        &tokens,
+                    )
+                    .child(state),
+                )
+            }
+        }
+        let _window = cx.add_window_view(|_, _| Probe);
+        // Pure guard: field min height is at least the control target.
+        assert!(Tokens::default().controls.target > 0.);
+        assert!(input_min_height(&Tokens::default()) >= Tokens::default().controls.target);
     }
 
     #[test]

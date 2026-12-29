@@ -24,7 +24,24 @@ pub fn fill(tokens: &Tokens) -> Rgba {
         return materials::blend_toward(base, Rgba { a: 1., ..ink }, 0.08);
     }
     let track = materials::to_rgba(tokens.controls.segmented.track);
-    materials::blend_toward(track, Rgba { a: track.a, ..ink }, 0.10)
+    let paper = materials::to_rgba(tokens.paper.background);
+    // Dark themes darken the track toward black; light themes tint
+    // toward ink. Blending toward ink unconditionally lightens dark
+    // widgets (ink is near-white there).
+    if paper.r + paper.g + paper.b < 0.35 {
+        materials::blend_toward(
+            track,
+            Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: track.a,
+            },
+            0.10,
+        )
+    } else {
+        materials::blend_toward(track, Rgba { a: track.a, ..ink }, 0.10)
+    }
 }
 
 /// Quiet ink for the Widget metadata; tabular numerals are applied by the
@@ -203,7 +220,7 @@ impl Widget {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .child(pebble::face_layer(Some(false), true, style, radius, tokens))
+                .child(pebble::face_layer(None, interactive, style, radius, tokens))
                 .when_some(layer, |circle, layer| circle.child(layer))
                 .child(circle_content)
                 .into_any_element()

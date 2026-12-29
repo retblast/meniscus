@@ -553,6 +553,9 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
     let field = div()
         .id(id)
         .relative()
+        .flex()
+        .items_center()
+        .min_h(px(tokens.controls.target))
         .flex_shrink_0()
         .px_3()
         .rounded(px(radius))
@@ -652,6 +655,11 @@ fn field_focus(focused: bool, radius: f32, tokens: &Tokens) -> impl IntoElement 
 /// another material that flips a state adds this as its last child and
 /// exposes `Role::Switch` with `aria_toggled`.
 pub fn switch(on: bool, tokens: &Tokens) -> Div {
+    switch_with_id(SharedString::from("switch"), on, tokens)
+}
+
+/// Switch with a caller-supplied scoped id for its liquid/knob state.
+pub fn switch_with_id(id: SharedString, on: bool, tokens: &Tokens) -> Div {
     let Toggle { width, height, .. } = tokens.controls.toggle;
     let SwitchStyle {
         track,
@@ -696,9 +704,10 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
             ),
         )
     };
+    let liquid_id = format!("{id}-liquid");
     let liquid = canvas(
         move |_, window, _| {
-            window.with_global_id("switch-liquid".into(), |id, window| {
+            window.with_global_id(liquid_id.clone().into(), |id, window| {
                 window.with_element_state(id, |state: Option<LiquidSpring>, window| {
                     let now = Instant::now();
                     let mut spring = state.unwrap_or_else(|| LiquidSpring::new(0., now));
@@ -769,7 +778,7 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     .absolute()
     .inset_0();
     let knob = div()
-        .id("switch-knob")
+        .id(format!("{id}-knob"))
         .relative()
         .size(px(knob_size))
         .ml(px(knob_offset - EDGE))
@@ -1704,43 +1713,50 @@ impl Pressure {
         let material = tokens.sea_glass;
         canvas(
             move |bounds, window, _| {
-                window.with_global_id("press-depth".into(), |id, window| {
-                    window.with_element_state(id, |state: Option<Rc<Cell<PressureState>>>, _| {
-                        let state = state.unwrap_or_else(|| {
-                            Rc::new(Cell::new(PressureState {
-                                bounds,
-                                fade: HoverFade {
-                                    from: 0.,
-                                    target: 0.,
-                                    started: Instant::now(),
-                                },
-                                spring: PressSpring::new(Instant::now(), reduced),
-                                position: Point::default(),
-                                origin: Point::default(),
-                                pointer: Point::default(),
-                                contact: None,
-                                pressed_at: None,
-                            }))
-                        });
-                        let mut pressed = state.get();
-                        pressed.bounds = bounds;
-                        pressed.spring.reduced = reduced;
-                        let now = Instant::now();
-                        let following = !reduced && pressed.follow_contact(now, duration, ease);
-                        let amount = pressed.spring.advance(now);
-                        state.set(pressed);
-                        if let Some(visual) = &visual {
-                            visual.set(PressVisual {
-                                amount,
-                                position: pressed.position,
-                                origin: pressed.origin,
-                                pressed_at: pressed.pressed_at,
-                            });
-                        }
-                        link.replace(Some(state.clone()));
-                        ((state.clone(), amount, following), state)
-                    })
-                })
+                window.with_global_id(
+                    "press-depth".into(),
+                    |id, window| {
+                        window.with_element_state(
+                            id,
+                            |state: Option<Rc<Cell<PressureState>>>, _| {
+                                let state = state.unwrap_or_else(|| {
+                                    Rc::new(Cell::new(PressureState {
+                                        bounds,
+                                        fade: HoverFade {
+                                            from: 0.,
+                                            target: 0.,
+                                            started: Instant::now(),
+                                        },
+                                        spring: PressSpring::new(Instant::now(), reduced),
+                                        position: Point::default(),
+                                        origin: Point::default(),
+                                        pointer: Point::default(),
+                                        contact: None,
+                                        pressed_at: None,
+                                    }))
+                                });
+                                let mut pressed = state.get();
+                                pressed.bounds = bounds;
+                                pressed.spring.reduced = reduced;
+                                let now = Instant::now();
+                                let following =
+                                    !reduced && pressed.follow_contact(now, duration, ease);
+                                let amount = pressed.spring.advance(now);
+                                state.set(pressed);
+                                if let Some(visual) = &visual {
+                                    visual.set(PressVisual {
+                                        amount,
+                                        position: pressed.position,
+                                        origin: pressed.origin,
+                                        pressed_at: pressed.pressed_at,
+                                    });
+                                }
+                                link.replace(Some(state.clone()));
+                                ((state.clone(), amount, following), state)
+                            },
+                        )
+                    },
+                )
             },
             move |bounds, (state, amount, following), window, _| {
                 let press = state.get();
