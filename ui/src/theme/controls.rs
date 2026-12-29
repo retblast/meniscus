@@ -28,9 +28,9 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Background, BorderStyle, Bounds, BoxShadow, ClickEvent,
     Corners, DispatchPhase, Div, DragMoveEvent, Element, ElementId, Global, GlobalElementId, Hsla,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Stateful, Toggled, WeakFocusHandle,
-    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, quad, relative,
-    rgb, rgba, size, transparent_black,
+    Pixels, Point, Rgba, Role, ScrollHandle, SharedString, Size, Stateful, Toggled,
+    WeakFocusHandle, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
+    px, quad, relative, rgb, rgba, size, transparent_black,
 };
 
 use crate::theme::materials::{
@@ -1132,6 +1132,110 @@ pub struct PressVisual {
     pressed_at: Option<Instant>,
 }
 
+/// Perspective distance used by [`PressVisual::transform_tab_ear_with_headroom`].
+pub(super) const TAB_EAR_PERSPECTIVE: f32 = 180.;
+/// Angular range for tab-ear rotation about the X axis, in degrees.
+pub(super) const TAB_EAR_MAX_TILT_X: f32 = 14.;
+/// Angular range for tab-ear rotation about the Y axis, in degrees.
+pub(super) const TAB_EAR_MAX_TILT_Y: f32 = 2.4;
+/// Fraction of press depth applied as tab-ear recession.
+pub(super) const TAB_EAR_RECESSION_FRACTION: f32 = 0.35;
+
+/// Distance from a face's edges to the enclosing surface edge, in pixels.
+/// Derived from actual face and viewport bounds at paint time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct EdgeHeadroom {
+    pub(super) left: f32,
+    pub(super) right: f32,
+    pub(super) top: f32,
+    pub(super) bottom: f32,
+}
+
+impl EdgeHeadroom {
+    /// Headroom of `bounds` inside a viewport of the given size.
+    pub(super) fn of(bounds: Bounds<Pixels>, viewport: Size<Pixels>) -> Self {
+        Self {
+            left: f32::from(bounds.origin.x).max(0.),
+            right: (f32::from(viewport.width) - f32::from(bounds.right())).max(0.),
+            top: f32::from(bounds.origin.y).max(0.),
+            bottom: (f32::from(viewport.height) - f32::from(bounds.bottom())).max(0.),
+        }
+    }
+}
+
+/// Conservative outward excursion of a face edge at `half_extent` from the
+/// centre under a perspective rotation of `angle_deg` degrees. The
+/// `perspective / (perspective - half_extent * sin(angle))` factor bounds
+/// the near-edge magnification; when the denominator is not positive the
+/// excursion is unbounded.
+fn projected_edge_excursion(half_extent: f32, angle_deg: f32, perspective: f32) -> f32 {
+    if half_extent <= 0. || angle_deg == 0. {
+        return 0.;
+    }
+    let angle = angle_deg.abs().to_radians();
+    if angle >= std::f32::consts::FRAC_PI_2 {
+        return f32::INFINITY;
+    }
+    let denominator = perspective - half_extent * angle.sin();
+    if denominator <= 0. {
+        return f32::INFINITY;
+    }
+    half_extent * angle.tan() * perspective / denominator
+}
+
+/// Largest angle, in degrees, whose projected edge excursion stays within
+/// `headroom`. Bisection on the monotonic excursion bound.
+fn max_angle_within_headroom(half_extent: f32, headroom: f32, perspective: f32) -> f32 {
+    if headroom <= 0. {
+        return 0.;
+    }
+    // Excursion grows monotonically on [0, 90]; beyond 90 degrees the
+    // tan bound wraps, so cap the search there.
+    if projected_edge_excursion(half_extent, 90., perspective) <= headroom {
+        return 90.;
+    }
+    let mut lo = 0.;
+    let mut hi = 90.;
+    for _ in 0..32 {
+        let mid = (lo + hi) / 2.;
+        if projected_edge_excursion(half_extent, mid, perspective) <= headroom {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// Clamp requested tab-ear angles so projected corners of `source` do not
+/// pass the enclosing surface edge. Each axis is clamped against the
+/// smaller headroom on its two sides, so a tab flush with one edge loses
+/// excursion on that axis while the opposite side stays in bounds.
+/// Returns `(rotate_x_deg, rotate_y_deg)`.
+pub(super) fn clamped_tab_ear_angles(
+    source: Bounds<Pixels>,
+    rotate_x_deg: f32,
+    rotate_y_deg: f32,
+    headroom: EdgeHeadroom,
+) -> (f32, f32) {
+    let half_width = f32::from(source.size.width) / 2.;
+    let half_height = f32::from(source.size.height) / 2.;
+    let limit_x = max_angle_within_headroom(
+        half_height,
+        headroom.top.min(headroom.bottom),
+        TAB_EAR_PERSPECTIVE,
+    );
+    let limit_y = max_angle_within_headroom(
+        half_width,
+        headroom.left.min(headroom.right),
+        TAB_EAR_PERSPECTIVE,
+    );
+    (
+        rotate_x_deg.clamp(-limit_x, limit_x),
+        rotate_y_deg.clamp(-limit_y, limit_y),
+    )
+}
+
 impl PressVisual {
     pub(super) fn transform(
         self,
@@ -1173,22 +1277,37 @@ impl PressVisual {
     }
 
     /// Tilt a folder tab ear by a fixed angular range regardless of the ear's
-    /// width, scaled by `tilt` so inactive ears can move more gently.
-    pub(super) fn transform_tab_ear(
+    /// width, scaled by `tilt` so inactive ears can move more gently. Clamped
+    /// so projected corners of `source` stay within `headroom` of the
+    /// enclosing surface edge; `None` leaves the angles unclamped.
+    /// stay within `headroom` of the enclosing surface edge.
+    pub(super) fn transform_tab_ear_with_headroom(
         self,
         face: Bounds<Pixels>,
+        source: Bounds<Pixels>,
         depth: f32,
         tilt: f32,
+        headroom: Option<EdgeHeadroom>,
     ) -> gpui::ProjectiveTransform {
         let [x, y] = press_position(face, self.position);
         let tilt = tilt.clamp(0.0, 4.0) * self.amount;
-        let max_tilt_x = 14_f32;
-        let max_tilt_y = 2.4_f32;
+        let (rotate_x, rotate_y) = match headroom {
+            Some(headroom) => clamped_tab_ear_angles(
+                source,
+                (0.5 - y) * TAB_EAR_MAX_TILT_X * tilt,
+                (x - 0.5) * TAB_EAR_MAX_TILT_Y * tilt,
+                headroom,
+            ),
+            None => (
+                (0.5 - y) * TAB_EAR_MAX_TILT_X * tilt,
+                (x - 0.5) * TAB_EAR_MAX_TILT_Y * tilt,
+            ),
+        };
         gpui::ProjectiveTransform {
-            perspective: px(180.),
-            recession: px(depth * 0.35 * self.amount),
-            rotate_x: gpui::Radians(((0.5 - y) * max_tilt_x * tilt).to_radians()),
-            rotate_y: gpui::Radians(((x - 0.5) * max_tilt_y * tilt).to_radians()),
+            perspective: px(TAB_EAR_PERSPECTIVE),
+            recession: px(depth * TAB_EAR_RECESSION_FRACTION * self.amount),
+            rotate_x: gpui::Radians(rotate_x.to_radians()),
+            rotate_y: gpui::Radians(rotate_y.to_radians()),
         }
     }
 
@@ -1868,14 +1987,24 @@ where
             let amount = visual.amount;
             if amount > 0. {
                 let face = projection.face.unwrap_or(bounds);
-                let transform = if projection.tab_ear {
-                    visual.transform_tab_ear(face, projection.depth, projection.tilt)
-                } else {
-                    visual.transform(face, projection.depth, projection.tilt)
-                };
                 let padding = point(projection.padding, projection.padding);
                 let source =
                     Bounds::from_corners(bounds.origin - padding, bounds.bottom_right() + padding);
+                let transform = if projection.tab_ear {
+                    // Headroom from actual source bounds against the
+                    // viewport, so outer tabs cannot project past the
+                    // surface edge. Layout and hit targets are unchanged.
+                    let headroom = EdgeHeadroom::of(source, window.viewport_size());
+                    visual.transform_tab_ear_with_headroom(
+                        face,
+                        source,
+                        projection.depth,
+                        projection.tilt,
+                        Some(headroom),
+                    )
+                } else {
+                    visual.transform(face, projection.depth, projection.tilt)
+                };
                 window.paint_projective_layer(source, face.center(), transform, |window| {
                     self.child.paint(window, cx);
                 });
@@ -3518,8 +3647,9 @@ mod tests {
             origin: Point::default(),
             pressed_at: None,
         };
-        let narrow_t = press_at(narrow).transform_tab_ear(narrow, 4., 1.);
-        let wide_t = press_at(wide).transform_tab_ear(wide, 4., 1.);
+        let narrow_t =
+            press_at(narrow).transform_tab_ear_with_headroom(narrow, narrow, 4., 1., None);
+        let wide_t = press_at(wide).transform_tab_ear_with_headroom(wide, wide, 4., 1., None);
         assert!((narrow_t.rotate_x.0 - wide_t.rotate_x.0).abs() < 1e-6);
         assert!((narrow_t.rotate_y.0 - wide_t.rotate_y.0).abs() < 1e-6);
         assert_eq!(narrow_t.recession, wide_t.recession);
@@ -3530,10 +3660,76 @@ mod tests {
             origin: Point::default(),
             pressed_at: None,
         }
-        .transform_tab_ear(narrow, 4., 1.);
+        .transform_tab_ear_with_headroom(narrow, narrow, 4., 1., None);
         assert_eq!(centred.rotate_x.0, 0.);
         assert_eq!(centred.rotate_y.0, 0.);
         assert!((f32::from(centred.recession) - 4. * 0.35).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_tilt_middle_tab_unclamped() -> Result<()> {
+        let source = Bounds::new(point(px(200.), px(20.)), size(px(120.), px(30.)));
+        let headroom = EdgeHeadroom::of(source, size(px(800.), px(600.)));
+        let (rx, ry) = clamped_tab_ear_angles(source, 7., 1.2, headroom);
+        assert_eq!((rx, ry), (7., 1.2));
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_tilt_leftmost_clamps_left_excursion() -> Result<()> {
+        let source = Bounds::new(point(px(0.), px(20.)), size(px(120.), px(30.)));
+        let headroom = EdgeHeadroom::of(source, size(px(800.), px(600.)));
+        assert_eq!(headroom.left, 0.);
+        let (rx, ry) = clamped_tab_ear_angles(source, 7., 1.2, headroom);
+        assert_eq!(rx, 7.);
+        assert_eq!(ry, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_tilt_rightmost_clamps_right_excursion() -> Result<()> {
+        let source = Bounds::new(point(px(680.), px(20.)), size(px(120.), px(30.)));
+        let headroom = EdgeHeadroom::of(source, size(px(800.), px(600.)));
+        assert_eq!(headroom.right, 0.);
+        let (_, ry) = clamped_tab_ear_angles(source, 7., -1.2, headroom);
+        assert_eq!(ry, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_tilt_zero_headroom_stays_in_bounds() -> Result<()> {
+        let source = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(30.)));
+        let headroom = EdgeHeadroom::default();
+        let (rx, ry) = clamped_tab_ear_angles(source, 7., 1.2, headroom);
+        assert_eq!((rx, ry), (0., 0.));
+        let transform = PressVisual {
+            amount: 1.,
+            position: point(px(118.), px(2.)),
+            origin: Point::default(),
+            pressed_at: None,
+        }
+        .transform_tab_ear_with_headroom(source, source, 4., 1., Some(headroom));
+        assert_eq!(transform.rotate_x.0, 0.);
+        assert_eq!(transform.rotate_y.0, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_controls_tab_ear_tilt_partial_headroom_scales_not_zeroes() -> Result<()> {
+        let source = Bounds::new(point(px(10.), px(20.)), size(px(120.), px(30.)));
+        let headroom = EdgeHeadroom {
+            left: 1.,
+            right: 400.,
+            top: 400.,
+            bottom: 400.,
+        };
+        let (_, ry) = clamped_tab_ear_angles(source, 0., 1.2, headroom);
+        assert!(ry > 0. && ry < 1.2);
+        assert!(
+            projected_edge_excursion(60., ry, TAB_EAR_PERSPECTIVE) <= 1. + 1e-4,
+            "clamped excursion must fit headroom"
+        );
         Ok(())
     }
 
