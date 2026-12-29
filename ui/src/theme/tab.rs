@@ -561,11 +561,7 @@ pub(super) fn tab_item_styled_inner(
         .id(ElementId::from(tab_id))
         .role(Role::Tab)
         .aria_label(label)
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .aria_selected(selected)
         .relative()
         .flex()
         .items_center()
@@ -913,11 +909,7 @@ pub fn tab_folder_styled(
                 .id(ElementId::from(entry_id.clone()))
                 .role(Role::Tab)
                 .aria_label(entry_label)
-                .aria_toggled(if selected {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
+                .aria_selected(selected)
                 .relative()
                 .flex()
                 .items_center()
@@ -1229,11 +1221,7 @@ pub fn tab_folder_styled(
                 ))))
                 .role(Role::Tab)
                 .aria_label(pane.label.clone())
-                .aria_toggled(if pane_selected {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
+                .aria_selected(pane_selected)
                 .relative()
                 .flex()
                 .items_center()
