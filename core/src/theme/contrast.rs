@@ -20,7 +20,7 @@
 //! the wallpaper's own pixels, and [`Backdrop::through`] widens it by what
 //! the compositor's blur does to them.
 
-use crate::theme::color::{Color, MIN_TEXT_CONTRAST, Opacity};
+use crate::theme::color::{Color, MIN_MARK_CONTRAST, MIN_TEXT_CONTRAST, Opacity};
 use crate::theme::tokens::ControlState;
 
 /// The range of colours that can show through a translucent surface.
@@ -253,6 +253,107 @@ impl Surface<'_> {
 }
 
 // endregion: --- Surface
+
+// region:    --- WCAG helpers
+
+/// Relative luminance of `color` per WCAG, in `0.0..=1.0`. Alpha is ignored.
+pub fn relative_luminance(color: Color) -> f32 {
+    color.luminance() as f32
+}
+
+/// WCAG contrast ratio between `a` and `b`, in `1.0..=21.0`. Alpha is ignored.
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    a.contrast_ratio(b) as f32
+}
+
+/// Shift `fg` toward whichever of `fallback_light` or `fallback_dark` first
+/// reaches `min_ratio` against `bg`, returning the smallest such shift.
+/// Returns `fg` unchanged when it already meets `min_ratio`. When neither
+/// endpoint reaches `min_ratio`, returns the endpoint with the higher ratio.
+/// Endpoints are always supplied by the caller from theme tokens; this
+/// function never hardcodes black or white.
+pub fn ensure_contrast(
+    fg: Color,
+    bg: Color,
+    min_ratio: f32,
+    fallback_light: Color,
+    fallback_dark: Color,
+) -> Color {
+    if !min_ratio.is_finite() || min_ratio <= 1.0 || contrast_ratio(fg, bg) >= min_ratio {
+        return fg;
+    }
+    let shift = |endpoint: Color| -> Option<(Color, f32)> {
+        if contrast_ratio(endpoint, bg) < min_ratio {
+            return None;
+        }
+        let mut lo = 0.0;
+        let mut hi = 1.0;
+        for _ in 0..32 {
+            let mid = (lo + hi) / 2.0;
+            if contrast_ratio(fg.mix(endpoint, mid), bg) >= min_ratio {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Some((fg.mix(endpoint, hi), hi))
+    };
+    match (shift(fallback_light), shift(fallback_dark)) {
+        (Some(light), Some(dark)) => {
+            if light.1 <= dark.1 {
+                light.0
+            } else {
+                dark.0
+            }
+        }
+        (Some(light), _) => light.0,
+        (None, Some(dark)) => dark.0,
+        (None, None) => {
+            if contrast_ratio(fallback_light, bg) >= contrast_ratio(fallback_dark, bg) {
+                fallback_light
+            } else {
+                fallback_dark
+            }
+        }
+    }
+}
+
+/// Produce a hover colour visibly distinct from `base` by at least `min_delta`
+/// in contrast ratio against `base`, using only `accent` and `ink` as shift
+/// targets. Prefers the accent shift that keeps `ink` readable (at least
+/// 3:1) on the result, then the ink shift, then the strongest accent shift.
+/// When `min_delta` is non-finite or at most 1, returns a modest accent lift.
+pub fn lift_for_hover(base: Color, accent: Color, ink: Color, min_delta: f32) -> Color {
+    if !min_delta.is_finite() || min_delta <= 1.0 {
+        return base.mix(accent, 0.15);
+    }
+    let steps = (1..=20).map(|i| i as f32 / 20.0);
+    for target in [accent, ink] {
+        for amount in steps.clone() {
+            let candidate = base.mix(target, amount);
+            if contrast_ratio(candidate, base) >= min_delta
+                && contrast_ratio(candidate, ink) >= MIN_MARK_CONTRAST as f32
+            {
+                return candidate;
+            }
+        }
+    }
+    // No shift keeps the ink readable; fall back to the strongest accent
+    // shift that still reaches the delta, or the largest accent shift.
+    let mut best = base.mix(accent, 0.15);
+    let mut best_delta = contrast_ratio(best, base);
+    for amount in steps {
+        let candidate = base.mix(accent, amount);
+        let delta = contrast_ratio(candidate, base);
+        if delta > best_delta {
+            best = candidate;
+            best_delta = delta;
+        }
+    }
+    best
+}
+
+// endregion: --- WCAG helpers
 
 // region:    --- Tests
 
@@ -533,6 +634,127 @@ mod tests {
         let fill = glass.tint.with_opacity(opacity).over(fallback.darkest);
         assert!(Color::from_rgb(0x6E, 0x72, 0x74).contrast_ratio(fill) >= MIN_TEXT_CONTRAST);
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_relative_luminance_and_ratio_bounds() -> Result<()> {
+        assert!((relative_luminance(Color::black()) - 0.0).abs() < 0.001);
+        assert!((relative_luminance(Color::white()) - 1.0).abs() < 0.001);
+        assert!((contrast_ratio(Color::black(), Color::white()) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(Color::white(), Color::white()) - 1.0).abs() < 0.001);
+        assert!(
+            contrast_ratio(Color::black(), Color::white())
+                >= contrast_ratio(Color::from_rgb(0x80, 0x80, 0x80), Color::white())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_ensure_contrast_light_theme_text() -> Result<()> {
+        let bg = Color::from_rgb(0xFA, 0xFA, 0xF9);
+        let fg = Color::from_rgb(0xB0, 0xB0, 0xB0);
+        let fixed = ensure_contrast(
+            fg,
+            bg,
+            MIN_TEXT_CONTRAST as f32,
+            Color::white(),
+            Color::from_rgb(0x2E, 0x34, 0x36),
+        );
+        assert!(contrast_ratio(fixed, bg) >= MIN_TEXT_CONTRAST as f32);
+        assert_eq!(
+            ensure_contrast(
+                Color::black(),
+                bg,
+                MIN_TEXT_CONTRAST as f32,
+                Color::white(),
+                Color::black()
+            ),
+            Color::black()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_ensure_contrast_dark_theme_text() -> Result<()> {
+        let bg = Color::from_rgb(0x2E, 0x34, 0x36);
+        let fg = Color::from_rgb(0x40, 0x48, 0x4C);
+        let fixed = ensure_contrast(
+            fg,
+            bg,
+            MIN_TEXT_CONTRAST as f32,
+            Color::from_rgb(0xFA, 0xFA, 0xF9),
+            Color::black(),
+        );
+        assert!(contrast_ratio(fixed, bg) >= MIN_TEXT_CONTRAST as f32);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_ensure_contrast_black_fallback_and_mark_ratio() -> Result<()> {
+        // Only the dark endpoint can reach 4.5:1 on a light background.
+        let fixed = ensure_contrast(
+            Color::from_rgb(0xDD, 0xDD, 0xDD),
+            Color::from_rgb(0xEE, 0xEE, 0xEE),
+            4.5,
+            Color::from_rgb(0xF0, 0xF0, 0xF0),
+            Color::black(),
+        );
+        assert!(contrast_ratio(fixed, Color::from_rgb(0xEE, 0xEE, 0xEE)) >= 4.5);
+        // 3:1 mark threshold on a dark background.
+        let mark = ensure_contrast(
+            Color::from_rgb(0x30, 0x30, 0x30),
+            Color::from_rgb(0x18, 0x1D, 0x21),
+            MIN_MARK_CONTRAST as f32,
+            Color::from_rgb(0xE6, 0xEC, 0xEF),
+            Color::black(),
+        );
+        assert!(
+            contrast_ratio(mark, Color::from_rgb(0x18, 0x1D, 0x21)) >= MIN_MARK_CONTRAST as f32
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_ensure_contrast_custom_palette_uses_only_supplied_endpoints()
+    -> Result<()> {
+        // Custom endpoints: a pale peach and a deep plum, neither black nor white.
+        let light = Color::from_rgb(0xFF, 0xE8, 0xD6);
+        let dark = Color::from_rgb(0x3A, 0x1F, 0x4D);
+        let bg = Color::from_rgb(0x6B, 0x5A, 0x66);
+        let fixed = ensure_contrast(Color::from_rgb(0x9A, 0x8A, 0x94), bg, 4.5, light, dark);
+        assert!(contrast_ratio(fixed, bg) >= 4.5);
+        assert_ne!(fixed, Color::black());
+        assert_ne!(fixed, Color::white());
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_contrast_lift_for_hover_dark_light_and_custom() -> Result<()> {
+        let accent = Color::from_rgb(0x35, 0x84, 0xE4);
+        // Dark River Slate inactive face.
+        let dark_base = Color::from_rgb(0x18, 0x1D, 0x21);
+        let dark_ink = Color::from_rgb(0x9A, 0xA8, 0xB2);
+        let dark_hover = lift_for_hover(dark_base, accent, dark_ink, 1.3);
+        assert_ne!(dark_hover, dark_base);
+        assert!(contrast_ratio(dark_hover, dark_base) >= 1.3);
+        assert!(contrast_ratio(dark_hover, dark_ink) >= MIN_MARK_CONTRAST as f32);
+        // Light River Slate inactive face.
+        let light_base = Color::from_rgb(0xDC, 0xE3, 0xE7);
+        let light_ink = Color::from_rgb(0x4E, 0x5B, 0x64);
+        let light_hover = lift_for_hover(light_base, accent, light_ink, 1.3);
+        assert_ne!(light_hover, light_base);
+        assert!(contrast_ratio(light_hover, light_base) >= 1.3);
+        assert!(contrast_ratio(light_hover, light_ink) >= MIN_MARK_CONTRAST as f32);
+        // Custom palette: warm base, amber accent, brown ink.
+        let custom_hover = lift_for_hover(
+            Color::from_rgb(0xC9, 0xB8, 0x9A),
+            Color::from_rgb(0xD9, 0x8A, 0x1F),
+            Color::from_rgb(0x4A, 0x33, 0x1A),
+            1.3,
+        );
+        assert_ne!(custom_hover, Color::from_rgb(0xC9, 0xB8, 0x9A));
+        assert!(contrast_ratio(custom_hover, Color::from_rgb(0xC9, 0xB8, 0x9A)) >= 1.3);
         Ok(())
     }
 
