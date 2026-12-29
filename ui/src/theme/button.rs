@@ -204,6 +204,7 @@ pub fn styled(
     clippy::too_many_arguments,
     reason = "id, label, content, tone, state, tokens and callback are explicit UI inputs"
 )]
+#[deprecated(note = "Use button::button or pebble::button_with_style instead.")]
 pub fn droplet(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
@@ -231,6 +232,8 @@ pub fn droplet(
     clippy::too_many_arguments,
     reason = "id, label, icon, tone, state, tokens and callback are explicit UI inputs"
 )]
+#[deprecated(note = "Use button::button or pebble::button_with_style instead.")]
+#[allow(deprecated, reason = "internal delegation to the deprecated wrapper")]
 pub fn droplet_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
@@ -267,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated, reason = "test covers the deprecated wrappers")]
     fn test_button_wrappers_accept_momentary_and_toggle_selection() {
         let tokens = Tokens::default();
         let _ = button(
