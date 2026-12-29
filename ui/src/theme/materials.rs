@@ -764,7 +764,12 @@ pub(crate) fn sea_glass_surface_layer(
     radius: f32,
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
-    sea_glass_surface_layer_with_id(SharedString::from("sea-glass-surface"), fill, radius, tokens)
+    sea_glass_surface_layer_with_id(
+        SharedString::from("sea-glass-surface"),
+        fill,
+        radius,
+        tokens,
+    )
 }
 
 /// Sea-glass surface layer with a caller-supplied scoped global id.

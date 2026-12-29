@@ -1713,50 +1713,43 @@ impl Pressure {
         let material = tokens.sea_glass;
         canvas(
             move |bounds, window, _| {
-                window.with_global_id(
-                    "press-depth".into(),
-                    |id, window| {
-                        window.with_element_state(
-                            id,
-                            |state: Option<Rc<Cell<PressureState>>>, _| {
-                                let state = state.unwrap_or_else(|| {
-                                    Rc::new(Cell::new(PressureState {
-                                        bounds,
-                                        fade: HoverFade {
-                                            from: 0.,
-                                            target: 0.,
-                                            started: Instant::now(),
-                                        },
-                                        spring: PressSpring::new(Instant::now(), reduced),
-                                        position: Point::default(),
-                                        origin: Point::default(),
-                                        pointer: Point::default(),
-                                        contact: None,
-                                        pressed_at: None,
-                                    }))
-                                });
-                                let mut pressed = state.get();
-                                pressed.bounds = bounds;
-                                pressed.spring.reduced = reduced;
-                                let now = Instant::now();
-                                let following =
-                                    !reduced && pressed.follow_contact(now, duration, ease);
-                                let amount = pressed.spring.advance(now);
-                                state.set(pressed);
-                                if let Some(visual) = &visual {
-                                    visual.set(PressVisual {
-                                        amount,
-                                        position: pressed.position,
-                                        origin: pressed.origin,
-                                        pressed_at: pressed.pressed_at,
-                                    });
-                                }
-                                link.replace(Some(state.clone()));
-                                ((state.clone(), amount, following), state)
-                            },
-                        )
-                    },
-                )
+                window.with_global_id("press-depth".into(), |id, window| {
+                    window.with_element_state(id, |state: Option<Rc<Cell<PressureState>>>, _| {
+                        let state = state.unwrap_or_else(|| {
+                            Rc::new(Cell::new(PressureState {
+                                bounds,
+                                fade: HoverFade {
+                                    from: 0.,
+                                    target: 0.,
+                                    started: Instant::now(),
+                                },
+                                spring: PressSpring::new(Instant::now(), reduced),
+                                position: Point::default(),
+                                origin: Point::default(),
+                                pointer: Point::default(),
+                                contact: None,
+                                pressed_at: None,
+                            }))
+                        });
+                        let mut pressed = state.get();
+                        pressed.bounds = bounds;
+                        pressed.spring.reduced = reduced;
+                        let now = Instant::now();
+                        let following = !reduced && pressed.follow_contact(now, duration, ease);
+                        let amount = pressed.spring.advance(now);
+                        state.set(pressed);
+                        if let Some(visual) = &visual {
+                            visual.set(PressVisual {
+                                amount,
+                                position: pressed.position,
+                                origin: pressed.origin,
+                                pressed_at: pressed.pressed_at,
+                            });
+                        }
+                        link.replace(Some(state.clone()));
+                        ((state.clone(), amount, following), state)
+                    })
+                })
             },
             move |bounds, (state, amount, following), window, _| {
                 let press = state.get();

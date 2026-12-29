@@ -157,10 +157,7 @@ pub fn window_shell(
         })
         .when(translucent, |shell| {
             shell.child(materials::sea_glass_surface_layer_with_id(
-                surface_id,
-                fill,
-                radius_f32,
-                tokens,
+                surface_id, fill, radius_f32, tokens,
             ))
         })
         .child(super::compositor::surface_hint(
