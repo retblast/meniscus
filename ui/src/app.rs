@@ -33,6 +33,12 @@ use gpui::{
     Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 
+use std::sync::Arc;
+
+use meniscus_client::materials::{
+    FlushOutcome, MaterialIntent, MaterialIntentState, MaterialsBridge, MaterialsHandle,
+};
+
 use crate::fonts;
 use crate::icons;
 use crate::osd::{OsdNotice, OsdPresenter, PillMotion, PillRenderer};
@@ -166,6 +172,7 @@ pub struct AppContext {
     toasts: ToastPresenter,
     osd: OsdPresenter,
     intents: MaterialsV5Buffer,
+    materials_bridge: MaterialsBridge,
 }
 
 impl AppContext {
@@ -183,6 +190,7 @@ impl AppContext {
             toasts: ToastPresenter::default(),
             osd: OsdPresenter::default(),
             intents: MaterialsV5Buffer::default(),
+            materials_bridge: MaterialsBridge::default(),
             pending_snapshot: None,
         }
     }
@@ -335,7 +343,8 @@ impl AppContext {
     }
 
     /// Queue a toast on the in-window overlay. The host renders it above
-    /// content until [`crate::toast::TOAST_DURATION`] elapses.
+    /// content until its [`crate::toast::ToastData::duration`] elapses, or
+    /// until dismissed when that duration is `None` (persistent).
     pub fn show_toast(&mut self, data: ToastData) {
         let version = self.toasts.revision().wrapping_add(1);
         self.toasts.present(data, version, Instant::now());
@@ -346,11 +355,68 @@ impl AppContext {
         self.osd.publish(notice);
     }
 
+    /// Connect a live `meniscus_material_manager_v1` handle.
+    ///
+    /// Queued intents are flushed through it on the next
+    /// [`Self::flush_intent_commands`] (called every render by [`AppHost`]).
+    /// Until a handle is connected, flushing is a graceful no-op drop.
+    pub fn connect_materials_handle(&mut self, handle: Arc<dyn MaterialsHandle>) {
+        self.materials_bridge = MaterialsBridge::connect(handle);
+    }
+
+    /// Disconnect the live materials handle, if any.
+    pub fn disconnect_materials_handle(&mut self) {
+        self.materials_bridge.disconnect();
+    }
+
+    /// Whether a live materials handle is connected.
+    pub fn materials_connected(&self) -> bool {
+        self.materials_bridge.is_connected()
+    }
+
+    /// Drain queued intent commands and flush `SetIntent` updates through
+    /// the connected materials handle.
+    ///
+    /// When disconnected (headless, or the compositor lacks the protocol)
+    /// the queue is drained and every intent is counted as dropped in the
+    /// returned [`FlushOutcome`]; this never panics. Non-intent commands
+    /// (profiles, regions) have no client send path yet and are drained
+    /// and counted as dropped as well.
+    pub fn flush_intent_commands(&mut self) -> FlushOutcome {
+        let mut outcome = FlushOutcome::default();
+        let mut intents = Vec::new();
+        for command in self.take_intent_commands() {
+            match command {
+                MaterialsV5Command::SetIntent(update) => intents.push(MaterialIntent {
+                    region_id: update.region_id,
+                    state: match update.state {
+                        IntentState::Idle => MaterialIntentState::Idle,
+                        IntentState::Hover => MaterialIntentState::Hover,
+                        IntentState::HoverLeave => MaterialIntentState::HoverLeave,
+                        IntentState::Press => MaterialIntentState::Press,
+                        IntentState::Release => MaterialIntentState::Release,
+                        IntentState::Activate => MaterialIntentState::Activate,
+                    },
+                    timestamp_ms: update.timestamp_ms,
+                    anchor_x: update.anchor_x,
+                    anchor_y: update.anchor_y,
+                }),
+                _ => outcome.dropped += 1,
+            }
+        }
+        let flushed = self.materials_bridge.flush(&intents);
+        outcome.sent += flushed.sent;
+        outcome.dropped += flushed.dropped;
+        outcome.failed += flushed.failed;
+        outcome
+    }
+
     /// Record a Materials v5 surface intent in the in-process queue.
     ///
-    /// No compositor bridge is wired yet, so this records the update only;
-    /// drain it with [`Self::take_intent_commands`]. See
-    /// `docs/design/meniscus-app.md` for the planned host slot.
+    /// The update is flushed by [`Self::flush_intent_commands`] (called
+    /// every render by [`AppHost`]); when no materials handle is
+    /// connected the flush drops it gracefully. Drain manually with
+    /// [`Self::take_intent_commands`] only for tests or custom hosts.
     pub fn set_surface_intent(&mut self, region_id: u32, state: IntentState) {
         let timestamp_ms = u32::try_from(
             std::time::SystemTime::now()
@@ -534,6 +600,9 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                 .on_resize_settled(settled, &mut self.ctx, window, cx);
         }
         let content = self.app.render_content(&mut self.ctx, window, cx);
+        // Flush any intents queued during render; disconnected is a
+        // graceful no-op drop, so the outcome needs no handling here.
+        let _ = self.ctx.flush_intent_commands();
         let focus = self.ctx.focus_handle().clone();
         let now = Instant::now();
         self.ctx.toasts.expire(now);
@@ -813,6 +882,7 @@ impl<T> Default for ExitSlot<T> {
 mod tests {
     use super::*;
     use gpui::{Point, px};
+    use meniscus_client::materials::MaterialsError;
 
     #[test]
     fn test_app_config_defaults_and_builders() {
@@ -1109,6 +1179,91 @@ mod tests {
             ctx.clear_overlays();
             assert!(ctx.current_toast().is_none());
             assert!(ctx.current_osd().is_none());
+        });
+    }
+
+    struct RecordingMaterialsHandle {
+        received: std::sync::Mutex<Vec<MaterialIntent>>,
+    }
+
+    impl RecordingMaterialsHandle {
+        fn new() -> Self {
+            Self {
+                received: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl MaterialsHandle for RecordingMaterialsHandle {
+        fn set_intent(&self, intent: &MaterialIntent) -> Result<(), MaterialsError> {
+            self.received
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(intent.clone());
+            Ok(())
+        }
+    }
+
+    #[gpui::test]
+    fn test_app_context_flush_intent_commands_connected(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            let handle = Arc::new(RecordingMaterialsHandle::new());
+            ctx.connect_materials_handle(handle.clone());
+            assert!(ctx.materials_connected());
+            ctx.set_surface_intent(7, IntentState::Hover);
+            ctx.set_surface_intent(7, IntentState::Press);
+            let outcome = ctx.flush_intent_commands();
+            assert!(outcome.is_complete());
+            assert_eq!(outcome.sent, 2);
+            let received = handle
+                .received
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            assert_eq!(received.len(), 2);
+            assert_eq!(received[0].region_id, 7);
+            assert_eq!(received[0].state, MaterialIntentState::Hover);
+            assert_eq!(received[1].state, MaterialIntentState::Press);
+            // Queue is drained: a second flush sends nothing.
+            assert_eq!(ctx.flush_intent_commands(), FlushOutcome::default());
+        });
+    }
+
+    #[gpui::test]
+    fn test_app_context_flush_intent_commands_disconnected_drops_gracefully(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            assert!(!ctx.materials_connected());
+            ctx.set_surface_intent(9, IntentState::Activate);
+            let outcome = ctx.flush_intent_commands();
+            assert_eq!(
+                outcome,
+                FlushOutcome {
+                    sent: 0,
+                    dropped: 1,
+                    failed: 0
+                }
+            );
+            // Empty queue flush is a no-op.
+            assert_eq!(ctx.flush_intent_commands(), FlushOutcome::default());
+        });
+    }
+
+    #[gpui::test]
+    fn test_app_context_flush_after_disconnect_drops(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            ctx.connect_materials_handle(Arc::new(RecordingMaterialsHandle::new()));
+            ctx.disconnect_materials_handle();
+            assert!(!ctx.materials_connected());
+            ctx.set_surface_intent(3, IntentState::Idle);
+            assert_eq!(ctx.flush_intent_commands().dropped, 1);
         });
     }
 

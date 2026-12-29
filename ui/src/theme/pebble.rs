@@ -6,7 +6,10 @@ use super::controls::{
     projected_content, toggled,
 };
 use super::materials::{blend_toward, paint_soft_light, to_rgba};
-use super::optics::{sea_glass_edge, sea_glass_fill, soft_light_alpha, soft_light_reach};
+use super::optics::{
+    cursor_light_proximity, reveal_soft_edge_shadows, sea_glass_edge, sea_glass_fill,
+    soft_edge_reveal, soft_edge_reveal_for_light, soft_light_alpha, soft_light_reach,
+};
 use super::{Color, ControlState, SeaGlassMaterial, Tokens};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Corners, Div, ElementId,
@@ -231,55 +234,13 @@ pub(super) fn soft_edge_shadows(
     ]
 }
 
-/// Proximity of a cursor light to the nearest edge of a `width` by `height`
-/// face, using the same reach as the soft-light glow pass.
-///
-/// `light` is normalized to the face bounds. Returns 0 when the light is at
-/// least one reach away from every edge and 1 on an edge. The falloff is a
-/// smoothstep, so reveal grows continuously as the light approaches.
-pub(super) fn cursor_light_proximity(
-    light: [f32; 2],
-    width: f32,
-    height: f32,
-    reach: [f32; 2],
-) -> f32 {
-    if width <= 0. || height <= 0. || reach[0] <= 0. || reach[1] <= 0. {
-        return 0.;
-    }
-    let dx = light[0].clamp(0., 1.).min(1. - light[0].clamp(0., 1.)) * width;
-    let dy = light[1].clamp(0., 1.).min(1. - light[1].clamp(0., 1.)) * height;
-    let falloff = (dx / reach[0]).max(dy / reach[1]).clamp(0., 1.);
-    let t = 1. - falloff;
-    t * t * (3. - 2. * t)
-}
-
-/// Soft-edge reveal driven by cursor-light proximity.
-///
-/// The edge fades in only where the cursor light reaches, scaled by the
-/// layer's own fade/press amount so the reveal never exceeds the glow.
-/// Solid and high-contrast fallbacks paint their own fill or outline and
-/// never use the translucent edge. Reduced motion snaps to the layer
-/// amount instead of smoothing through the falloff.
-pub(super) fn soft_edge_reveal(
-    proximity: f32,
-    amount: f32,
-    reduced_motion: bool,
-    solid_fallback: bool,
-    high_contrast: bool,
-) -> f32 {
-    if solid_fallback || high_contrast {
-        return 0.;
-    }
-    let amount = amount.clamp(0., 1.);
-    if reduced_motion {
-        return amount;
-    }
-    amount * proximity.clamp(0., 1.)
-}
-
 /// Paint the shared pebble fill texture: a sea-glass gradient fill, soft inset
 /// edge shadows and the soft top-left highlight. Callers draw their own drop
 /// shadow first when the surface needs one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounds, fill, light, material and fallback flags are explicit paint inputs"
+)]
 pub(crate) fn paint_fill_texture(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -288,6 +249,8 @@ pub(crate) fn paint_fill_texture(
     light: [f32; 2],
     material: &SeaGlassMaterial,
     solid_fallback: bool,
+    reduced_motion: bool,
+    high_contrast: bool,
 ) {
     super::materials::paint_sea_glass_texture(
         window,
@@ -297,12 +260,18 @@ pub(crate) fn paint_fill_texture(
         light,
         material,
         solid_fallback,
+        reduced_motion,
+        high_contrast,
     );
 }
 
 /// Paint a bright sea-glass bead for a knob or thumb. Keeps a high-opacity
 /// body so the track cannot bleed through, then adds the shared soft inset
 /// edge absorption and specular sheen.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounds, fill, light, material and fallback flags are explicit paint inputs"
+)]
 pub(crate) fn paint_bead_texture(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -311,9 +280,11 @@ pub(crate) fn paint_bead_texture(
     light: [f32; 2],
     material: &SeaGlassMaterial,
     solid_fallback: bool,
+    reduced_motion: bool,
+    high_contrast: bool,
 ) {
     let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
-    if solid_fallback {
+    if solid_fallback || high_contrast {
         window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
         return;
     }
@@ -345,10 +316,20 @@ pub(crate) fn paint_bead_texture(
         a: material.edge_absorption.clamp(0., 1.),
         ..body
     };
+    let reveal = soft_edge_reveal_for_light(
+        light,
+        material,
+        w,
+        h,
+        1.,
+        reduced_motion,
+        solid_fallback,
+        high_contrast,
+    );
     window.paint_inset_shadows(
         bounds,
         Corners::all(corner),
-        &soft_edge_shadows(edge_base, material, geometry),
+        &reveal_soft_edge_shadows(soft_edge_shadows(edge_base, material, geometry), reveal),
     );
     let highlight = soft_light_alpha(material);
     if highlight > 0. {
@@ -774,6 +755,8 @@ pub(crate) fn face_layer(
                     [0.30, 0.10],
                     &material,
                     solid_fallback,
+                    prefs.reduced_motion,
+                    prefs.high_contrast,
                 );
             }
             if prefs.high_contrast {
@@ -928,51 +911,6 @@ mod tests {
         assert!(thick[0].blur_radius > light[0].blur_radius);
         assert!(thick[1].spread_radius > light[1].spread_radius);
         Ok(())
-    }
-
-    #[test]
-    fn test_pebble_soft_edge_reveal_follows_cursor_light_proximity()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let tokens = Tokens::default();
-        let reach = soft_light_reach(&tokens.sea_glass, 100., 40.);
-        // Light at the centre is beyond a short reach from every edge: no reveal.
-        let centre = cursor_light_proximity([0.5, 0.5], 100., 40., [10., 10.]);
-        assert_eq!(centre, 0.);
-        assert_eq!(soft_edge_reveal(centre, 1., false, false, false), 0.);
-        // Light on an edge is full proximity and full reveal at full fade.
-        let edge = cursor_light_proximity([0., 0.], 100., 40., reach);
-        assert_eq!(edge, 1.);
-        assert_eq!(soft_edge_reveal(edge, 1., false, false, false), 1.);
-        // Reveal grows monotonically as the light moves toward the edge.
-        let mut previous = 0.;
-        for step in 1..=10 {
-            let at = 0.5 - 0.05 * step as f32;
-            let proximity = cursor_light_proximity([at, at], 100., 40., reach);
-            let reveal = soft_edge_reveal(proximity, 1., false, false, false);
-            assert!(
-                proximity > previous,
-                "proximity should increase toward the edge"
-            );
-            assert!(reveal >= previous);
-            previous = proximity;
-        }
-        // Partial fade caps the reveal, and zero fade reveals nothing.
-        assert_eq!(soft_edge_reveal(1., 0., false, false, false), 0.);
-        assert_eq!(soft_edge_reveal(1., 0.5, false, false, false), 0.5);
-        Ok(())
-    }
-
-    #[test]
-    fn test_pebble_soft_edge_reveal_respects_fallbacks() {
-        // Solid and high-contrast fallbacks paint their own fill or outline.
-        assert_eq!(soft_edge_reveal(1., 1., false, true, false), 0.);
-        assert_eq!(soft_edge_reveal(1., 1., false, false, true), 0.);
-        // Reduced motion snaps to the layer amount without the falloff.
-        assert_eq!(soft_edge_reveal(0., 1., true, false, false), 1.);
-        assert_eq!(soft_edge_reveal(0.25, 0.5, true, false, false), 0.5);
-        // Degenerate geometry or reach yields no proximity.
-        assert_eq!(cursor_light_proximity([0., 0.], 0., 40., [10., 10.]), 0.);
-        assert_eq!(cursor_light_proximity([0., 0.], 100., 40., [0., 10.]), 0.);
     }
 
     #[test]

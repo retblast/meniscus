@@ -27,7 +27,8 @@ use gpui::{
 use crate::theme::depth::{self, Card};
 use crate::theme::meniscus::{Rim, Shadow};
 use crate::theme::optics::{
-    sea_glass_edge, sea_glass_fill, sea_glass_rim_band, sea_glass_veil_for, soft_light_alpha,
+    normalize_cursor_light, reveal_soft_edge_shadows, sea_glass_edge, sea_glass_fill,
+    sea_glass_rim_band, sea_glass_veil_for, soft_edge_reveal_for_light, soft_light_alpha,
     soft_light_reach,
 };
 use crate::theme::tokens::{SelectionToken, Shape};
@@ -613,6 +614,10 @@ pub(crate) const SEA_GLASS_REST_LIGHT: [f32; 2] = [0.30, 0.10];
 ///
 /// Callers draw their own drop shadow first when the surface needs one. Solid
 /// fallbacks keep the flattened fill without absorption or highlight.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounds, fill, light, material and fallback flags are explicit paint inputs"
+)]
 pub(crate) fn paint_sea_glass_texture(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -621,6 +626,8 @@ pub(crate) fn paint_sea_glass_texture(
     light: [f32; 2],
     material: &SeaGlassMaterial,
     solid_fallback: bool,
+    reduced_motion: bool,
+    high_contrast: bool,
 ) {
     let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
     let (top, bottom) = if solid_fallback {
@@ -646,10 +653,23 @@ pub(crate) fn paint_sea_glass_texture(
         return;
     }
     let geometry = w.min(h);
+    let reveal = soft_edge_reveal_for_light(
+        light,
+        material,
+        w,
+        h,
+        1.,
+        reduced_motion,
+        solid_fallback,
+        high_contrast,
+    );
     window.paint_inset_shadows(
         bounds,
         Corners::all(corner),
-        &super::pebble::soft_edge_shadows(top, material, geometry),
+        &reveal_soft_edge_shadows(
+            super::pebble::soft_edge_shadows(top, material, geometry),
+            reveal,
+        ),
     );
     let veil = sea_glass_veil_for(fill, material);
     if veil > 0. {
@@ -682,21 +702,30 @@ pub(crate) fn paint_sea_glass_texture(
 }
 
 /// Paint a rounded sea-glass interior with the shared surface texture.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounds, fill, light, material and fallback flags are explicit paint inputs"
+)]
 fn paint_sea_glass_rounded(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     radius: f32,
     fill: Rgba,
+    light: [f32; 2],
     material: &SeaGlassMaterial,
+    reduced_motion: bool,
+    high_contrast: bool,
 ) {
     paint_sea_glass_texture(
         window,
         bounds,
         radius,
         fill,
-        SEA_GLASS_REST_LIGHT,
+        light,
         material,
         false,
+        reduced_motion,
+        high_contrast,
     );
 }
 
@@ -709,16 +738,65 @@ pub(crate) fn sea_glass_surface_layer(
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
     let material = tokens.sea_glass;
-    let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
+    let prefs = tokens.preferences();
+    let translucent = !tokens.uses_solid_fallbacks() && !prefs.high_contrast;
+    let reduced_motion = prefs.reduced_motion;
+    let high_contrast = prefs.high_contrast;
+    let follow = tokens.motion.durations.micro;
+    let settle = tokens.motion.durations.hero;
     canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |_, window, _| {
+            window.with_global_id("sea-glass-surface".into(), |id, window| {
+                window.with_element_state(id, |state: Option<SurfaceLight>, _| {
+                    let state = state.unwrap_or_default();
+                    if reduced_motion || !translucent {
+                        state.motion.set(None);
+                    }
+                    (state.clone(), state)
+                })
+            })
+        },
+        move |bounds, light, window, _| {
             if !translucent {
                 let corner = px(radius).min(bounds.size.width.min(bounds.size.height) / 2.);
                 window.paint_quad(gpui::fill(bounds, fill).corner_radii(corner));
                 return;
             }
-            paint_sea_glass_rounded(window, bounds, radius, fill, &material);
+            if !reduced_motion {
+                let tracking = light.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
+                    if phase != gpui::DispatchPhase::Capture {
+                        return;
+                    }
+                    let target = normalize_cursor_light(
+                        [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+                        [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+                        Some([f32::from(event.position.x), f32::from(event.position.y)]),
+                        SEA_GLASS_REST_LIGHT,
+                    );
+                    let duration = if target == SEA_GLASS_REST_LIGHT {
+                        settle
+                    } else {
+                        follow
+                    };
+                    tracking.aim_from(SEA_GLASS_REST_LIGHT, target, duration, window);
+                });
+            }
+            let current_light = if reduced_motion {
+                SEA_GLASS_REST_LIGHT
+            } else {
+                light.position_from(SEA_GLASS_REST_LIGHT, window)
+            };
+            paint_sea_glass_rounded(
+                window,
+                bounds,
+                radius,
+                fill,
+                current_light,
+                &material,
+                reduced_motion,
+                high_contrast,
+            );
         },
     )
     .absolute()
@@ -1542,7 +1620,19 @@ pub fn rimmed(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
                     if let Some(material) = material {
-                        paint_sea_glass_rounded(window, bounds, radius, fill, &material);
+                        // `rimmed` takes no tokens, so preference fallbacks are
+                        // decided by its callers; the rest light is the only
+                        // light this surface ever paints.
+                        paint_sea_glass_rounded(
+                            window,
+                            bounds,
+                            radius,
+                            fill,
+                            SEA_GLASS_REST_LIGHT,
+                            &material,
+                            false,
+                            false,
+                        );
                     } else {
                         let card = Card {
                             left: 0.,
