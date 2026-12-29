@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Check Meniscus library invariants in ui/src.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+src_dir="$root/ui/src"
+if [[ ! -d $src_dir ]]; then
+    echo "ERROR: missing $src_dir." >&2
+    exit 1
+fi
+
+findings=0
+report() {
+    local label=$1 hint=$2 matches=$3
+    [[ -n $matches ]] || return 0
+    echo "[$label] $hint"
+    printf '%s\n' "$matches"
+    echo
+    findings=$((findings + $(printf '%s\n' "$matches" | wc -l)))
+}
+
+# 1. Per-render atomic ID counters: next_scoped_id / fetch_add near ElementId.
+counter_matches=$(grep -rnE --include='*.rs' -- 'next_scoped_id|fetch_add' "$src_dir" || true)
+if [[ -n $counter_matches ]]; then
+    # Only flag when the file also mentions ElementId (scoped-id counters).
+    filtered=""
+    while IFS=: read -r file _; do
+        if grep -q 'ElementId' "$file"; then
+            filtered+="$(grep -nE 'next_scoped_id|fetch_add' "$file" | sed "s|^|$file:|")
+"
+        fi
+    done < <(printf '%s\n' "$counter_matches" | cut -d: -f1 | sort -u)
+    # Fall back to flagging any such counter if ElementId grep missed context.
+    [[ -n $filtered ]] || filtered="$counter_matches"
+    report "atomic-id-counter" "Element IDs must be stable across renders; do not use next_scoped_id / fetch_add atomic counters in ElementId paths." "$filtered"
+fi
+
+# 2. Unguarded window.refresh() in DispatchPhase::Capture MouseMove handlers
+#    (no bounds or deadband/threshold check in the preceding handler window).
+refresh_matches=""
+for file in $(find "$src_dir" -name '*.rs' -type f); do
+    while IFS= read -r line; do
+        refresh_matches+="$file:$line
+"
+    done < <(awk '
+        /MouseMoveEvent/ { move_handler = 1; capture = 0; move_line = NR }
+        move_handler && /DispatchPhase::Capture/ { capture = 1 }
+        /window\.refresh\(\)/ {
+            if (move_handler && capture && NR - move_line <= 15) {
+                ctx = ""
+                for (i = NR - 15; i <= NR; i++) ctx = ctx " " lines[i]
+                if (ctx !~ /bounds|deadband|threshold|delta/) print NR": "$0
+            }
+            move_handler = 0; capture = 0
+        }
+        { lines[NR] = $0 }
+    ' "$file" || true)
+done
+report "unguarded-refresh-on-mouse-move" "Guard Capture-phase MouseMove window.refresh() with a bounds or deadband/threshold check." "$(printf '%s' "$refresh_matches" | grep -v '^$' || true)"
+
+# 3. icons::sized_icon must keep .flex_shrink_0() so icons do not compress.
+icons_file="$src_dir/icons.rs"
+if [[ -f $icons_file ]]; then
+    body=$(awk '/^pub fn sized_icon\(/,/^}/' "$icons_file" || true)
+    if [[ -z $body || $body != *'.flex_shrink_0('* ]]; then
+        report "sized-icon-flex-shrink" "icons::sized_icon must chain .flex_shrink_0() on the Svg." "$icons_file: sized_icon missing .flex_shrink_0()"
+    fi
+else
+    report "sized-icon-flex-shrink" "Missing icons::sized_icon." "missing $icons_file"
+fi
+
+if ((findings == 0)); then
+    echo "Library invariants OK for $src_dir (0 findings)."
+    exit 0
+fi
+echo "Found $findings library invariant violation(s)."
+exit 1

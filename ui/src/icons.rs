@@ -6684,7 +6684,7 @@ impl IconName {
 /// Render `name` at `size` px in `ink`.
 pub fn sized_icon(name: IconName, size: f32, ink: impl Into<Rgba>) -> Svg {
     let ink: Rgba = ink.into();
-    svg().path(name.path()).size(gpui::px(size)).text_color(ink)
+    svg().path(name.path()).size(gpui::px(size)).text_color(ink).flex_shrink_0()
 }
 
 /// Render `name` at the standard 15 px chrome size.

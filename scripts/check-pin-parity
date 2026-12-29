@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Verify consumer Cargo.lock gpui/wgpu pins match meniscus/Cargo.lock.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repos=()
+
+usage() {
+    cat <<'EOF'
+Usage: check-pin-parity [--repos <dir1> <dir2>...]
+
+Parses gpui and wgpu git rev hashes from meniscus/Cargo.lock and verifies
+each consumer Cargo.lock matches them. With no --repos, uses sibling dirs
+(rterm, rshell, rweb, rcode) that exist and contain a Cargo.lock.
+EOF
+}
+
+while (($# > 0)); do
+    case $1 in
+        --repos)
+            shift
+            while (($# > 0)) && [[ $1 != --* ]]; do
+                repos+=("$1")
+                shift
+            done
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if ((${#repos[@]} == 0)); then
+    for name in rterm rshell rweb rcode; do
+        candidate="$(dirname "$root")/$name"
+        [[ -f $candidate/Cargo.lock ]] && repos+=("$candidate")
+    done
+fi
+if ((${#repos[@]} == 0)); then
+    echo "No consumer repos found (use --repos <dir>...)."
+    exit 2
+fi
+
+# Extract the git rev for package $1 from lockfile $2.
+lock_hash() {
+    local pkg=$1 lock=$2
+    awk -v pkg="$pkg" '
+        /^\[\[package\]\]/ { in_pkg = 0 }
+        $0 == "name = \"" pkg "\"" { in_pkg = 1 }
+        in_pkg && /^source = / {
+            if (match($0, /#[0-9a-f]+/)) { print substr($0, RSTART + 1, RLENGTH - 1); exit }
+        }
+    ' "$lock"
+}
+
+expected_gpui=$(lock_hash gpui "$root/Cargo.lock")
+expected_wgpu=$(lock_hash wgpu "$root/Cargo.lock")
+if [[ -z $expected_gpui || -z $expected_wgpu ]]; then
+    echo "ERROR: could not parse gpui/wgpu hashes from $root/Cargo.lock." >&2
+    exit 1
+fi
+echo "Expected gpui: $expected_gpui"
+echo "Expected wgpu: $expected_wgpu"
+
+failures=0
+for repo in "${repos[@]}"; do
+    lock="$repo/Cargo.lock"
+    if [[ ! -f $lock ]]; then
+        echo "[$repo] missing Cargo.lock" >&2
+        failures=$((failures + 1))
+        continue
+    fi
+    for pkg in gpui wgpu; do
+        expected=$expected_gpui
+        [[ $pkg == wgpu ]] && expected=$expected_wgpu
+        actual=$(lock_hash "$pkg" "$lock")
+        if [[ -z $actual ]]; then
+            echo "[$repo] $pkg not found in Cargo.lock (expected $expected)"
+            failures=$((failures + 1))
+        elif [[ $actual != "$expected" ]]; then
+            echo "[$repo] $pkg pin mismatch: got $actual, expected $expected"
+            failures=$((failures + 1))
+        else
+            echo "[$repo] $pkg OK ($actual)"
+        fi
+    done
+done
+
+if ((failures > 0)); then
+    echo "Pin parity FAILED ($failures mismatch(es))."
+    exit 1
+fi
+echo "Pin parity OK for ${#repos[@]} repo(s)."
