@@ -216,6 +216,22 @@ controls::field("omnibox".into(), focused, &tokens)
     .child(trailing_icon_button)
 ```
 
+Inline actions render inside the field height, around the text area:
+
+```rust
+Input::new(&state)
+    .prefix(leading_icon)              // single static leading element (legacy)
+    .leading_action(leading_button)    // appends; repeatable
+    .leading_actions([a, b])           // replaces all leading actions
+    .trailing_action(trailing_button)  // appends; repeatable
+    .trailing_actions([a, b])          // replaces all trailing actions
+    .suffix(trailing_icon)             // single static trailing element
+```
+
+Order is prefix, leading actions, text, trailing actions, suffix. `Input`
+has a 28px minimum height even without `.h_full()` on a flex wrapper, and
+pointer press stops propagation so enclosing handlers do not steal focus.
+
 Current `InputState` limitations are tracked in `retblast/meniscus` issue `#22` (caret movement, selection, `Ctrl+C`/`Ctrl+X`, submit/cancel callbacks, IME).
 
 ### 5.4 List rows, menus, and palettes (`meniscus_ui::row`)
