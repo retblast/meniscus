@@ -6,6 +6,8 @@ from `main` before loading a note. Load only the notes the task needs.
 | File | Read when |
 | --- | --- |
 | [consumer-ui.md](consumer-ui.md) | Building or refactoring UI in any R-suite consumer app (`rweb`, `rterm`, `rshell`, `rcode`). Contains exact signatures, recipes, banned shortcuts, and field-name traps. |
+| [meniscus-internals.md](meniscus-internals.md) | Changing Meniscus controls or porting a consumer: Pebble/Widget/Well, Row, Toast, projective controls, buttons, panel emerge, TabStyle, blur/opaque fallback, compositor regions, optical stacking. |
+| [compositor-contract.md](compositor-contract.md) | Touching the gpui/wgpu/rcomp boundary: monotonic `Scene::revision`, buffer offset-0 clobber, `CompositorLayerElement` origin, `panel_commit` focus sync, clips before alpha blending, `last_panel_bounds` pruning. |
 
 ## Shared references
 

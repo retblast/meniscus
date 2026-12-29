@@ -15,6 +15,10 @@ primitives:
 - flat frost fills (.bg(frost_bg) / .bg(frost)) instead of panel::frost_panel
 - deprecated tab helpers (tab_item / tab_panel)
 - raw bundled icon SVG paths ("icons/...") instead of icons::IconName
+- hardcoded rgb(0x...)/rgba(0x...) chrome in src/ui or src/app
+- raw Unicode UI glyphs and include_bytes!(...svg) icons
+- projective_press wrapping toggle::row; bare Input::new( without .with_tokens(
+- unnamed std::thread::spawn( and .unwrap()/.expect( outside #[cfg(test)]
 
 Lines carrying a `meniscus-allow:` comment are skipped.
 EOF
@@ -49,19 +53,39 @@ if [[ ! -d $src_dir ]]; then
     exit 1
 fi
 
+find_rs() {
+    # All .rs under $src_dir, or only $1 if that subdir exists.
+    if [[ -n ${1:-} && -d "$src_dir/$1" ]]; then
+        find "$src_dir/$1" -name '*.rs' -type f
+    else
+        find "$src_dir" -name '*.rs' -type f
+    fi
+}
+
 findings=0
 
+report() {
+    local label=$1 hint=$2 matches=$3
+    [[ -n $matches ]] || return 0
+    echo "[$label] $hint"
+    printf '%s\n' "$matches"
+    echo
+    findings=$((findings + $(printf '%s\n' "$matches" | wc -l)))
+}
+
+# grep over a file list, dropping meniscus-allow: lines. Empty on no match.
+grep_rs() {
+    local pattern=$1; shift
+    local files=("$@")
+    ((${#files[@]} > 0)) || return 0
+    grep -nHE -- "$pattern" "${files[@]}" 2>/dev/null | grep -v 'meniscus-allow:' || true
+}
+
 check_pattern() {
-    local label=$1 hint=$2 pattern=$3
-    local matches
-    matches=$(grep -rnE --include='*.rs' -- "$pattern" "$src_dir" \
-        | grep -v 'meniscus-allow:' || true)
-    if [[ -n $matches ]]; then
-        echo "[$label] $hint"
-        printf '%s\n' "$matches"
-        echo
-        findings=$((findings + $(printf '%s\n' "$matches" | wc -l)))
-    fi
+    local label=$1 hint=$2 pattern=$3 subdir=${4:-}
+    local files=()
+    mapfile -t files < <(find_rs "$subdir")
+    report "$label" "$hint" "$(grep_rs "$pattern" "${files[@]}")"
 }
 
 check_pattern \
@@ -88,6 +112,78 @@ check_pattern \
     "configure-window-no-split" \
     "Pass overlay_split: true for glass windows and wrap the root in panel::window_shell (annotate strictly opaque windows with meniscus-allow:)." \
     'configure_window\([^)]*,\s*false\)'
+
+# Hardcoded chrome colors: scan src/ui and src/app when present, else all src.
+if [[ -d "$src_dir/ui" || -d "$src_dir/app" ]]; then
+    chrome_matches=""
+    for sub in ui app; do
+        [[ -d "$src_dir/$sub" ]] || continue
+        files=()
+        mapfile -t files < <(find_rs "$sub")
+        chrome_matches+="$(grep_rs 'rgba?\(0x[0-9a-fA-F]+' "${files[@]}")
+"
+    done
+    report "hardcoded-chrome-color" "Use Tokens colors instead of hardcoded rgb(0x...)/rgba(0x...) in src/ui or src/app." "$(printf '%s' "$chrome_matches" | grep -v '^$' || true)"
+else
+    check_pattern \
+        "hardcoded-chrome-color" \
+        "Use Tokens colors instead of hardcoded rgb(0x...)/rgba(0x...) chrome colors." \
+        'rgba?\(0x[0-9a-fA-F]+'
+fi
+
+check_pattern \
+    "raw-unicode-glyph" \
+    "Use meniscus_ui::icons::IconName instead of raw Unicode UI glyphs." \
+    '[◧⌕▷▥≡▸▾]'
+
+check_pattern \
+    "embedded-svg-icon" \
+    "Use meniscus_ui::icons::IconName / sized_icon instead of include_bytes!(...svg)." \
+    'include_bytes!\([^)]*\.svg'
+
+check_pattern \
+    "unnamed-thread-spawn" \
+    "Use std::thread::Builder::new().name(...) instead of bare std::thread::spawn(." \
+    'std::thread::spawn\('
+
+# projective_press wrapping toggle::row (within the next 5 lines).
+pp_matches=""
+for file in $(find_rs); do
+    while IFS=: read -r lineno _; do
+        if sed -n "$((lineno + 1)),$((lineno + 5))p" "$file" | grep -q 'toggle::row'; then
+            pp_matches+="$file:$lineno: projective_press wrapping toggle::row
+"
+        fi
+    done < <(grep -n 'projective_press' "$file" | grep -v 'meniscus-allow:' || true)
+done
+report "projective-press-toggle-row" "Do not wrap toggle::row in projective_press; toggle::row already uses the pebble::attach_face pipeline." "$(printf '%s' "$pp_matches" | grep -v '^$' || true)"
+
+# Bare Input::new( lines without .with_tokens( on the line or next 4 lines.
+input_matches=""
+for file in $(find_rs); do
+    while IFS=: read -r lineno _; do
+        window="$(sed -n "${lineno},$((lineno + 4))p" "$file")"
+        if ! printf '%s' "$window" | grep -q '\.with_tokens('; then
+            input_matches+="$file:$lineno: Input::new without .with_tokens(&tokens)
+"
+        fi
+    done < <(grep -n 'Input::new(' "$file" | grep -v 'meniscus-allow:' || true)
+done
+report "input-without-tokens" "Use Input::new(...).with_tokens(&tokens).w_full() inside a flex-height controls::field." "$(printf '%s' "$input_matches" | grep -v '^$' || true)"
+
+# .unwrap()/.expect( outside #[cfg(test)] (test code usually follows the marker).
+unwrap_matches=""
+for file in $(find_rs); do
+    while IFS= read -r line; do
+        unwrap_matches+="$file:$line
+"
+    done < <(awk '
+        /#\[cfg\(test\)\]/ { in_test = 1 }
+        !in_test && /meniscus-allow:/ { next }
+        !in_test && /\.(unwrap|expect)\s*\(/ { print NR": "$0 }
+    ' "$file" || true)
+done
+report "unwrap-expect-outside-tests" "Use ?, let ... else, or unwrap_or_else outside #[cfg(test)] (annotate unavoidable cases with meniscus-allow:)." "$(printf '%s' "$unwrap_matches" | grep -v '^$' || true)"
 
 if ((findings == 0)); then
     echo "Consumer UI check OK for $repo (0 findings)."

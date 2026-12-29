@@ -8,6 +8,19 @@ Read `AGENTS.md` for invariants and contracts. Read this file before writing
 any GPUI UI code in a consumer repository so you call the real Meniscus
 components on the first pass instead of hand-rolling raw `div()`s.
 
+## Golden Path Checklist
+
+- [ ] Boot via `MeniscusApp` / `run_app::<A>()`; do not build a raw GPUI host.
+- [ ] No hardcoded `rgb(0x...)` / `rgba(0x...)` chrome colors; use `Tokens`.
+- [ ] No raw Unicode or inline-SVG icons; use `icons::IconName` via `sized_icon`.
+- [ ] Inputs: `Input::new(...).with_tokens(&tokens).w_full()` inside a flex-height `controls::field`.
+- [ ] Never wrap `toggle::row` in `projective_press`.
+- [ ] Never wrap `ProjectiveControl` / `Widget` in an outer clickable `.bg()` div.
+- [ ] Reserve `compositor::overlay_layer` for temporary floating overlays at `(0, 0)`.
+- [ ] Never run sync disk, D-Bus, or `join` I/O inside `render()`; use async/spawn.
+- [ ] Use `button::`, `row::Row`, `tab::grouped_tabs`, and `panel::frost_panel` primitives.
+- [ ] Run `scripts/check-consumer-ui --repo <app> --strict` before submitting.
+
 ## 1. Do not hand-roll (banned consumer shortcuts)
 
 - **Never** build clickable tabs, buttons, list items, menu rows, or inline
