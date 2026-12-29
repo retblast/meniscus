@@ -13,15 +13,15 @@
 //! renders only while snapshots are enabled, and `Ctrl+Shift+S` toggles the
 //! state in any window, so resting chrome stays clean.
 //!
-//! Capture gap: the GPUI revision pinned by this workspace
-//! (`ed223647873116093c81b9056f086898b65e681f`) has no
-//! `Window::set_ui_snapshot_enabled`, `Window::ui_snapshot`,
-//! `Window::ui_snapshot_json`, `Window::start_ui_snapshot_socket`, or
-//! `GPUI_UI_SNAPSHOT` startup handling. Those APIs exist in the newer
-//! GPUI checkout `4c7dbb76` (UI snapshot merge, PR #19). Until this
-//! workspace is repinned to a revision containing them, enabling the
-//! toggle only records the request in [`AppContext`]; see
-//! [`AppContext::request_ui_snapshot`] for the exact hook to wire then.
+//! [`AppHost::render`] syncs the toggle to
+//! `Window::set_ui_snapshot_enabled` and drains requests recorded with
+//! [`AppContext::request_ui_snapshot`] through
+//! `Window::ui_snapshot_json`, logging each dump. The pinned GPUI
+//! revision (`4c7dbb764c9881860b9fbd31472899d16ccba777`) also provides
+//! `Window::ui_snapshot`, `Window::start_ui_snapshot_socket`, and
+//! `GPUI_UI_SNAPSHOT` startup handling. The host does not start the
+//! snapshot socket; applications that want live inspection start it
+//! themselves with `Window::start_ui_snapshot_socket`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -134,9 +134,8 @@ pub trait WindowApp: 'static {
 
 /// Detail level requested for a UI snapshot.
 ///
-/// Mirrors the `UiSnapshotMode` names in the GPUI snapshot API. Meniscus
-/// records the request only; capture starts when the pinned GPUI revision
-/// provides `Window::ui_snapshot`.
+/// Mirrors `gpui::UiSnapshotMode`; [`AppHost::render`] maps it when it
+/// drains the request through `Window::ui_snapshot_json`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum UiSnapshotMode {
     /// Semantic accessibility nodes only.
@@ -224,9 +223,8 @@ impl AppContext {
     ///
     /// Updates [`Preferences::ui_snapshot_enabled`] through
     /// [`Self::set_preferences`] so the blur capability stays in sync.
-    /// On a GPUI revision with the snapshot API, callers should also call
-    /// `window.set_ui_snapshot_enabled(enabled)`; the pinned revision
-    /// does not provide that method yet.
+    /// [`AppHost::render`] syncs the state to
+    /// `Window::set_ui_snapshot_enabled` on the next render.
     pub fn set_ui_snapshot_enabled(&mut self, enabled: bool) {
         let mut preferences = self.preferences;
         if preferences.ui_snapshot_enabled == enabled {
@@ -243,13 +241,11 @@ impl AppContext {
         enabled
     }
 
-    /// Record a snapshot request at `mode` without capturing it.
+    /// Record a snapshot request at `mode`.
     ///
-    /// Capture is a no-op on the pinned GPUI revision, which has no
-    /// `Window::ui_snapshot_json`. When the workspace is repinned to a
-    /// revision with that API, drain the request with
-    /// [`Self::take_ui_snapshot_request`] and call
-    /// `window.ui_snapshot_json(UiSnapshotOptions { mode, ..Default::default() })`.
+    /// [`AppHost::render`] drains it with
+    /// [`Self::take_ui_snapshot_request`] and calls
+    /// `Window::ui_snapshot_json` with the mapped `gpui::UiSnapshotMode`.
     pub fn request_ui_snapshot(&mut self, mode: UiSnapshotMode) {
         self.pending_snapshot = Some(UiSnapshotRequest { mode });
     }
@@ -257,6 +253,27 @@ impl AppContext {
     /// Take the pending snapshot request, if any.
     pub fn take_ui_snapshot_request(&mut self) -> Option<UiSnapshotRequest> {
         self.pending_snapshot.take()
+    }
+
+    /// Drain a pending snapshot request and log its JSON dump.
+    ///
+    /// `Window::ui_snapshot_json` captures the last rendered frame, so a
+    /// request drained during `render` dumps the previous frame.
+    fn dump_pending_ui_snapshot(&mut self, window: &Window) {
+        let Some(request) = self.take_ui_snapshot_request() else {
+            return;
+        };
+        let mode = match request.mode {
+            UiSnapshotMode::Semantic => gpui::UiSnapshotMode::Semantic,
+            UiSnapshotMode::Layout => gpui::UiSnapshotMode::Layout,
+            UiSnapshotMode::Full => gpui::UiSnapshotMode::Full,
+        };
+        log::info!("UI snapshot requested (mode={mode:?})");
+        let json = window.ui_snapshot_json(gpui::UiSnapshotOptions {
+            mode,
+            include_hidden: false,
+        });
+        log::debug!("UI snapshot JSON: {json}");
     }
 
     /// Persistent root focus handle for the hosted window.
@@ -510,6 +527,8 @@ impl<A: MeniscusApp> AppHost<A> {
 
 impl<A: MeniscusApp> Render for AppHost<A> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_ui_snapshot_enabled(self.ctx.ui_snapshot_enabled());
+        self.ctx.dump_pending_ui_snapshot(window);
         if let Some(settled) = self.ctx.update_resize(window.bounds(), Instant::now()) {
             self.app
                 .on_resize_settled(settled, &mut self.ctx, window, cx);
