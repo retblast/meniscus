@@ -689,6 +689,9 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(delay).await;
                     let _ = weak.update(cx, |host, cx| {
+                        if host.scheduled_expiry != Some(deadline) {
+                            return;
+                        }
                         let now = Instant::now();
                         let changed = host.ctx.toasts.expire(now);
                         let osd_before = host.ctx.osd.notice().is_some();

@@ -28,7 +28,7 @@ pub fn fill(tokens: &Tokens) -> Rgba {
     // Dark themes darken the track toward black; light themes tint
     // toward ink. Blending toward ink unconditionally lightens dark
     // widgets (ink is near-white there).
-    if paper.r + paper.g + paper.b < 0.35 {
+    if 0.2126 * paper.r + 0.7152 * paper.g + 0.0722 * paper.b < 0.18 {
         materials::blend_toward(
             track,
             Rgba {
@@ -317,6 +317,26 @@ mod tests {
         assert!((translucent.a - track.a).abs() < 1e-6);
         assert!(translucent.r <= track.r + 0.05);
         assert!(translucent.g <= track.g + 0.05);
+    }
+
+    #[test]
+    fn test_ui_widget_fill_dark_saturated_blue_uses_luminance() {
+        let mut tokens = Tokens::default();
+        tokens.set_compositor_blur(crate::theme::BlurCapability::Supported);
+        // Saturated blue: channel sum is 1.0 (> 0.35) but luminance is 0.0722 (< 0.18).
+        tokens.paper.background = crate::theme::Color::from_rgb(0, 0, 255);
+        let track = materials::to_rgba(tokens.controls.segmented.track);
+        let expected = materials::blend_toward(
+            track,
+            gpui::Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: track.a,
+            },
+            0.10,
+        );
+        assert_eq!(fill(&tokens), expected);
     }
 
     #[test]

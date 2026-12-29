@@ -628,6 +628,13 @@ pub(crate) fn quantize_light(value: f32) -> f32 {
     (value / 0.02).round() * 0.02
 }
 
+/// Whether a pointer move outside the surface margin should reset the
+/// light to rest. Only the first leave resets; once at rest, distant moves
+/// are skipped so they cannot cause a refresh storm.
+pub(crate) fn sea_glass_leave_should_reset(at_rest: bool) -> bool {
+    !at_rest
+}
+
 /// The one translucent sea-glass surface texture used by panels, pebbles and
 /// wells: sea-glass gradient, soft inset edge absorption, dark-aware veil and
 /// the soft top-left highlight.
@@ -804,6 +811,18 @@ pub(crate) fn sea_glass_surface_layer_with_id(
                         || event.position.y < bounds.top() - margin
                         || event.position.y > bounds.bottom() + margin
                     {
+                        let at_rest = tracking
+                            .motion
+                            .get()
+                            .is_none_or(|motion| motion.to == SEA_GLASS_REST_LIGHT);
+                        if sea_glass_leave_should_reset(at_rest) {
+                            tracking.aim_from(
+                                SEA_GLASS_REST_LIGHT,
+                                SEA_GLASS_REST_LIGHT,
+                                settle,
+                                window,
+                            );
+                        }
                         return;
                     }
                     let raw = normalize_cursor_light(
@@ -2538,5 +2557,20 @@ mod scoped_id_tests {
     fn test_materials_quantize_light_deadband() {
         assert!((super::quantize_light(0.301) - 0.30).abs() < 1e-6);
         assert!((super::quantize_light(0.311) - 0.32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_theme_materials_sea_glass_leave_resets_to_rest_then_skips_distant_moves() {
+        // Start at rest: a distant move is skipped.
+        let mut at_rest = true;
+        assert!(!super::sea_glass_leave_should_reset(at_rest));
+        // Pointer moves inside to a non-rest target.
+        at_rest = false;
+        assert!(super::sea_glass_leave_should_reset(at_rest));
+        // First leave resets to rest.
+        at_rest = true;
+        assert!(!super::sea_glass_leave_should_reset(at_rest));
+        // Further distant moves skip.
+        assert!(!super::sea_glass_leave_should_reset(at_rest));
     }
 }

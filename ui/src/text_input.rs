@@ -1237,8 +1237,8 @@ pub fn ensure_caret_visible(
     let mut scroll = f32::from(current);
     if caret < scroll {
         scroll = caret;
-    } else if caret > scroll + visible {
-        scroll = caret - visible;
+    } else if caret + 2. > scroll + visible {
+        scroll = caret + 2. - visible;
     }
     px(scroll.clamp(0., max_scroll))
 }
@@ -1405,9 +1405,20 @@ mod tests {
     }
 
     #[test]
+    fn test_ui_text_input_ensure_caret_visible_includes_caret_width_at_right_edge() {
+        // Caret at 99 in a 100px viewport: 2px caret would clip, so scroll by 1.
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(99.)), px(1.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(98.)), px(0.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(100.)), px(2.));
+        // Resized narrower: stale scroll clamps into the new range.
+        assert_eq!(ensure_caret_visible(px(200.), 50., 300., px(10.)), px(10.));
+        assert_eq!(ensure_caret_visible(px(200.), 50., 80., px(70.)), px(30.));
+    }
+
+    #[test]
     fn test_ui_text_input_ensure_caret_visible_scrolls_and_clamps() {
         assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(50.)), px(0.));
-        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(150.)), px(50.));
+        assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(150.)), px(52.));
         assert_eq!(ensure_caret_visible(px(50.), 100., 300., px(10.)), px(10.));
         assert_eq!(ensure_caret_visible(px(0.), 100., 300., px(999.)), px(200.));
         assert_eq!(ensure_caret_visible(px(0.), 100., 80., px(70.)), px(0.));
