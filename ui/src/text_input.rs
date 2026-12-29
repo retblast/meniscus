@@ -35,10 +35,6 @@ const CARET_HEIGHT: f32 = 16.;
 /// Default font size used when shaping text for hit-testing and caret placement.
 const DEFAULT_FONT_SIZE: f32 = 13.;
 
-/// Minimum height for the input row, so it keeps a usable target in flex
-/// wrappers that do not set `.h_full()`.
-const INPUT_MIN_HEIGHT: f32 = 28.;
-
 actions!(meniscus_input, [Backspace, Delete]);
 
 type SubmitHandler = Box<dyn Fn(&SharedString, &mut Window, &mut App) + 'static>;
@@ -1032,7 +1028,7 @@ impl Render for InputState {
             .flex_1()
             .min_w_0()
             .h_full()
-            .min_h(px(INPUT_MIN_HEIGHT))
+            .min_h(px(input_min_height(&Tokens::default())))
             .cursor_text()
             .child(content)
     }
@@ -1129,7 +1125,7 @@ impl IntoElement for Input {
             .gap(px(6.))
             .min_w_0()
             .h_full()
-            .min_h(px(INPUT_MIN_HEIGHT))
+            .min_h(px(input_min_height(&Tokens::default())))
             .when(self.full_width, |el| el.w_full());
         if let Some(prefix) = self.prefix {
             el = el.child(prefix);
@@ -1146,6 +1142,16 @@ impl IntoElement for Input {
         }
         el
     }
+}
+
+/// Minimum height for the input row, so it keeps a usable target in flex
+/// wrappers that do not set `.h_full()`.
+///
+/// Derived from the caret height plus one vertical spacing step on each
+/// side, floored at the control target height, so it tracks token
+/// spacing and density instead of a fixed pixel value.
+fn input_min_height(tokens: &Tokens) -> f32 {
+    (CARET_HEIGHT + 2. * tokens.spacing.scale[2]).max(tokens.controls.target)
 }
 
 fn plain(modifiers: &gpui::Modifiers) -> bool {
@@ -1303,10 +1309,17 @@ mod tests {
 
     #[test]
     fn test_ui_text_input_min_height_exceeds_caret_height() {
-        const _: () = {
-            assert!(INPUT_MIN_HEIGHT >= 28.);
-            assert!(INPUT_MIN_HEIGHT > CARET_HEIGHT);
-        };
+        let default_height = input_min_height(&Tokens::default());
+        assert!(default_height > CARET_HEIGHT);
+        assert!(default_height >= Tokens::default().controls.target);
+
+        let mut spaced = Tokens::default();
+        spaced.spacing.scale[2] += 4.;
+        assert!(input_min_height(&spaced) > default_height);
+
+        let mut targeted = Tokens::default();
+        targeted.controls.target = default_height + 8.;
+        assert_eq!(input_min_height(&targeted), targeted.controls.target);
     }
 
     #[gpui::test]
