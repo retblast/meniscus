@@ -39,7 +39,7 @@ use crate::theme::materials::{
 };
 use crate::theme::meniscus::{FocusRing, InputFocus, Segmented, ShadowLayer, Slider, Toggle};
 use crate::theme::motion::Motion;
-use crate::theme::optics::sea_glass_fill;
+use crate::theme::optics::{reveal_soft_edge_shadows, sea_glass_fill, soft_edge_reveal_for_light};
 use crate::theme::tokens::FocusToken;
 use crate::theme::{Color, ControlState, CubicBezier, MaterialType, Tokens};
 
@@ -542,6 +542,8 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
                 [0.30, 0.10],
                 &material,
                 solid_fallback,
+                prefs.reduced_motion,
+                prefs.high_contrast,
             );
         },
     )
@@ -680,7 +682,19 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
     let off_edges = if plain_track {
         Vec::new()
     } else {
-        crate::theme::pebble::soft_edge_shadows(off_top, &material, height.min(width))
+        reveal_soft_edge_shadows(
+            crate::theme::pebble::soft_edge_shadows(off_top, &material, height.min(width)),
+            soft_edge_reveal_for_light(
+                [0.30, 0.10],
+                &material,
+                width,
+                height,
+                1.,
+                reduced_motion,
+                solid_fallback,
+                high_contrast,
+            ),
+        )
     };
     let liquid = canvas(
         move |_, window, _| {
@@ -737,6 +751,8 @@ pub fn switch(on: bool, tokens: &Tokens) -> Div {
                 [0.30, 0.10],
                 &material,
                 false,
+                reduced_motion,
+                high_contrast,
             );
             if knob_edge.a > 0. {
                 window.paint_quad(quad(
@@ -804,7 +820,19 @@ pub fn segmented(id: impl Into<ElementId>, tokens: &Tokens) -> SegmentedGroup<'_
     let track_edges = if solid {
         Vec::new()
     } else {
-        crate::theme::pebble::soft_edge_shadows(track_fill, &material, tokens.controls.target)
+        reveal_soft_edge_shadows(
+            crate::theme::pebble::soft_edge_shadows(track_fill, &material, tokens.controls.target),
+            soft_edge_reveal_for_light(
+                [0.30, 0.10],
+                &material,
+                tokens.controls.target,
+                tokens.controls.target,
+                1.,
+                tokens.preferences().reduced_motion,
+                tokens.uses_solid_fallbacks(),
+                high_contrast,
+            ),
+        )
     };
     let group = div()
         .id(id)
@@ -1654,6 +1682,7 @@ impl Pressure {
     ) -> impl IntoElement + use<> {
         let link = self.state.clone();
         let reduced = tokens.preferences().reduced_motion;
+        let high_contrast = tokens.preferences().high_contrast;
         let duration = self.duration;
         let lighting = tokens.controls.lighting;
         let opacity = if panel.is_some() {
@@ -1772,6 +1801,8 @@ impl Pressure {
                         [0.30, 0.10],
                         &material,
                         solid_fallback,
+                        reduced,
+                        high_contrast,
                     );
                     if thumb.edge.a > 0. {
                         window.paint_quad(quad(
@@ -2491,7 +2522,19 @@ fn sea_glass_track(tokens: &Tokens, geometry: f32) -> (Rgba, Rgba, Vec<BoxShadow
     let material = tokens.sea_glass;
     let top = sea_glass_fill(base, 0.0, &material);
     let bottom = sea_glass_fill(base, 1.0, &material);
-    let shadows = crate::theme::pebble::soft_edge_shadows(top, &material, geometry);
+    let shadows = reveal_soft_edge_shadows(
+        crate::theme::pebble::soft_edge_shadows(top, &material, geometry),
+        soft_edge_reveal_for_light(
+            [0.30, 0.10],
+            &material,
+            geometry,
+            geometry,
+            1.,
+            tokens.preferences().reduced_motion,
+            tokens.uses_solid_fallbacks(),
+            tokens.preferences().high_contrast,
+        ),
+    );
     (top, bottom, shadows)
 }
 
