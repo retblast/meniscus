@@ -46,6 +46,7 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 - Trace one input source -> state -> visible result. Locate the nearest test before editing.
 - Inspect missing APIs instead of inventing them.
 - Report limitations upstream (missing API, control, icon, or defect) in the owning repo with revision, minimal repro, observed vs expected, and workaround. Never silently work around them.
+- Keep a running list while implementing of taste and design decisions not specified in the prompt. Output the list at the end of the response, with the other options considered for each decision.
 
 ### Two-pillar org & sole-writer Merge Queue
 
