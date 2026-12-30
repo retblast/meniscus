@@ -603,11 +603,13 @@ fn build_inner(
                     let state = state.unwrap_or_else(|| prepaint_fallback.clone());
                     {
                         let mut live = state.borrow_mut();
-                        let fresh = prepaint_fallback.borrow();
-                        live.style = fresh.style;
-                        live.tokens = fresh.tokens.clone();
-                        live.virtual_pos = fresh.virtual_pos;
-                        live.virtual_content_len = fresh.virtual_content_len;
+                        if !Rc::ptr_eq(&state, &prepaint_fallback) {
+                            let fresh = prepaint_fallback.borrow();
+                            live.style = fresh.style;
+                            live.tokens = fresh.tokens.clone();
+                            live.virtual_pos = fresh.virtual_pos;
+                            live.virtual_content_len = fresh.virtual_content_len;
+                        }
                         live.bounds = bounds;
                         let max = source_max(&live, axis_len(bounds, live.axis));
                         let pos = source_pos(&live);
