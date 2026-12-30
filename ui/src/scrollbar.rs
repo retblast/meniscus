@@ -314,6 +314,13 @@ pub fn offset_from_track_click(pointer_in_track: f32, geometry: ScrollbarGeometr
     (centre / travel).clamp(0.0, 1.0) * geometry.max_offset
 }
 
+/// Largest scroll offset for virtualized content, in px.
+///
+/// Zero when the content fits the viewport.
+pub fn virtual_max_offset(content_len: f32, viewport_len: f32) -> f32 {
+    (content_len - viewport_len).max(0.0)
+}
+
 /// Resolve track and thumb colours. Returns `(track, thumb, draw_track)`.
 pub fn resolve_colors(style: &ScrollbarStyle, tokens: &Tokens, active: bool) -> (Rgba, Rgba, bool) {
     let high_contrast = tokens.preferences().high_contrast;
@@ -384,16 +391,28 @@ pub fn should_show(style: &ScrollbarStyle, overflows: bool) -> bool {
     }
 }
 
+/// Callback invoked with a clamped scroll offset in px.
+type VirtualScrollCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
+/// Where a scrollbar's scroll position lives.
+enum ScrollSource {
+    /// A GPUI handle. `cancel` stops eased wheel motion on press.
+    Handle(ScrollHandle, Option<Rc<dyn Fn()>>),
+    /// A virtualized container's `f32` offset. `None` is read-only.
+    Virtual(Option<VirtualScrollCallback>),
+}
+
 /// Live state shared between the paint and pointer handlers.
 struct LiveState {
-    handle: ScrollHandle,
+    source: ScrollSource,
     axis: ScrollbarAxis,
     style: ScrollbarStyle,
     tokens: Tokens,
     bounds: Bounds<Pixels>,
     geometry: ScrollbarGeometry,
     dragging: Option<(f32, f32)>,
-    cancel: Option<Rc<dyn Fn()>>,
+    virtual_pos: f32,
+    virtual_content_len: f32,
     last_active: Instant,
     last_pos: f32,
     hovered: bool,
@@ -420,6 +439,43 @@ fn axis_max(handle: &ScrollHandle, axis: ScrollbarAxis) -> f32 {
     match axis {
         ScrollbarAxis::Vertical => f32::from(max.y).max(0.0),
         ScrollbarAxis::Horizontal => f32::from(max.x).max(0.0),
+    }
+}
+
+fn source_pos(live: &LiveState) -> f32 {
+    match &live.source {
+        ScrollSource::Handle(handle, _) => axis_pos(handle, live.axis),
+        ScrollSource::Virtual(_) => live
+            .virtual_pos
+            .clamp(0.0, live.geometry.max_offset.max(0.0)),
+    }
+}
+
+fn source_max(live: &LiveState, viewport_len: f32) -> f32 {
+    match &live.source {
+        ScrollSource::Handle(handle, _) => axis_max(handle, live.axis),
+        ScrollSource::Virtual(_) => virtual_max_offset(live.virtual_content_len, viewport_len),
+    }
+}
+
+fn source_cancel(live: &LiveState) {
+    if let ScrollSource::Handle(_, Some(cancel)) = &live.source {
+        cancel();
+    }
+}
+
+fn apply_scroll(live: &LiveState, target: f32, window: &mut Window, cx: &mut App) {
+    let target = target.clamp(0.0, live.geometry.max_offset.max(0.0));
+    match &live.source {
+        ScrollSource::Handle(handle, _) => {
+            set_axis(handle, live.axis, target);
+            window.refresh();
+        }
+        ScrollSource::Virtual(Some(callback)) => {
+            callback(target, window, cx);
+            window.refresh();
+        }
+        ScrollSource::Virtual(None) => {}
     }
 }
 
@@ -461,10 +517,11 @@ fn on_down(
     if !should_show(&live.style, live.geometry.overflows) || live.opacity <= 0.01 {
         return;
     }
-    cx.stop_propagation();
-    if let Some(cancel) = live.cancel.as_ref() {
-        cancel();
+    if matches!(live.source, ScrollSource::Virtual(None)) {
+        return;
     }
+    cx.stop_propagation();
+    source_cancel(&live);
     let origin = match live.axis {
         ScrollbarAxis::Vertical => f32::from(live.bounds.origin.y),
         ScrollbarAxis::Horizontal => f32::from(live.bounds.origin.x),
@@ -475,15 +532,20 @@ fn on_down(
     };
     let in_track = pos - origin - live.style.inset;
     if in_thumb(&live, event.position) {
-        live.dragging = Some((pos, axis_pos(&live.handle, live.axis)));
+        let start = source_pos(&live);
+        live.dragging = Some((pos, start));
     } else {
         let target = offset_from_track_click(in_track, live.geometry);
-        set_axis(&live.handle, live.axis, target);
-        window.refresh();
+        apply_scroll(&live, target, window, cx);
     }
 }
 
-fn on_move(live: Rc<RefCell<LiveState>>, event: &MouseMoveEvent, window: &mut Window) {
+fn on_move(
+    live: Rc<RefCell<LiveState>>,
+    event: &MouseMoveEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let live = live.borrow();
     let Some((start_pos, start_offset)) = live.dragging else {
         return;
@@ -493,8 +555,7 @@ fn on_move(live: Rc<RefCell<LiveState>>, event: &MouseMoveEvent, window: &mut Wi
         ScrollbarAxis::Horizontal => f32::from(event.position.x),
     };
     let target = offset_from_drag(pos - start_pos, start_offset, live.geometry);
-    set_axis(&live.handle, live.axis, target);
-    window.refresh();
+    apply_scroll(&live, target, window, cx);
     window.request_animation_frame();
 }
 
@@ -502,26 +563,28 @@ fn on_up(live: Rc<RefCell<LiveState>>) {
     live.borrow_mut().dragging = None;
 }
 
-fn build(
+fn build_inner(
     id: SharedString,
-    handle: &ScrollHandle,
+    source: ScrollSource,
     axis: ScrollbarAxis,
     style: ScrollbarStyle,
     tokens: &Tokens,
-    cancel: Option<Rc<dyn Fn()>>,
+    virtual_pos: f32,
+    virtual_content_len: f32,
 ) -> impl IntoElement {
     // Fallback used until the canvas prepaint persists the shared state.
     // The persisted instance (below) is the one handlers mutate, so a
     // re-render during a drag does not reset `dragging`.
     let fallback = Rc::new(RefCell::new(LiveState {
-        handle: handle.clone(),
+        source,
         axis,
         style,
         tokens: tokens.clone(),
         bounds: Bounds::default(),
         geometry: ScrollbarGeometry::default(),
         dragging: None,
-        cancel,
+        virtual_pos,
+        virtual_content_len,
         last_active: Instant::now(),
         last_pos: 0.0,
         hovered: false,
@@ -543,9 +606,11 @@ fn build(
                         let fresh = prepaint_fallback.borrow();
                         live.style = fresh.style;
                         live.tokens = fresh.tokens.clone();
+                        live.virtual_pos = fresh.virtual_pos;
+                        live.virtual_content_len = fresh.virtual_content_len;
                         live.bounds = bounds;
-                        let max = axis_max(&live.handle, live.axis);
-                        let pos = axis_pos(&live.handle, live.axis);
+                        let max = source_max(&live, axis_len(bounds, live.axis));
+                        let pos = source_pos(&live);
                         live.geometry =
                             compute_geometry(axis_len(bounds, live.axis), max, pos, &live.style);
                         if pos != live.last_pos || live.dragging.is_some() || live.hovered {
@@ -570,8 +635,8 @@ fn build(
         },
         move |bounds, live, window, _| {
             let move_live = live.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, _, window, _| {
-                on_move(move_live.clone(), event, window);
+            window.on_mouse_event(move |event: &MouseMoveEvent, _, window, cx| {
+                on_move(move_live.clone(), event, window, cx);
             });
             let up_live = live.clone();
             window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| {
@@ -714,7 +779,15 @@ pub fn scrollbar(
     style: ScrollbarStyle,
     tokens: &Tokens,
 ) -> impl IntoElement {
-    build(id.into(), handle, axis, style, tokens, None)
+    build_inner(
+        id.into(),
+        ScrollSource::Handle(handle.clone(), None),
+        axis,
+        style,
+        tokens,
+        0.0,
+        0.0,
+    )
 }
 
 /// A scrollbar wired to a `PageScroll`. Clicks and drags cancel eased
@@ -726,13 +799,58 @@ pub fn scrollbar_for_page(
     style: ScrollbarStyle,
     tokens: &Tokens,
 ) -> impl IntoElement {
-    build(
+    build_inner(
         id.into(),
-        scroll,
+        ScrollSource::Handle((*scroll).clone(), Some(scroll.cancel_handle())),
         axis,
         style,
         tokens,
-        Some(scroll.cancel_handle()),
+        0.0,
+        0.0,
+    )
+}
+
+/// A read-only scrollbar for a virtualized container tracking `scroll_pos`
+/// and `content_len` in px. Clicks and drags pass through.
+pub fn virtual_scrollbar(
+    id: impl Into<SharedString>,
+    scroll_pos: f32,
+    content_len: f32,
+    axis: ScrollbarAxis,
+    style: ScrollbarStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    build_inner(
+        id.into(),
+        ScrollSource::Virtual(None),
+        axis,
+        style,
+        tokens,
+        scroll_pos,
+        content_len,
+    )
+}
+
+/// An interactive scrollbar for a virtualized container tracking `scroll_pos`
+/// and `content_len` in px. Track clicks and thumb drags call `on_scroll`
+/// with the next offset clamped to `0.0..=max_offset`.
+pub fn virtual_scrollbar_interactive(
+    id: impl Into<SharedString>,
+    scroll_pos: f32,
+    content_len: f32,
+    axis: ScrollbarAxis,
+    style: ScrollbarStyle,
+    tokens: &Tokens,
+    on_scroll: impl Fn(f32, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    build_inner(
+        id.into(),
+        ScrollSource::Virtual(Some(Rc::new(on_scroll))),
+        axis,
+        style,
+        tokens,
+        scroll_pos,
+        content_len,
     )
 }
 
@@ -1065,6 +1183,16 @@ mod tests {
         assert_eq!(built.radius, Some(6.0));
         assert!(built.show_track);
         assert_eq!(built.visibility, ScrollbarVisibility::Always);
+        Ok(())
+    }
+
+    #[test]
+    fn test_scrollbar_virtual_max_offset_clamps() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(virtual_max_offset(400.0, 200.0), 200.0);
+        assert_eq!(virtual_max_offset(200.0, 200.0), 0.0);
+        assert_eq!(virtual_max_offset(100.0, 200.0), 0.0);
+        assert_eq!(virtual_max_offset(-10.0, 200.0), 0.0);
+        assert_eq!(virtual_max_offset(400.0, -10.0), 410.0);
         Ok(())
     }
 
