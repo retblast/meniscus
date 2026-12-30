@@ -507,3 +507,26 @@ in the opening paragraph.
 - `MenuState`, `MenuKey`, `handle_menu_key(state: &mut MenuState, entries: &[MenuEntry], key: MenuKey) -> MenuKeyOutcome`, `next_enabled_index(entries, current, delta)`, `type_ahead_index(entries, ch, current)`.
 - `menu_panel(id: impl Into<SharedString>, entries: &[MenuEntry], open_submenu_index: Option<usize>, active_index: Option<usize>, tokens: &Tokens, on_select: impl Fn(&[usize]) + 'static, on_toggle_submenu: impl Fn(usize) + 'static) -> impl IntoElement`. Non-disabled actions wire `on_select(&[i])`; submenus wire `on_toggle_submenu(i)`; non-disabled submenu child actions wire `on_select(&[i, child_index])`; `shortcut` renders as the trailing hint. `MenuEntry` also has `.selected(bool)` (`Option<bool>`, forwarded to `Row::selected` when `Some`) and `.aria_keyshortcuts(impl Into<SharedString>)` (forwarded to `Row::aria_keyshortcuts` when `Some`), for both top-level and submenu child rows. Top-level rows combine the two selection sources as `active_index == Some(i) || entry.selected.unwrap_or(false)`: the keyboard active highlight always wins and `entry.selected == Some(false)` never erases it. A disabled row with `selected == Some(true)` renders disabled but passes `aria_selected(false)` so screen readers do not announce it as selected. Row IDs use `entry.id` when non-empty and fall back to `{panel_id}-{i}` (children: `{panel_id}-{i}-{child_index}`) only when it is empty.
 - Pointer-driven simple menus (no `MenuState`): `SimpleMenuItem::action(id, label)` / `::separator()` with builders `.icon(IconName)`, `.shortcut(...)`, `.aria_keyshortcuts(...)`, `.selected(bool)`, `.disabled(bool)`, `.on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static)`, rendered by `simple_menu_panel(id, Vec<SimpleMenuItem>, tokens) -> impl IntoElement` (frost panel, 240 px wide, `Row` per item). `SimpleMenuItem` only constructs `Action`/`Separator` (`kind` is private); separators ignore the `icon`/`shortcut`/`on_click` builders and render as a hairline. Row IDs use `item.id` when non-empty, falling back to `{panel_id}-{i}` only when empty; a disabled item with `selected == Some(true)` passes `aria_selected(false)`. Each row is wrapped in `.occlude()` so presses are captured by the row instead of falling through to elements behind the panel. Use `menu_panel` + `MenuState` only when keyboard navigation or submenus are needed.
+
+## Scrollbars (`meniscus_ui::scrollbar`)
+
+Use a `controls::PageScroll` for the view and wrap content with `scrollbar::scroll_area` for a vertical scrollbar, or `scrollbar::scroll_area_styled` for custom axes and style. For an arbitrary `ScrollHandle`, add `scrollbar::scrollbar` as an overlay inside a relative parent.
+
+```rust
+use meniscus_ui::scrollbar::{self, ScrollbarAxes, ScrollbarStyle};
+use meniscus_ui::theme::controls::PageScroll;
+
+let scroll = PageScroll::default();
+scrollbar::scroll_area("tab-content", &scroll, content, &tokens)
+scrollbar::scroll_area_styled(
+    "panel",
+    &scroll,
+    content,
+    ScrollbarAxes::Both,
+    ScrollbarStyle::from_tokens(&tokens).with_thickness(10.0),
+    &tokens,
+)
+scrollbar::scrollbar("list", &handle, scrollbar::ScrollbarAxis::Vertical, ScrollbarStyle::default(), &tokens)
+```
+
+`scrollbar_for_page` cancels eased wheel motion on click and drag. The scrollbar paints from `handle.bounds()`, `handle.max_offset()`, and `handle.offset()` at paint time, so it takes no layout space.

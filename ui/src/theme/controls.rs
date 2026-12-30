@@ -344,6 +344,17 @@ impl PageScroll {
         self.wheel.motion.set(None);
     }
 
+    /// Return a weak cancel callback so overlays can stop wheel easing
+    /// without borrowing or extending the lifetime of `self`.
+    pub fn cancel_handle(&self) -> Rc<dyn Fn()> {
+        let wheel = Rc::downgrade(&self.wheel);
+        Rc::new(move || {
+            if let Some(state) = wheel.upgrade() {
+                state.motion.set(None);
+            }
+        })
+    }
+
     // GPUI applies its delta before the page's bubble listener. Snapshot
     // before dispatch so child controls that consume a wheel event keep it.
     pub fn animate(&self, container: Stateful<Div>, tokens: &Tokens) -> Stateful<Div> {

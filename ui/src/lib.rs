@@ -11,6 +11,7 @@ pub mod menu;
 pub mod osd;
 pub mod palette;
 pub mod row;
+pub mod scrollbar;
 pub mod slider;
 pub mod table;
 pub mod text_input;
