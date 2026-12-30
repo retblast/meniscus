@@ -3194,6 +3194,7 @@ dependencies = [
  "meniscus-core",
  "serde_json",
  "wayland-client",
+ "wayland-protocols",
  "zbus 5.19.0",
 ]
 

@@ -20,6 +20,8 @@ use meniscus_core::appearance::{
 };
 use zbus::{Connection, MatchRule, MessageStream};
 
+pub mod accent_watch;
+pub mod blur_monitor;
 pub mod materials;
 pub use materials::{
     FlushOutcome, MaterialIntent, MaterialIntentState, MaterialsBridge, MaterialsError,
