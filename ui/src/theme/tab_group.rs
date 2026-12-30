@@ -377,6 +377,357 @@ pub struct GroupedTabEntry {
 pub type GroupedReorderHandler = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
 pub type GroupedCycleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type GroupedNotifyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type GroupedActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type GroupedSplitHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// How wheel and trackpad scrolling behaves on a grouped tab strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabWheelMode {
+    /// Scroll the tab strip viewport only. Never calls the cycle handler.
+    #[default]
+    Viewport,
+    /// Cycle through tab groups, as supplied by `.with_cycle(...)`.
+    Cycle,
+}
+
+/// Persistent scroll offset for a grouped tab strip viewport, in logical px.
+#[derive(Clone, Default)]
+pub struct GroupedTabScroll {
+    state: Rc<RefCell<ScrollState>>,
+}
+
+#[derive(Default)]
+struct ScrollState {
+    offset: f32,
+    target: f32,
+    last: Option<Instant>,
+}
+
+impl GroupedTabScroll {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.state.borrow().offset
+    }
+
+    pub fn set_offset(&self, offset: f32) {
+        let mut state = self.state.borrow_mut();
+        state.offset = offset;
+        state.target = offset;
+        state.last = None;
+    }
+
+    /// Move the displayed offset toward the target. Returns true while animating.
+    pub(crate) fn advance(&self, reduced_motion: bool) -> bool {
+        let mut state = self.state.borrow_mut();
+        if reduced_motion || (state.target - state.offset).abs() < 0.5 {
+            state.offset = state.target;
+            state.last = None;
+            return false;
+        }
+        let now = Instant::now();
+        let elapsed = state.last.map_or(0.016, |last| {
+            now.duration_since(last).as_secs_f32().clamp(0.0, 0.1)
+        });
+        state.last = Some(now);
+        let step = elapsed * 2400.0;
+        let diff = state.target - state.offset;
+        state.offset += diff.clamp(-step, step);
+        (state.target - state.offset).abs() >= 0.5
+    }
+
+    pub(crate) fn set_target(&self, target: f32) {
+        let mut state = self.state.borrow_mut();
+        state.target = target;
+        if state.last.is_none() {
+            state.last = Some(Instant::now());
+        }
+    }
+
+    pub(crate) fn target(&self) -> f32 {
+        self.state.borrow().target
+    }
+
+    pub(crate) fn clamp_max(&self, max_offset: f32) {
+        let max = max_offset.max(0.0);
+        let mut state = self.state.borrow_mut();
+        state.target = state.target.clamp(0.0, max);
+        state.offset = state.offset.clamp(0.0, max);
+        if state.target == state.offset {
+            state.last = None;
+        }
+    }
+}
+
+/// New scroll offset for a viewport, using the dominant scroll axis.
+///
+/// Matches [`cycle_direction`]: negative `delta_y` and positive `delta_x`
+/// scroll forward (right); the opposite signs scroll backward (left).
+pub fn scroll_offset_step(current: f32, max_offset: f32, delta_x: f32, delta_y: f32) -> f32 {
+    let delta = if delta_x.abs() > delta_y.abs() {
+        delta_x
+    } else {
+        -delta_y
+    };
+    (current + delta).clamp(0.0, max_offset.max(0.0))
+}
+
+/// Slot geometry in normalized 2x2 grid coordinates (col, row, col_span, row_span).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSlot {
+    pub col: u8,
+    pub row: u8,
+    pub col_span: u8,
+    pub row_span: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GridSplitLayout {
+    #[default]
+    Single,
+    Vertical,
+    Horizontal,
+    ThreeVerticalLeft,
+    ThreeVerticalRight,
+    ThreeHorizontalTop,
+    ThreeHorizontalBottom,
+    Grid2x2,
+}
+
+impl GridSplitLayout {
+    pub fn pane_count(self) -> usize {
+        match self {
+            Self::Single => 1,
+            Self::Vertical | Self::Horizontal => 2,
+            Self::ThreeVerticalLeft
+            | Self::ThreeVerticalRight
+            | Self::ThreeHorizontalTop
+            | Self::ThreeHorizontalBottom => 3,
+            Self::Grid2x2 => 4,
+        }
+    }
+
+    pub fn from_pane_count(count: usize) -> Self {
+        match count {
+            0 | 1 => Self::Single,
+            2 => Self::Vertical,
+            3 => Self::ThreeVerticalLeft,
+            _ => Self::Grid2x2,
+        }
+    }
+
+    pub fn advance(self, alt: bool) -> Self {
+        if alt {
+            match self {
+                Self::Single | Self::Vertical => Self::ThreeVerticalLeft,
+                Self::Horizontal => Self::ThreeHorizontalTop,
+                Self::ThreeVerticalLeft => Self::ThreeVerticalRight,
+                Self::ThreeVerticalRight => Self::ThreeHorizontalTop,
+                Self::ThreeHorizontalTop => Self::ThreeHorizontalBottom,
+                Self::ThreeHorizontalBottom => Self::Grid2x2,
+                Self::Grid2x2 => Self::Horizontal,
+            }
+        } else {
+            match self {
+                Self::Single => Self::Vertical,
+                Self::Grid2x2 => Self::Single,
+                Self::Vertical
+                | Self::Horizontal
+                | Self::ThreeVerticalLeft
+                | Self::ThreeVerticalRight
+                | Self::ThreeHorizontalTop
+                | Self::ThreeHorizontalBottom => Self::Grid2x2,
+            }
+        }
+    }
+
+    pub fn slots(self) -> &'static [GridSlot] {
+        use GridSlot as S;
+        match self {
+            Self::Single => &[S {
+                col: 0,
+                row: 0,
+                col_span: 2,
+                row_span: 2,
+            }],
+            Self::Vertical => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 2,
+                },
+                S {
+                    col: 1,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 2,
+                },
+            ],
+            Self::Horizontal => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 2,
+                    row_span: 1,
+                },
+                S {
+                    col: 0,
+                    row: 1,
+                    col_span: 2,
+                    row_span: 1,
+                },
+            ],
+            Self::ThreeVerticalLeft => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 2,
+                },
+                S {
+                    col: 1,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+            ],
+            Self::ThreeVerticalRight => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 0,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 2,
+                },
+            ],
+            Self::ThreeHorizontalTop => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 2,
+                    row_span: 1,
+                },
+                S {
+                    col: 0,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+            ],
+            Self::ThreeHorizontalBottom => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 0,
+                    row: 1,
+                    col_span: 2,
+                    row_span: 1,
+                },
+            ],
+            Self::Grid2x2 => &[
+                S {
+                    col: 0,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 0,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 0,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+                S {
+                    col: 1,
+                    row: 1,
+                    col_span: 1,
+                    row_span: 1,
+                },
+            ],
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Single | Self::Vertical => IconName::Columns2,
+            Self::Horizontal => IconName::Rows2,
+            Self::ThreeVerticalLeft => IconName::Columns2PlusLeft,
+            Self::ThreeVerticalRight => IconName::Columns2PlusRight,
+            Self::ThreeHorizontalTop => IconName::Rows2PlusTop,
+            Self::ThreeHorizontalBottom => IconName::Rows2PlusBottom,
+            Self::Grid2x2 => IconName::LayoutGrid,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Single => "Split vertically",
+            Self::Vertical | Self::Horizontal => "Split into grid",
+            Self::ThreeVerticalLeft
+            | Self::ThreeVerticalRight
+            | Self::ThreeHorizontalTop
+            | Self::ThreeHorizontalBottom => "Split into grid",
+            Self::Grid2x2 => "Close split",
+        }
+    }
+}
+
+/// Split model used by the shared split control on a grouped tab strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridSplitModel {
+    /// Default Meniscus 2x2 grid split model.
+    Default2x2(GridSplitLayout),
+    /// Custom app-owned split model.
+    Custom,
+}
+
+impl Default for GridSplitModel {
+    fn default() -> Self {
+        Self::Default2x2(GridSplitLayout::Single)
+    }
+}
 
 /// Generic grouped tab strip owned by Meniscus.
 pub struct GroupedTabStrip {
@@ -395,6 +746,13 @@ pub struct GroupedTabStrip {
     pub on_reorder: Option<GroupedReorderHandler>,
     pub on_cycle: Option<GroupedCycleHandler>,
     pub on_reveal_change: Option<GroupedNotifyHandler>,
+    pub wheel_mode: TabWheelMode,
+    pub scroll: Option<GroupedTabScroll>,
+    pub on_new_tab: Option<GroupedActionHandler>,
+    pub on_split: Option<GroupedSplitHandler>,
+    pub on_menu: Option<GroupedActionHandler>,
+    pub split_model: GridSplitModel,
+    pub split_icon_override: Option<IconName>,
     /// Optional shared [`TabPress`] handle coupling the active group ear to a
     /// [`super::tab::tab_panel`] below.
     pub sheet_press: Option<TabPress>,
@@ -421,6 +779,13 @@ impl GroupedTabStrip {
             on_reorder: None,
             on_cycle: None,
             on_reveal_change: None,
+            wheel_mode: TabWheelMode::default(),
+            scroll: None,
+            on_new_tab: None,
+            on_split: None,
+            on_menu: None,
+            split_model: GridSplitModel::default(),
+            split_icon_override: None,
             sheet_press: None,
         }
     }
@@ -461,6 +826,42 @@ impl GroupedTabStrip {
 
     pub fn with_cycle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_cycle = Some(Rc::new(handler));
+        self.wheel_mode = TabWheelMode::Cycle;
+        self
+    }
+
+    pub fn with_wheel_mode(mut self, wheel_mode: TabWheelMode) -> Self {
+        self.wheel_mode = wheel_mode;
+        self
+    }
+
+    pub fn with_scroll(mut self, scroll: GroupedTabScroll) -> Self {
+        self.scroll = Some(scroll);
+        self
+    }
+
+    pub fn with_new_tab(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_new_tab = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn with_split(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_split = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn with_menu(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_menu = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn with_split_model(mut self, split_model: GridSplitModel) -> Self {
+        self.split_model = split_model;
+        self
+    }
+
+    pub fn with_split_icon(mut self, icon: IconName) -> Self {
+        self.split_icon_override = Some(icon);
         self
     }
 
@@ -473,6 +874,135 @@ impl GroupedTabStrip {
     pub fn with_sheet_press(mut self, press: TabPress) -> Self {
         self.sheet_press = Some(press);
         self
+    }
+}
+
+fn split_icon_for(
+    split_model: GridSplitModel,
+    override_icon: Option<IconName>,
+) -> (IconName, SharedString) {
+    match split_model {
+        GridSplitModel::Default2x2(layout) => (layout.icon(), SharedString::from(layout.label())),
+        GridSplitModel::Custom => (
+            override_icon.unwrap_or(IconName::Columns2),
+            SharedString::from("Split panes"),
+        ),
+    }
+}
+
+fn shared_control(
+    id: &str,
+    aria_label: SharedString,
+    icon: IconName,
+    ink_rgba: gpui::Rgba,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    controls::block_panel_press(
+        div()
+            .id(ElementId::from(SharedString::from(id)))
+            .role(Role::Button)
+            .aria_label(aria_label)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(6.))
+            .focusable()
+            .tab_index(0)
+            .child(icons::sized_icon(icon, 16., ink_rgba))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = true;
+                cx.stop_propagation();
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                on_click(window, cx);
+            }),
+    )
+    .into_any_element()
+}
+
+/// Shared new-tab / split / menu controls, in that order. Returns `None`
+/// when no handler is set. Split layout is inferred from pane counts by the
+/// caller via `GridSplitLayout::from_pane_count`; this helper only renders
+/// the buttons.
+fn shared_controls(
+    strip_id: &str,
+    ink_rgba: gpui::Rgba,
+    on_new_tab: Option<GroupedActionHandler>,
+    on_split: Option<GroupedSplitHandler>,
+    on_menu: Option<GroupedActionHandler>,
+    split_model: GridSplitModel,
+    split_icon_override: Option<IconName>,
+) -> Option<AnyElement> {
+    if on_new_tab.is_none() && on_split.is_none() && on_menu.is_none() {
+        return None;
+    }
+    let mut row = div().flex().items_center().gap(px(4.)).flex_none();
+    if let Some(handler) = on_new_tab {
+        let prefix = format!("{}-new-tab", strip_id);
+        row = row.child(shared_control(
+            &prefix,
+            SharedString::from("New tab"),
+            IconName::Plus,
+            ink_rgba,
+            move |window, cx| handler(window, cx),
+        ));
+    }
+    if let Some(handler) = on_split {
+        let (icon, label) = split_icon_for(split_model, split_icon_override);
+        let prefix = format!("{}-split", strip_id);
+        let control = div()
+            .id(ElementId::from(SharedString::from(prefix)))
+            .role(Role::Button)
+            .aria_label(label)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(6.))
+            .focusable()
+            .tab_index(0)
+            .child(icons::sized_icon(icon, 16., ink_rgba))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.default_global::<ButtonLightFocus>().control_down = true;
+                cx.stop_propagation();
+            })
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                handler(event.modifiers().alt, window, cx);
+            });
+        row = row.child(controls::block_panel_press(control).into_any_element());
+    }
+    if let Some(handler) = on_menu {
+        let prefix = format!("{}-menu", strip_id);
+        row = row.child(shared_control(
+            &prefix,
+            SharedString::from("Menu"),
+            IconName::Menu,
+            ink_rgba,
+            move |window, cx| handler(window, cx),
+        ));
+    }
+    Some(row.into_any_element())
+}
+
+fn combine_trailing(
+    shared: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+) -> Option<AnyElement> {
+    match (shared, trailing) {
+        (None, trailing) => trailing,
+        (shared, None) => shared,
+        (Some(shared), Some(trailing)) => Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(shared)
+                .child(trailing)
+                .into_any_element(),
+        ),
     }
 }
 
@@ -502,13 +1032,38 @@ pub fn grouped_tabs_folder(
         on_reorder,
         on_cycle,
         on_reveal_change,
+        wheel_mode,
+        scroll: _scroll,
+        on_new_tab,
+        on_split,
+        on_menu,
+        split_model,
+        split_icon_override,
         sheet_press: _sheet_press,
     } = strip;
     // Forwarded fields are consumed by the folder pipeline below: `label`
     // becomes the strip's accessible name via the first entry, `metrics`/
     // `width` size the strip viewport, and `sheet_press` couples the ear
     // to the panel. See tab_folder_styled_with_options.
-    let _ = (_label, _metrics, _width, _sheet_press);
+    let _ = (_label, _metrics, _width, _sheet_press, _scroll);
+    // Viewport mode disables group cycling in the folder pipeline; the
+    // pipeline's own viewport scroll handles wheel input instead.
+    let on_cycle = (wheel_mode == TabWheelMode::Cycle)
+        .then_some(on_cycle)
+        .flatten();
+    let ink_rgba = crate::theme::materials::to_rgba(style.inactive_ink);
+    let trailing = combine_trailing(
+        shared_controls(
+            &id,
+            ink_rgba,
+            on_new_tab,
+            on_split,
+            on_menu,
+            split_model,
+            split_icon_override,
+        ),
+        trailing,
+    );
     let entries = groups
         .into_iter()
         .map(|group| {
@@ -728,6 +1283,13 @@ pub fn grouped_tabs(
         on_reorder,
         on_cycle,
         on_reveal_change,
+        wheel_mode,
+        scroll,
+        on_new_tab,
+        on_split,
+        on_menu,
+        split_model,
+        split_icon_override,
         sheet_press,
     } = strip;
     let reduced_motion = tokens.preferences().reduced_motion;
@@ -738,11 +1300,19 @@ pub fn grouped_tabs(
     } else {
         active_group.min(groups.len() - 1)
     };
+    let viewport_mode = wheel_mode == TabWheelMode::Viewport || on_cycle.is_none();
     let units: Vec<usize> = groups
         .iter()
         .map(|group| group.panes.len().max(1))
         .collect();
     let layout = GroupedTabLayout::new(viewport, &units, active_group, &metrics);
+    // In viewport mode render every group and shift the row by the scroll
+    // offset; cycle mode keeps the windowed layout.
+    let visible_indices: Vec<usize> = if viewport_mode {
+        (0..groups.len()).collect()
+    } else {
+        layout.range().collect()
+    };
     reveal.update_with_duration(window, reduced_motion, true, metrics.reveal_duration);
 
     let tabs_room = viewport
@@ -761,17 +1331,17 @@ pub fn grouped_tabs(
             0.
         }
     };
-    let used_visible: f32 = layout
-        .range()
-        .filter_map(|index| groups.get(index))
+    let used_visible: f32 = visible_indices
+        .iter()
+        .filter_map(|index| groups.get(*index))
         .map(|group| layout.width * group.panes.len().max(1) as f32 + close_alloc_for(group))
         .sum::<f32>()
-        + metrics.gap * layout.count.saturating_sub(1) as f32;
+        + metrics.gap * visible_indices.len().saturating_sub(1) as f32;
     let headroom = (tabs_room - used_visible).max(0.);
     let hovered_pane = reveal.hovered_pane();
     let hover_started = reveal.hover_started();
     let mut sizes = vec![GroupSizing::default(); groups.len()];
-    for index in layout.range() {
+    for index in visible_indices.iter().copied() {
         let Some(group) = groups.get(index) else {
             continue;
         };
@@ -828,7 +1398,7 @@ pub fn grouped_tabs(
     let groups_len = groups.len();
     let mut group_elements = Vec::new();
     for (index, group) in groups.into_iter().enumerate() {
-        if !layout.range().contains(&index) {
+        if !visible_indices.contains(&index) {
             continue;
         }
         let sizing = sizes.get(index).copied().unwrap_or_default();
@@ -1206,6 +1776,19 @@ pub fn grouped_tabs(
     }
 
     let modifiers_notify = on_reveal_change.clone();
+    // Viewport scroll state. Without a supplied handle, a local one is
+    // used for this render; callers wanting persistence use `.with_scroll`.
+    let scroll_state: GroupedTabScroll = scroll.unwrap_or_default();
+    let total_content_width: f32 = sizes.iter().map(|size| size.total_width).sum::<f32>()
+        + metrics.gap * groups_len.saturating_sub(1) as f32;
+    let max_offset = (total_content_width - tabs_room).max(0.);
+    if viewport_mode {
+        scroll_state.clamp_max(max_offset);
+        if scroll_state.advance(reduced_motion) {
+            window.request_animation_frame();
+        }
+    }
+    let scroll_offset = scroll_state.offset();
     let tabs = div()
         .id(ElementId::from(id.clone()))
         .role(Role::TabList)
@@ -1215,13 +1798,17 @@ pub fn grouped_tabs(
         .flex_none()
         .h(px(metrics.height))
         .gap(px(metrics.gap))
+        .ml(px(-scroll_offset))
         .on_modifiers_changed(move |_, window, cx| {
             notify(&modifiers_notify, window, cx);
         })
         .children(group_elements);
 
-    let has_overflow_left = layout.start > 0;
-    let has_overflow_right = layout.start + layout.count < groups_len;
+    let (has_overflow_left, has_overflow_right) = if viewport_mode {
+        (scroll_offset > 0.5, scroll_offset < max_offset - 0.5)
+    } else {
+        (layout.start > 0, layout.start + layout.count < groups_len)
+    };
     let fade_color = gpui::Rgba {
         a: crate::theme::materials::to_rgba(tokens.accent).a * 0.38,
         ..crate::theme::materials::to_rgba(tokens.accent)
@@ -1233,11 +1820,49 @@ pub fn grouped_tabs(
         .flex_none()
         .overflow_hidden()
         .h(px(metrics.height))
-        .when_some(on_cycle, |el, cycle| {
-            el.on_scroll(move |event, window, cx| {
-                let delta = event.delta.pixel_delta(px(16.));
-                if let Some(forward) = cycle_direction(f32::from(delta.x), f32::from(delta.y)) {
-                    cycle(forward, window, cx);
+        .when(viewport_mode, |el| el.max_w(px(tabs_room.max(0.))))
+        .when(!viewport_mode, |el| {
+            el.when_some(on_cycle, |el, cycle| {
+                el.on_scroll(move |event, window, cx| {
+                    let delta = event.delta.pixel_delta(px(16.));
+                    if let Some(forward) = cycle_direction(f32::from(delta.x), f32::from(delta.y)) {
+                        cycle(forward, window, cx);
+                    }
+                })
+            })
+        })
+        .when(viewport_mode, |el| {
+            let scroll = scroll_state.clone();
+            el.on_scroll(move |event, window, _cx| {
+                // Discrete notches report Lines; ease them by a fixed
+                // px step, accumulating from the in-flight target so
+                // rapid notches add up. Pixels (trackpad) pass through
+                // directly via the offset.
+                match event.delta {
+                    gpui::ScrollDelta::Lines(point) => {
+                        let (delta_x, delta_y) = if point.x.abs() > point.y.abs() {
+                            (point.x * 48., 0.)
+                        } else {
+                            (0., point.y * 48.)
+                        };
+                        let next =
+                            scroll_offset_step(scroll.target(), max_offset, delta_x, delta_y);
+                        if reduced_motion {
+                            scroll.set_offset(next);
+                        } else {
+                            scroll.set_target(next);
+                            window.request_animation_frame();
+                        }
+                    }
+                    gpui::ScrollDelta::Pixels(point) => {
+                        let next = scroll_offset_step(
+                            scroll.offset(),
+                            max_offset,
+                            f32::from(point.x),
+                            f32::from(point.y),
+                        );
+                        scroll.set_offset(next);
+                    }
                 }
             })
         })
@@ -1261,6 +1886,19 @@ pub fn grouped_tabs(
             ))
         });
 
+    let ink_rgba = crate::theme::materials::to_rgba(style.inactive_ink);
+    let trailing = combine_trailing(
+        shared_controls(
+            &id,
+            ink_rgba,
+            on_new_tab,
+            on_split,
+            on_menu,
+            split_model,
+            split_icon_override,
+        ),
+        trailing,
+    );
     let mut strip_row = div()
         .flex()
         .items_end()
@@ -1501,5 +2139,205 @@ mod forwarded_fields_tests {
         assert_eq!(strip.width, Some(320.));
         assert_eq!(strip.metrics, super::GroupedTabMetrics::default());
         assert!(strip.sheet_press.is_none());
+    }
+}
+
+#[cfg(test)]
+mod issue_111_112_tests {
+    use super::*;
+
+    #[test]
+    fn test_tab_group_scroll_offset_step_dominant_axis_and_clamps() {
+        assert_eq!(scroll_offset_step(10., 100., 5., -2.), 15.);
+        assert_eq!(scroll_offset_step(10., 100., -5., -2.), 5.);
+        assert_eq!(scroll_offset_step(10., 100., 2., -8.), 18.);
+        assert_eq!(scroll_offset_step(10., 100., 2., 8.), 2.);
+        assert_eq!(scroll_offset_step(10., 100., 0., 0.), 10.);
+        assert_eq!(scroll_offset_step(95., 100., 0., -48.), 100.);
+        assert_eq!(scroll_offset_step(5., 100., 0., 48.), 0.);
+        assert_eq!(scroll_offset_step(10., 0., 0., -48.), 0.);
+        assert_eq!(scroll_offset_step(10., -5., 0., -48.), 0.);
+    }
+
+    #[test]
+    fn test_tab_group_scroll_defaults_and_wheel_mode_builders() {
+        assert_eq!(TabWheelMode::default(), TabWheelMode::Viewport);
+        let scroll = GroupedTabScroll::default();
+        assert_eq!(scroll.offset(), 0.);
+        scroll.set_offset(42.);
+        assert_eq!(scroll.offset(), 42.);
+        assert_eq!(GroupedTabScroll::new().offset(), 0.);
+
+        let style = TabStyle::default();
+        let strip = GroupedTabStrip::new("tabs", "Tabs", Vec::new(), style);
+        assert_eq!(strip.wheel_mode, TabWheelMode::Viewport);
+        assert!(strip.scroll.is_none());
+        let strip = strip.with_cycle(|_, _, _| {});
+        assert_eq!(strip.wheel_mode, TabWheelMode::Cycle);
+        let strip = strip.with_wheel_mode(TabWheelMode::Viewport);
+        assert_eq!(strip.wheel_mode, TabWheelMode::Viewport);
+        assert!(strip.on_cycle.is_some());
+        let strip = strip.with_scroll(GroupedTabScroll::default());
+        assert!(strip.scroll.is_some());
+    }
+
+    #[test]
+    fn test_tab_group_scroll_clamp_max_preserves_in_flight_target() {
+        let scroll = GroupedTabScroll::default();
+        scroll.set_offset(10.);
+        // In-flight eased target below the cap must survive clamping.
+        scroll.set_target(60.);
+        scroll.clamp_max(100.);
+        assert_eq!(scroll.target(), 60.);
+        assert_eq!(scroll.offset(), 10.);
+        // A target above the cap is clamped, without resetting to offset.
+        scroll.set_target(150.);
+        scroll.clamp_max(100.);
+        assert_eq!(scroll.target(), 100.);
+        assert_eq!(scroll.offset(), 10.);
+        // An offset above the cap is clamped as well.
+        scroll.set_offset(150.);
+        scroll.clamp_max(100.);
+        assert_eq!(scroll.offset(), 100.);
+        assert_eq!(scroll.target(), 100.);
+        // Rapid steps accumulate from the target, not the offset.
+        let scroll = GroupedTabScroll::default();
+        scroll.set_offset(0.);
+        scroll.set_target(scroll_offset_step(scroll.target(), 100., 0., -48.));
+        assert_eq!(scroll.target(), 48.);
+        scroll.set_target(scroll_offset_step(scroll.target(), 100., 0., -48.));
+        assert_eq!(scroll.target(), 96.);
+        assert_eq!(scroll.offset(), 0.);
+    }
+
+    #[test]
+    fn test_tab_group_grid_split_advance_normal() {
+        use GridSplitLayout as L;
+        assert_eq!(L::Single.advance(false), L::Vertical);
+        for layout in [
+            L::Vertical,
+            L::Horizontal,
+            L::ThreeVerticalLeft,
+            L::ThreeVerticalRight,
+            L::ThreeHorizontalTop,
+            L::ThreeHorizontalBottom,
+        ] {
+            assert_eq!(layout.advance(false), L::Grid2x2);
+        }
+        assert_eq!(L::Grid2x2.advance(false), L::Single);
+    }
+
+    #[test]
+    fn test_tab_group_grid_split_advance_alt() {
+        use GridSplitLayout as L;
+        assert_eq!(L::Single.advance(true), L::ThreeVerticalLeft);
+        assert_eq!(L::Vertical.advance(true), L::ThreeVerticalLeft);
+        assert_eq!(L::Horizontal.advance(true), L::ThreeHorizontalTop);
+        assert_eq!(L::ThreeVerticalLeft.advance(true), L::ThreeVerticalRight);
+        assert_eq!(L::ThreeVerticalRight.advance(true), L::ThreeHorizontalTop);
+        assert_eq!(
+            L::ThreeHorizontalTop.advance(true),
+            L::ThreeHorizontalBottom
+        );
+        assert_eq!(L::ThreeHorizontalBottom.advance(true), L::Grid2x2);
+        assert_eq!(L::Grid2x2.advance(true), L::Horizontal);
+    }
+
+    #[test]
+    fn test_tab_group_grid_split_slots_and_counts() {
+        use GridSplitLayout as L;
+        let slot = |col, row, cs, rs| GridSlot {
+            col,
+            row,
+            col_span: cs,
+            row_span: rs,
+        };
+        assert_eq!(L::Single.slots(), &[slot(0, 0, 2, 2)]);
+        assert_eq!(L::Vertical.slots(), &[slot(0, 0, 1, 2), slot(1, 0, 1, 2)]);
+        assert_eq!(L::Horizontal.slots(), &[slot(0, 0, 2, 1), slot(0, 1, 2, 1)]);
+        assert_eq!(
+            L::ThreeVerticalLeft.slots(),
+            &[slot(0, 0, 1, 2), slot(1, 0, 1, 1), slot(1, 1, 1, 1)]
+        );
+        assert_eq!(
+            L::ThreeVerticalRight.slots(),
+            &[slot(0, 0, 1, 1), slot(0, 1, 1, 1), slot(1, 0, 1, 2)]
+        );
+        assert_eq!(
+            L::ThreeHorizontalTop.slots(),
+            &[slot(0, 0, 2, 1), slot(0, 1, 1, 1), slot(1, 1, 1, 1)]
+        );
+        assert_eq!(
+            L::ThreeHorizontalBottom.slots(),
+            &[slot(0, 0, 1, 1), slot(1, 0, 1, 1), slot(0, 1, 2, 1)]
+        );
+        // TL=1, TR=2, BL=3, BR=4 in ear order.
+        assert_eq!(
+            L::Grid2x2.slots(),
+            &[
+                slot(0, 0, 1, 1),
+                slot(1, 0, 1, 1),
+                slot(0, 1, 1, 1),
+                slot(1, 1, 1, 1)
+            ]
+        );
+        assert_eq!(L::Single.pane_count(), 1);
+        assert_eq!(L::Vertical.pane_count(), 2);
+        assert_eq!(L::ThreeVerticalLeft.pane_count(), 3);
+        assert_eq!(L::Grid2x2.pane_count(), 4);
+        for (count, expected) in [
+            (0, L::Single),
+            (1, L::Single),
+            (2, L::Vertical),
+            (3, L::ThreeVerticalLeft),
+            (4, L::Grid2x2),
+            (9, L::Grid2x2),
+        ] {
+            assert_eq!(L::from_pane_count(count), expected);
+            assert_eq!(expected.pane_count(), expected.pane_count().max(1));
+        }
+        for layout in [
+            L::Single,
+            L::Vertical,
+            L::Horizontal,
+            L::ThreeVerticalLeft,
+            L::ThreeVerticalRight,
+            L::ThreeHorizontalTop,
+            L::ThreeHorizontalBottom,
+            L::Grid2x2,
+        ] {
+            assert_eq!(layout.slots().len(), layout.pane_count());
+            assert!(!layout.label().is_empty());
+        }
+        assert_eq!(L::Single.icon(), IconName::Columns2);
+        assert_eq!(L::Horizontal.icon(), IconName::Rows2);
+        assert_eq!(L::ThreeVerticalLeft.icon(), IconName::Columns2PlusLeft);
+        assert_eq!(L::ThreeVerticalRight.icon(), IconName::Columns2PlusRight);
+        assert_eq!(L::ThreeHorizontalTop.icon(), IconName::Rows2PlusTop);
+        assert_eq!(L::ThreeHorizontalBottom.icon(), IconName::Rows2PlusBottom);
+        assert_eq!(L::Grid2x2.icon(), IconName::LayoutGrid);
+    }
+
+    #[test]
+    fn test_tab_group_split_model_default_and_shared_control_builders() {
+        assert_eq!(
+            GridSplitModel::default(),
+            GridSplitModel::Default2x2(GridSplitLayout::Single)
+        );
+        let strip = GroupedTabStrip::new("tabs", "Tabs", Vec::new(), TabStyle::default())
+            .with_new_tab(|_, _| {})
+            .with_split(|_, _, _| {})
+            .with_menu(|_, _| {})
+            .with_split_model(GridSplitModel::Custom)
+            .with_split_icon(IconName::LayoutGrid);
+        assert!(strip.on_new_tab.is_some());
+        assert!(strip.on_split.is_some());
+        assert!(strip.on_menu.is_some());
+        assert_eq!(strip.split_model, GridSplitModel::Custom);
+        assert_eq!(strip.split_icon_override, Some(IconName::LayoutGrid));
+        assert_eq!(
+            split_icon_for(GridSplitModel::Custom, Some(IconName::LayoutGrid)),
+            (IconName::LayoutGrid, SharedString::from("Split panes"))
+        );
     }
 }
