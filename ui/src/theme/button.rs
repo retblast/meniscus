@@ -96,7 +96,7 @@ pub fn icon_button(
     enabled: bool,
     tokens: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let size = px(tokens.controls.target);
     let content = gpui::div()
         .w(size)
@@ -141,7 +141,7 @@ pub fn icon_button_with_focus(
     tokens: &Tokens,
     focus_handle: &gpui::FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let size = px(tokens.controls.target);
     let content = gpui::div()
         .w(size)

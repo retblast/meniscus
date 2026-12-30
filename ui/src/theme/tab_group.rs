@@ -1046,7 +1046,7 @@ fn shared_control(
         cx.stop_propagation();
         on_click(window, cx);
     };
-    let control: AnyElement = match focus {
+    let control = match focus {
         Some(focus_handle) => button::icon_button_with_focus(
             id,
             aria_label,
@@ -1056,17 +1056,10 @@ fn shared_control(
             tokens,
             focus_handle,
             on_click,
-        )
-        .into_any_element(),
-        None => button::icon_button(id, aria_label, icon_el, None, true, tokens, on_click)
-            .into_any_element(),
+        ),
+        None => button::icon_button(id, aria_label, icon_el, None, true, tokens, on_click),
     };
-    // `icon_button` returns an opaque `impl IntoElement`, so `aria_expanded`
-    // is applied on an id-bearing wrapper div instead.
-    let control = div()
-        .id(ElementId::Name(SharedString::from(format!("{id}-aria"))))
-        .when_some(aria_expanded, |d, expanded| d.aria_expanded(expanded))
-        .child(control);
+    let control = control.when_some(aria_expanded, |c, expanded| c.aria_expanded(expanded));
     controls::block_panel_press(control).into_any_element()
 }
 
