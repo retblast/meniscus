@@ -36,18 +36,96 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 `agents/README.md`. Keep the guidance agnostic to the coding tool and model.
 <!-- rsuite-agent-layers:end -->
 
-## Hard rules (summary)
+## Hard rules
 
-- **Evidence first:** read nearest instructions and plan; run `git rev-parse --show-toplevel`, `git status --short --branch`, `git rev-parse HEAD`, `git worktree list`; preserve concurrent work; trace one input source → state → visible result; locate nearest test before editing; inspect missing APIs instead of inventing them; change only requested repos; keep reference apps read-only unless in scope. Report limitations upstream (missing API/control/icon/defect) in the owning repo with revision, minimal repro, observed vs expected, workaround — never silently work around it.
-- **Parallel work:** exclusive paths/roles, agree interfaces first, one integrator owns shared interfaces/manifests/lockfiles/release metadata; leave handoff (worktree, branch, HEAD, goal, constraints, changed files, verified results, active jobs, next step); verify handoff on resumption; PR stacks: compare head vs declared base, land dependencies first, re-check base/head/CI, stop on unexpected commits/conflicts. After local checks on head, PR body: `- [x] Verified locally (<first 7 chars of head SHA>)`.
-- **HTML first for visible surfaces:** build/update local HTML mock first (source revision, fixtures, viewport, scale, fonts, states); require 1:1 correspondence, stable IDs in both, same inputs/frame timing, compare bounds/text/roles/states/colours/shadows/pixels; dump alone cannot prove composited image; fail on missing/unexpected differences, do not relax thresholds or update goldens silently; keep private data out of dumps.
-- **Mock kit:** `docs/mocks/kit/` (tokens.css generated from `core/src/theme/`, verified by `meniscus-core` test) implements matte sea-glass / optical clear pebble recipes; do not reintroduce glossy/candy highlights; regenerate tokens.css when editing tokens/controls; consumers reuse the kit, do not rebuild control styles.
-- **Shared behavior:** inherit user interface/serif/monospace/emoji families (shell owns suite prefs; app fonts scoped to content); reuse shared controls before adding one; keep visual constants in owning token/component, domain logic in app; separate focus/selection/activation/pending/disabled/failure; accessible names/roles/values; test keyboard, pointer, dismissal, focus restoration, repeated input; preserve layout/hit targets through animation; pressure local to active child; respect reduced motion/high contrast/reduced transparency; body text 4.5:1, meaningful marks 3:1; actionable errors, technical detail in diagnostics; never log secrets/clipboard/terminal contents/user documents; smooth scrolling everywhere (ease wheel notches/key paging, trackpad/touch direct, snap under `reduced_motion`, never jump on a wheel notch); continuous animation/meters resource-smart (gate on active, finite where always-visible, rate-limit/deadband noisy sensors, isolate continuous motion to small damaged region/subsurface — see `docs/design-guide.md`); tab stone-gradient matches content type (see `docs/design-guide.md`).
-- **Rust/Nix:** follow `rust10x` (small modules, explicit ownership, narrow public APIs, typed errors, focused tests; consult rust10x base guides before error types/layout/tests/constructors; match surrounding style in light legacy edits). Sole departure: error `Display` prints readable message, not `{self:?}`. `Default` for zero-arg values; `new` for args, `from_...` conversions, `with_...(self) -> Self` consuming builders, `set_...(&mut self)` setters; `impl Into<...>` for multiple string/path types. `Default`/`From`/`FromStr`/traits in own `impl` blocks. Macros via `use`, unqualified. Blank line before commented/attributed field/variant (unless first). Delete dead code or gate `#[cfg(test)]`; prefer `forbid(dead_code)`/`forbid(unused_imports)`; keep `main.rs` items private. `main.rs`/`mod.rs` only wiring (`mod`/`use`/`fn main`); implementations in sibling files; modules with children are directories with `mod.rs` (never `x.rs` beside `x/`). Suppress lints only with `#[expect(lint, reason = "...")]` narrowest item; no file-level `#![allow]`/`#![expect]`. Typed `crate::Result<T>`/`crate::Error` (or `Clone`/`PartialEq` `Failure` for channels/state); never `Result<_, String>` or bare `String` error fields. Avoid `unwrap()`/`expect()` including tests; use `?`, `let ... else`, `unwrap_or_else`; recover poisoned mutex via `.lock().unwrap_or_else(PoisonError::into_inner)`. Strict clippy: `uninlined_format_args`, `ref_patterns`, `collapsible_if`, `derivable_impls`, `wrong_self_convention`, `manual_pattern_char_comparison`. Diagnostics via `log::error!`/`warn!`/`info!`/`debug!`; stdout/stderr only for CLI/test output. App must not lag: featureful and fast, never stall input/layout/paint. Async by default where safe (file/process/D-Bus/socket/font/image/locale/compositor off UI thread; bound queues/retries; handle cancellation/stale replies/lost services/shutdown); named threads via `std::thread::Builder::new().name(...)`, propagate `io::Error` instead of panicking with `std::thread::spawn`. `cx.notify()` after state changes; never repaint at idle. Separate saved from effective settings; respect read-only policy; never edit generated files in place; validate before replacing live state; test startup without provider, reconnect, invalid input, recovery. direnv for Cargo (root `.envrc` `use flake`, ignore `.direnv/`, `direnv allow` once; run Cargo directly in loaded shell; `direnv exec . cargo check|test` for loops; `nix build` for final packaging; `nix develop --command` only for CI/one-offs). Nix reproducible: pin deps, review lockfiles, no absolute checkout paths, versions from `Cargo.toml` in `flake.nix`, dev shell `--locked`; never activate host config/change system services in verification. Expose `overlays.default = final: _prev: { <name> = import ./default.nix { pkgs = final; }; };` (or `callPackage`) so NixOS can use `pkgs.<name>`; keep `packages.<system>.default` aligned; `nixosModules.default` package defaults to same definition against `pkgs`.
-- **GPUI fork:** `retblast/gpui` `main` mirrors upstream; fork work on `meniscus` (rebased onto upstream `main`). Pin consumers to a `meniscus` commit; same revision across workspace crates.
-- **Consumers:** resolve `retblast/meniscus` from `main` (gpui revision from `meniscus/Cargo.lock`); do not copy pins from sibling apps (`rterm`/`rshell` may lag). Reuse `meniscus_ui::tab::tab_folder_styled` + `TabStyle::from_tokens` for River Slate tabs/paper sheets. Check app docs/`flake.nix` for stale toolkit refs (e.g. GTK4) before choosing a UI stack. Consumer-facing change on `main` (public API/tokens/shared contracts/visible control behavior — not internals/docs-only): sync single rolling `Sync meniscus pin` issue per affected repo via `.github/workflows/notify-consumers.yml` or `scripts/notify-consumers` against `agents/consumers.txt`; update existing open issue, never duplicates. See `agents/consumer-ui.md` (Golden Path Checklist first) and `agents/compositor-contract.md`.
-- **Versions:** SemVer 2.0.0; one increment per PR on `main`. On `0.y.z`: breaking → minor, additive → minor, fixes/refinements/internals/docs → patch. Version only in `[package]` of `Cargo.toml`; `cargo update -p <crate> --offline` for `--locked`; `flake.nix` reads from `Cargo.toml`. Verify strictly higher than existing tags and `main` before tagging `vX.Y.Z` / publishing GitHub Release.
-- **Verification/handoff:** focused regression first, then formatting, strict lint, locked tests, project build; check exit status and nonzero test counts (skipped/empty filter proves nothing). Descriptive tests `test_<module_path>_<function>_<variant>` returning `Result<()>` where practical. Isolate displays/session buses/sockets/home/config: unset `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `DBUS_SESSION_BUS_ADDRESS`; disposable compositor for native input/screenshots; never drive live desktop; browser mocks are references; verify native separately at narrow/wide and integer/fractional scale. Review actual staged diff for unrelated edits/credentials/personal data/scratch; independently buildable, focused commits; follow release policy; push/publish only on explicit request. Update plan after each verified milestone (evidence, gaps, next steps); handoff includes branch/HEAD/changed paths/active jobs; distinguish local/pushed/released/running versions.
+### Evidence and upstream reporting
+
+- Read nearest instructions and plan before editing.
+- Run `git rev-parse --show-toplevel`, `git status --short --branch`, `git rev-parse HEAD`, and `git worktree list`.
+- Preserve concurrent work. Change only requested repos. Keep reference apps read-only unless in scope.
+- Trace one input source -> state -> visible result. Locate the nearest test before editing.
+- Inspect missing APIs instead of inventing them.
+- Report limitations upstream (missing API, control, icon, or defect) in the owning repo with revision, minimal repro, observed vs expected, and workaround. Never silently work around them.
+
+### Parallel work and PR stacks
+
+- Assign exclusive paths and roles. Agree on interfaces first.
+- One integrator owns shared interfaces, manifests, lockfiles, and release metadata.
+- Leave a handoff with worktree, branch, `HEAD`, goal, constraints, changed files, verified results, active jobs, and next step. Verify the handoff on resumption.
+- For PR stacks, compare head vs declared base, land dependencies first, re-check base/head/CI, and stop on unexpected commits or conflicts.
+- After local checks pass on head, add `- [x] Verified locally (<first 7 chars of head SHA>)` to the PR body.
+
+### HTML-first visual verification and mock kit
+
+- For visible surfaces, build or update the local HTML mock first (source revision, fixtures, viewport, scale, fonts, states).
+- Require 1:1 correspondence, stable IDs in both mock and native UI, and matching inputs and frame timing.
+- Compare bounds, text, roles, states, colors, shadows, and pixels. A dump alone cannot prove the composited image.
+- Fail on missing or unexpected differences. Do not relax thresholds or update goldens silently. Keep private data out of dumps.
+- `docs/mocks/kit/` (`tokens.css` generated from `core/src/theme/`, verified by a `meniscus-core` test) implements matte sea-glass / optical clear pebble recipes.
+- Do not reintroduce glossy or candy highlights. Regenerate `tokens.css` when editing tokens or controls. Consumers reuse the kit instead of rebuilding control styles.
+
+### Shared behavior and UI
+
+- Inherit UI, serif, monospace, and emoji font families from the shell; scope app fonts to content.
+- Reuse shared controls before adding one. Keep visual constants in the owning token or component, and domain logic in the app.
+- Separate focus, selection, activation, pending, disabled, and failure states. Provide accessible names, roles, and values.
+- Test keyboard, pointer, dismissal, focus restoration, and repeated input. Preserve layout and hit targets through animation. Keep pressure local to the active child.
+- Respect reduced motion, high contrast, and reduced transparency. Keep body text at 4.5:1 contrast and meaningful marks at 3:1.
+- Write actionable errors and put technical detail in diagnostics. Never log secrets, clipboard data, terminal contents, or user documents.
+- Ease wheel notches and key paging everywhere; keep trackpad and touch direct; snap under `reduced_motion`. Never jump on a wheel notch.
+- Keep continuous animations and meters resource-smart: gate on active state, keep always-visible ones finite, rate-limit and deadband noisy sensors, and isolate motion to small damaged regions or subsurfaces (see `docs/design-guide.md`).
+- Match tab stone-gradient style to content type (see `docs/design-guide.md`).
+
+### Rust and Nix
+
+- Follow `rust10x` (small modules, explicit ownership, narrow public APIs, typed errors, focused tests). Consult rust10x base guides before changing error types, layout, tests, or constructors. Match surrounding style in light legacy edits.
+- Sole departure from `rust10x`: error `Display` prints a readable message, not `{self:?}`.
+- Constructors and builders: `Default` for zero-arg values, `new` for args, `from_...` for conversions, `with_...(self) -> Self` for consuming builders, `set_...(&mut self)` for setters, and `impl Into<...>` for multiple string or path types.
+- Put `Default`, `From`, `FromStr`, and other traits in their own `impl` blocks. Import macros via `use` and call them unqualified.
+- Put a blank line before a commented or attributed field/variant unless it is first.
+- Delete dead code or gate it with `#[cfg(test)]`. Prefer `forbid(dead_code)` and `forbid(unused_imports)`. Keep `main.rs` items private.
+- Keep `main.rs` and `mod.rs` to wiring only (`mod`, `use`, `fn main`); put implementations in sibling files. Modules with children use directories with `mod.rs` (never `x.rs` beside `x/`).
+- Suppress lints only with `#[expect(lint, reason = "...")]` on the narrowest item; no file-level `#![allow]` or `#![expect]`.
+- Use typed `crate::Result<T>` / `crate::Error` (or `Clone` + `PartialEq` `Failure` for channels and state). Never use `Result<_, String>` or bare `String` error fields.
+- Avoid `unwrap()` and `expect()`, including in tests. Use `?`, `let ... else`, or `unwrap_or_else`. Recover poisoned mutexes via `.lock().unwrap_or_else(PoisonError::into_inner)`.
+- Strict clippy lints: `uninlined_format_args`, `ref_patterns`, `collapsible_if`, `derivable_impls`, `wrong_self_convention`, `manual_pattern_char_comparison`.
+- Emit diagnostics via `log::error!`, `warn!`, `info!`, and `debug!`. Use stdout/stderr only for CLI or test output.
+- Apps must not lag: run file, process, D-Bus, socket, font, image, locale, and compositor work async off the UI thread. Bound queues and retries. Handle cancellation, stale replies, lost services, and shutdown.
+- Create named threads with `std::thread::Builder::new().name(...)` and propagate `io::Error` instead of panicking with `std::thread::spawn`.
+- Call `cx.notify()` after state changes; never repaint at idle. Separate saved from effective settings, respect read-only policy, never edit generated files in place, validate before replacing live state, and test startup without provider, reconnect, invalid input, and recovery.
+- Use `direnv` for Cargo loops (root `.envrc` with `use flake`, ignore `.direnv/`, run `direnv allow` once; run `direnv exec . cargo check|test`). Use `nix build` for final packaging and `nix develop --command` only for CI or one-offs.
+- Keep Nix reproducible: pin deps, review lockfiles, avoid absolute checkout paths, read versions from `Cargo.toml` in `flake.nix`, and keep dev shells `--locked`. Never activate host config or change system services during verification.
+- Expose `overlays.default = final: _prev: { <name> = import ./default.nix { pkgs = final; }; };` (or `callPackage`) so NixOS can use `pkgs.<name>`. Keep `packages.<system>.default` aligned and point `nixosModules.default` to the same package definition against `pkgs`.
+
+### Modified forks: GPUI and wgpu
+
+- `retblast/gpui`: `main` mirrors upstream (`zed-industries/gpui`); fork work lives on `meniscus` (rebased onto upstream `main`).
+- `retblast/wgpu`: `main` mirrors upstream (`gfx-rs/wgpu`); fork work lives on `meniscus` (exposing wgpu-hal's DMA-BUF import through public `wgpu`).
+- Pin consumers to exact `meniscus` commits and keep the same revision across workspace crates. Re-verify DMA-BUF import and repin `gpui` after any `wgpu` rebase.
+- Both forks carry the shared `rsuite-agent-layers` block and follow the general rules in this guide alongside their own repo `AGENTS.md`.
+
+### Consumer apps and pinning
+
+- Resolve `retblast/meniscus` from `main` (and `gpui`/`wgpu` revisions from `meniscus/Cargo.lock`). Do not copy pins from sibling apps that may lag.
+- Reuse `meniscus_ui::tab::tab_folder_styled` and `TabStyle::from_tokens` for River Slate tabs and paper sheets.
+- Check app docs and `flake.nix` for stale toolkit references (for example GTK4) before choosing a UI stack.
+- For consumer-facing changes on `main` (public API, tokens, shared contracts, or visible control behavior — not internals or docs-only), sync the single rolling `Sync meniscus pin` issue per affected repo via `.github/workflows/notify-consumers.yml` or `scripts/notify-consumers` against `agents/consumers.txt`. Update the existing open issue instead of creating duplicates.
+- Read `agents/consumer-ui.md` (Golden Path Checklist first) and `agents/compositor-contract.md` before changing consumer chrome or compositor seams.
+
+### Versions and releases
+
+- Use SemVer 2.0.0 with one increment per PR on `main`. On `0.y.z`: breaking -> minor, additive -> minor, fixes/refinements/internals/docs -> patch.
+- Keep version only in `[package]` of `Cargo.toml`; run `cargo update -p <crate> --offline` for `--locked`; read version from `Cargo.toml` in `flake.nix`.
+- Verify the version is strictly higher than existing tags and `main` before tagging `vX.Y.Z` or publishing a GitHub Release.
+
+### Verification and handoff
+
+- Run a focused regression first, then formatting, strict lint, locked tests, and project build. Check exit status and nonzero test counts (a skipped or empty filter proves nothing).
+- Name tests `test_<module_path>_<function>_<variant>`, returning `Result<()>` where practical.
+- Isolate displays, session buses, sockets, home, and config: unset `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, and `DBUS_SESSION_BUS_ADDRESS`.
+- Use a disposable compositor for native input and screenshots; never drive the live desktop. Browser mocks are references; verify native rendering separately at narrow/wide sizes and integer/fractional scales.
+- Review the actual staged diff for unrelated edits, credentials, personal data, and scratch files. Keep commits independently buildable and focused. Push or publish only on explicit request.
+- Update the plan after each verified milestone (evidence, gaps, next steps). Include branch, `HEAD`, changed paths, and active jobs in handoffs. Distinguish local, pushed, released, and running versions.
 
 ## Topic notes (details live here, not in this file)
 

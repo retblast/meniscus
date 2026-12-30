@@ -11,7 +11,7 @@ Usage: check-pin-parity [--repos <dir1> <dir2>...]
 
 Parses gpui and wgpu git rev hashes from meniscus/Cargo.lock and verifies
 each consumer Cargo.lock matches them. With no --repos, uses sibling dirs
-(rterm, rshell, rweb, rcode) that exist and contain a Cargo.lock.
+(rterm, rshell, rweb, rcode, rfiles) that exist and contain a Cargo.lock.
 EOF
 }
 
@@ -37,7 +37,7 @@ while (($# > 0)); do
 done
 
 if ((${#repos[@]} == 0)); then
-    for name in rterm rshell rweb rcode; do
+    for name in rterm rshell rweb rcode rfiles; do
         candidate="$(dirname "$root")/$name"
         [[ -f $candidate/Cargo.lock ]] && repos+=("$candidate")
     done
