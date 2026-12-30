@@ -4,7 +4,7 @@ use meniscus_ui::theme::Color;
 mod pages;
 use meniscus_ui::{
     app, button, calendar, controls, dock, icons, level, materials, osd, panel, pebble,
-    row as row_component, slider, tab, text_input,
+    row as row_component, scrollbar, slider, tab, text_input,
     theme::{BlurCapability, Meniscus, Preferences, Tokens},
     toast, toggle, tooltip,
 };
@@ -569,6 +569,13 @@ impl Render for Gallery {
                 animated,
             ))
             .child(page)
+            .child(scrollbar::scrollbar_for_page(
+                "gallery-scrollbar",
+                &self.scroll,
+                scrollbar::ScrollbarAxis::Vertical,
+                scrollbar::ScrollbarStyle::from_tokens(tokens),
+                tokens,
+            ))
     }
 }
 
