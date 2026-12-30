@@ -48,6 +48,24 @@ fn next_title_scroll_offset(window: &Window, hover_started: Option<Instant>, ove
     )
 }
 
+/// Isolated press state for one inactive tab or grouped tab.
+///
+/// Inactive tabs must not share `shared_pressure`/`shared_press` with the
+/// selected tab and folder panel. `Pressure::shade` writes its own paint
+/// state back into `Pressure::state` during prepaint, so a shared instance
+/// would be overwritten by the panel's shade and pressing an inactive tab
+/// would animate the selected tab and sheet instead. A fresh instance per
+/// inactive tab keeps the press local. When the press selects the tab, the
+/// inactive branch is replaced by the selected branch, which uses only the
+/// shared state; the discarded local state cannot leave stale tilt on the
+/// shared sheet.
+fn inactive_tab_pressure(tokens: &Tokens) -> (Pressure, Rc<Cell<PressVisual>>) {
+    (
+        Pressure::projective(tokens),
+        Rc::new(Cell::new(PressVisual::default())),
+    )
+}
+
 /// Visual ownership for Meniscus folder tabs and grouped tabs.
 ///
 /// `TabStyle` carries every surface decision so an application can style a
@@ -985,22 +1003,16 @@ pub fn tab_folder_styled(
                 }
                 strip_tabs.push(tab.into_any_element());
             } else {
-                // Use the shared pressure state, not a fresh local one:
-                // a per-render local Pressure resets on every render, so
-                // the in-flight tilt is cancelled the moment the press
-                // selects the tab (selected branch uses shared_pressure).
-                // The shared state persists across the selection swap.
-                let pose_progress = shared_press.clone();
-                tab = shared_pressure
+                // Isolated pressure: see `inactive_tab_pressure`. The
+                // selected branch and panel keep the shared state, so
+                // this press cannot animate the selected tab or sheet.
+                let (tab_pressure, tab_press) = inactive_tab_pressure(tokens);
+                let pose_progress = tab_press.clone();
+                tab = tab_pressure
                     .track_where(tab, false, |_, _, cx| {
                         !cx.default_global::<ButtonLightFocus>().control_down
                     })
-                    .child(shared_pressure.shade(
-                        ear_radius,
-                        tokens,
-                        Some(shared_press.clone()),
-                        None,
-                    ))
+                    .child(tab_pressure.shade(ear_radius, tokens, Some(tab_press.clone()), None))
                     .child(label);
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
@@ -1420,11 +1432,11 @@ pub fn tab_folder_styled(
             )
             .absolute()
             .inset_0();
-            // Shared pressure, as for singular inactive tabs: a fresh
-            // local state would cancel the tilt when selection swaps the
-            // branch to shared_pressure.
-            let pose_progress = shared_press.clone();
-            group = shared_pressure.track_where(group, false, |_, _, cx| {
+            // Isolated pressure, as for singular inactive tabs: see
+            // `inactive_tab_pressure`.
+            let (tab_pressure, tab_press) = inactive_tab_pressure(tokens);
+            let pose_progress = tab_press.clone();
+            group = tab_pressure.track_where(group, false, |_, _, cx| {
                 !cx.default_global::<ButtonLightFocus>().control_down
             });
             if let Some(reorder) = on_reorder.clone() {
@@ -1441,10 +1453,10 @@ pub fn tab_folder_styled(
             for pane in pane_elements {
                 group = group.child(pane);
             }
-            let group = group.child(group_ring).child(shared_pressure.shade(
+            let group = group.child(group_ring).child(tab_pressure.shade(
                 ear_radius,
                 tokens,
-                Some(shared_press.clone()),
+                Some(tab_press.clone()),
                 None,
             ));
             let depth = tokens.controls.lighting.panel_press_offset;
@@ -2657,6 +2669,18 @@ pub use super::tab_group::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tab_inactive_tab_pressure_each_call_isolated_and_resting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        let (_first_pressure, first_press) = inactive_tab_pressure(&tokens);
+        let (_second_pressure, second_press) = inactive_tab_pressure(&tokens);
+        assert!(!Rc::ptr_eq(&first_press, &second_press));
+        assert_eq!(first_press.get().amount, 0.);
+        assert_eq!(second_press.get().amount, 0.);
+        Ok(())
+    }
 
     #[test]
     fn test_tab_style_flat_selected_face_default_and_builder() {
