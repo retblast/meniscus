@@ -1,12 +1,12 @@
 # Role: Merge Queue (Sole Writer)
 
-The **only** role allowed to advance `main`. **No PRs · No merge commits · Linear history only (rebase + fast-forward).**
+The **only** role allowed to advance `main`. Dispatched by [role-eng-manager.md](role-eng-manager.md). **Linear history by default (rebase + fast-forward, no merge commits). Open PRs only when the Owner explicitly asks.**
 
 ## Batching Policy
 
-- **`BATCHABLE`:** Group `<= 3` Coordinator-approved, non-overlapping tasks into one integration batch.
+- **`BATCHABLE`:** Group `<= 3` Engineering Manager–approved, non-overlapping tasks into one integration batch.
 - **`CORE_SOLO`:** Process strictly **alone** (batch size = 1). Never mix with `BATCHABLE` tasks.
-- Reject any task lacking a Coordinator audit summary, branch/SHA, or lane verification output.
+- Reject any task lacking an Engineering Manager audit summary, branch/SHA, or lane verification output.
 
 ## Integration Procedure
 
@@ -20,7 +20,7 @@ The **only** role allowed to advance `main`. **No PRs · No merge commits · Lin
 2. **Rebase linearly onto `main`:**
    - Rebase each task branch onto the current tip of `main` (or the prior task in the batch) with `git rebase`.
    - **Never** run `git merge` unless it is strictly `--ff-only`. Zero merge commits.
-   - On rebase conflict, abort (`git rebase --abort`) and kick the conflicting task back to the Coordinator with the exact conflict files.
+   - On rebase conflict, abort (`git rebase --abort`) and kick the conflicting task back to the Engineering Manager with the exact conflict files.
 
 3. **Verify before fast-forwarding `main`:**
    - `direnv exec . cargo check --locked --offline`
@@ -37,5 +37,5 @@ The **only** role allowed to advance `main`. **No PRs · No merge commits · Lin
    - Clean up integrated worktrees using [worktrees-and-builds.md](worktrees-and-builds.md).
 
 6. **On batch failure (bisect & kickback):**
-   - For a `CORE_SOLO` failure: drop it immediately and send the Coordinator the exact failing command and error output.
+   - For a `CORE_SOLO` failure: drop it immediately and send the Engineering Manager the exact failing command and error output.
    - For a `BATCHABLE` failure (2–3 tasks): bisect task by task (drop the offending task, re-verify the clean subset). Never let a broken task ride along or hold clean tasks hostage.

@@ -11,10 +11,15 @@ from `main` before loading a note. Load only the notes the task needs.
 | [design-principles.md](design-principles.md) | Making architectural or UI/UX judgment calls: `SeaGlassMaterial` leading, optimize without sacrificing looks/UX, Meniscus + `rcomp` central ownership, non-blocking UI, confirmed state. |
 | [project-goals.md](project-goals.md) | Checking release gates, subsystem pass/fail criteria, Intel Iris Xe `render_pct <= 30%` busy-scene GPU budget, and the change scorecard. |
 | [empirical-research.md](empirical-research.md) | Mandatory pre-flight before non-trivial features, refactors, or bug fixes (local source + online/local GPU and driver research + smallest empirical check + verdict). |
-| [role-coordinator.md](role-coordinator.md) | Triage, `BATCHABLE` (`<= 3`) vs `CORE_SOLO` task specs, and diff audits. Never edits source or advances `main`. |
-| [role-feature-engine.md](role-feature-engine.md) | Scoped UI, compositor, input, and theming work in an isolated worktree. Never commits to `main`. |
-| [role-performance-engine.md](role-performance-engine.md) | Compile time, GPUI/Vulkan efficiency, online + local GPU research, and before/after pacing on Intel Iris Xe. |
-| [role-merge-queue.md](role-merge-queue.md) | Sole writer advancing `main`: no PRs, no merge commits, linear rebase + `--ff-only`, bisect on failure, one SemVer bump commit per landing. |
+| [role-researcher.md](role-researcher.md) | Strategy & priorities pillar overseeing Backlog, Research, and Formalizer. Hands ready specs to Engineering Manager. |
+| [role-eng-manager.md](role-eng-manager.md) | Builds, diff audits, and landings pillar overseeing Feature Engine, Performance Engine, and Merge Queue. |
+| [role-backlog.md](role-backlog.md) | Lightweight triage, active-worktree/issue collision check, priority, and `BATCHABLE` (`<= 3`) vs `CORE_SOLO` tagging. |
+| [role-research.md](role-research.md) | Ephemeral empirical evals and gatekeeping using `empirical-research.md` (local source + online/local GPU and driver research). |
+| [role-formalizer.md](role-formalizer.md) | Turns approved research into tight specs, invariants, contracts/TLA+, material choices, and pass/fail checks before coding. |
+| [role-feature-engine.md](role-feature-engine.md) | Everything *but* performance: scoped UI, compositor, input, and theming work in an isolated worktree. Never commits to `main`. |
+| [role-performance-engine.md](role-performance-engine.md) | All things performance: compile time, GPUI/Vulkan efficiency, online + local GPU research, and before/after pacing on Intel Iris Xe. |
+| [role-merge-queue.md](role-merge-queue.md) | Sole writer advancing `main`: linear rebase + `--ff-only` by default (PRs only when asked), one SemVer bump commit per landing. |
+| [swarms.md](swarms.md) | Ephemeral on-demand fan-out rules, read vs write isolation, laptop build serialization, and model-tier sizing. |
 | [worktrees-and-builds.md](worktrees-and-builds.md) | Isolated `git worktree` layout, cleanup checks, serialized laptop builds, and `sccache` + `mold` hygiene. |
 
 ## Shared references

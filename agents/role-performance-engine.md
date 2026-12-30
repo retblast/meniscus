@@ -24,7 +24,7 @@ Dedicated lane for compile times, GPUI/Vulkan rendering efficiency, buffer/copy 
 
 5. **Respect hard boundaries:**
    - Never trade away >= 4.5:1 contrast, blur clearing on retract, clean display-loss handling, or fail-closed capture for speed.
-   - Do not bundle feature changes into perf patches; route functional fixes back through the Coordinator.
+   - Do not bundle feature changes into perf patches; route functional fixes back through the Engineering Manager.
    - For `rcomp` or `gpui` renderer changes, confirm repo ownership and check [compositor-contract.md](compositor-contract.md) first.
 
 6. **Branch & worktree isolation:**
@@ -32,7 +32,7 @@ Dedicated lane for compile times, GPUI/Vulkan rendering efficiency, buffer/copy 
 
 ## Handoff Format
 
-Return to Coordinator:
+Return to Engineering Manager:
 - Worktree path, branch name, base SHA, and HEAD SHA.
 - Exact changed files, external references consulted, and hypothesis tested.
 - **Before / After table:** metric, baseline, post-change, delta, run conditions (profile, resolution, driver, repeat count).
