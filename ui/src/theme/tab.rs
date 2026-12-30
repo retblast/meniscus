@@ -792,6 +792,40 @@ pub fn tab_folder_styled(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
+    tab_folder_styled_with_scroll(
+        id,
+        entries,
+        active,
+        trailing,
+        on_drag_start,
+        panel_content,
+        style,
+        tokens,
+        window,
+        cx,
+        None,
+    )
+}
+
+/// Build a unified folder tab sheet with a caller-owned [`TabStyle`] and an
+/// optional shared [`GroupedTabScroll`] handle synced with the strip viewport.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tab folder layout, callbacks, style, tokens and optional scroll handle are explicit UI inputs"
+)]
+pub fn tab_folder_styled_with_scroll(
+    id: impl Into<SharedString>,
+    entries: Vec<TabFolderEntry>,
+    active: usize,
+    trailing: Option<AnyElement>,
+    on_drag_start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    panel_content: impl IntoElement,
+    style: TabStyle,
+    tokens: &Tokens,
+    window: &Window,
+    cx: &App,
+    external_scroll: Option<crate::theme::tab_group::GroupedTabScroll>,
+) -> impl IntoElement {
     let folder_id: SharedString = id.into();
     let prefs = tokens.preferences();
     let ear_radius = style.ear_radius;
@@ -1564,6 +1598,7 @@ pub fn tab_folder_styled(
         padding: project_panel_padding(tokens),
         scroll_duration: tokens.motion.durations.small,
         scroll_curve: tokens.motion.ease_out,
+        external_scroll,
         ear_radius,
         panel_radius,
         foot_radius,
@@ -1874,6 +1909,7 @@ struct FolderTabsElement {
     padding: Pixels,
     scroll_duration: Duration,
     scroll_curve: crate::theme::CubicBezier,
+    external_scroll: Option<crate::theme::tab_group::GroupedTabScroll>,
     ear_radius: f32,
     panel_radius: f32,
     foot_radius: f32,
@@ -2029,6 +2065,12 @@ impl Element for FolderTabsElement {
         let mut scroll_animating = false;
         let scroll_offset = {
             let mut state = scroll.borrow_mut();
+            if state.last_active.is_none()
+                && let Some(ext) = &self.external_scroll
+            {
+                state.offset = px(ext.offset());
+                state.target = px(ext.target());
+            }
             state.offset = state.offset.clamp(px(0.), max_scroll);
             state.target = state.target.clamp(px(0.), max_scroll);
             if state.last_active != Some(self.active) {
@@ -2069,6 +2111,9 @@ impl Element for FolderTabsElement {
                 } else {
                     scroll_animating = true;
                 }
+            }
+            if let Some(ext) = &self.external_scroll {
+                ext.sync_from_pixels(f32::from(state.offset), f32::from(state.target));
             }
             state.offset
         };
@@ -2129,6 +2174,7 @@ impl Element for FolderTabsElement {
         let max_scroll = prepaint.max_scroll;
         let reduced_motion = self.reduced_motion;
         let scroll_duration = self.scroll_duration;
+        let external_scroll = self.external_scroll.clone();
         if max_scroll > px(0.) {
             window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Bubble || !tabs_viewport.contains(&event.position)
@@ -2166,6 +2212,10 @@ impl Element for FolderTabsElement {
                     }
                 };
                 if changed {
+                    if let Some(ext) = &external_scroll {
+                        let state = scroll.borrow();
+                        ext.sync_from_pixels(f32::from(state.offset), f32::from(state.target));
+                    }
                     cx.stop_propagation();
                     window.refresh();
                 }

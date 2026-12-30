@@ -22,7 +22,7 @@ use crate::theme::controls::{
 use super::Tokens;
 use super::tab::{
     SharedCloseHandler, TabCloseHandler, TabFolderEntry, TabPane, TabPress, TabSelectHandler,
-    TabStyle, is_middle_click, isolate_pane_accessory, tab_folder_styled, tab_item_styled_inner,
+    TabStyle, is_middle_click, isolate_pane_accessory, tab_item_styled_inner,
 };
 
 /// Geometry constants for the grouped tab strip.
@@ -456,6 +456,15 @@ impl GroupedTabScroll {
 
     pub(crate) fn target(&self) -> f32 {
         self.state.borrow().target
+    }
+
+    pub(crate) fn sync_from_pixels(&self, offset: f32, target: f32) {
+        let mut state = self.state.borrow_mut();
+        state.offset = offset;
+        state.target = target;
+        if (offset - target).abs() < 0.5 {
+            state.last = None;
+        }
     }
 
     pub(crate) fn clamp_max(&self, max_offset: f32) {
@@ -1292,7 +1301,7 @@ pub fn grouped_tabs_folder(
         on_cycle,
         on_reveal_change,
         wheel_mode,
-        scroll: _scroll,
+        scroll,
         on_new_tab,
         new_tab_focus,
         on_split,
@@ -1306,7 +1315,7 @@ pub fn grouped_tabs_folder(
     // becomes the strip's accessible name via the first entry, `metrics`/
     // `width` size the strip viewport, and `sheet_press` couples the ear
     // to the panel. See tab_folder_styled_with_options.
-    let _ = (_label, _metrics, _width, _sheet_press, _scroll);
+    let _ = (_label, _metrics, _width, _sheet_press);
     // Viewport mode disables group cycling in the folder pipeline; the
     // pipeline's own viewport scroll handles wheel input instead.
     let on_cycle = (wheel_mode == TabWheelMode::Cycle)
@@ -1370,7 +1379,7 @@ pub fn grouped_tabs_folder(
             }
         })
         .collect();
-    tab_folder_styled(
+    super::tab::tab_folder_styled_with_scroll(
         id,
         entries,
         active_group,
@@ -1381,6 +1390,7 @@ pub fn grouped_tabs_folder(
         tokens,
         window,
         cx,
+        scroll,
     )
 }
 
