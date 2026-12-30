@@ -10,7 +10,7 @@ The **only** role allowed to advance `main`. Dispatched by [role-eng-manager.md]
 
 ## Integration Procedure
 
-1. **Sync base:** In the queue worktree, fetch `origin` and inspect `main`:
+1. **Sync base:** In the queue worktree, fetch `origin` and inspect `main` (another parallel worktree agent may have just pushed):
    ```sh
    git fetch origin
    git status --short --branch
@@ -18,8 +18,8 @@ The **only** role allowed to advance `main`. Dispatched by [role-eng-manager.md]
    Confirm `main` has no colliding dirty/untracked files; leave unrelated user files untouched.
 
 2. **Rebase linearly onto `main`:**
-   - Rebase each task branch onto the current tip of `main` (or the prior task in the batch) with `git rebase`.
-   - **Never** run `git merge` unless it is strictly `--ff-only`. Zero merge commits.
+   - Rebase each task branch (including Antigravity worktree branches) onto the latest `origin/main` (or the prior task in the batch) with `git rebase`.
+   - **Never** run `git merge` unless it is strictly `--ff-only`. Zero merge commits. **Never open a PR just because work started in a worktree.**
    - On rebase conflict, abort (`git rebase --abort`) and kick the conflicting task back to the Engineering Manager with the exact conflict files.
 
 3. **Verify before fast-forwarding `main`:**

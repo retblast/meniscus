@@ -4,7 +4,7 @@ Ground rules for keeping the 3 lanes physically isolated and avoiding RAM/CPU th
 
 ## Worktree Layout & Commands
 
-Keep one worktree per active lane task under `~/.gemini/antigravity/worktrees/<repo>/` (or an equivalent isolated sibling root):
+Keep one worktree per active lane task under `~/.gemini/antigravity/worktrees/<repo>/` (or an equivalent isolated sibling root). Worktrees are strictly for **parallel isolation** so concurrent agents do not trample each other—they do **not** mean opening a PR by default. Land finished work linearly onto `main` (rebase onto latest `origin/main` + `--ff-only`, pushing `main` when authorized); open a PR only when the Owner explicitly asks.
 
 ```sh
 # Create an isolated lane worktree (replace <repo>, <lane>, and <slug>)
