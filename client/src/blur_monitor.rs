@@ -226,11 +226,17 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for MonitorState {
         _qhandle: &QueueHandle<Self>,
     ) {
         if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
-            let has_blur = match flags {
-                WEnum::Value(caps) => caps.contains(Capability::Blur),
-                WEnum::Unknown(_) => false,
-            };
-            send_latest(&state.tx, capability_flags_to_effects(has_blur));
+            match flags {
+                WEnum::Value(caps) => {
+                    let has_blur = caps.contains(Capability::Blur);
+                    send_latest(&state.tx, capability_flags_to_effects(has_blur));
+                }
+                WEnum::Unknown(raw) => {
+                    log::warn!(
+                        "ignoring unknown ext_background_effect_manager_v1 capability flags: {raw:#x}"
+                    );
+                }
+            }
         }
     }
 }
