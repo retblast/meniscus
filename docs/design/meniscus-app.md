@@ -20,7 +20,7 @@ flowchart TD
         Input["Focus restore\nTab/Shift-Tab + pointer parity"]
         Motion["Motion gate (#47)\nidle pause + deadband + reduced_motion"]
         Scroll["SmoothScroll\nframework scroll containers"]
-        Resize["SmoothResize\nviewport frame scaling + settled_size()"]
+        Resize["Resize\nframe-locked by default; opt-in SmoothResize frame scaling"]
         Overlay["Overlay host\ntoast + OSD + command palette"]
         Mat5["Materials v5 hook\nprofile + region IDs + intent + leave"]
     end
@@ -55,7 +55,7 @@ flowchart TD
 | Window chrome | `configure_window`, `panel::window_shell`, corner clip | Window title and optional min/default size |
 | Tokens & fallback | `Preferences`, `Tokens`, `BlurCapability` probing | Optional preference overrides (e.g. dev flags) |
 | Focus & keyboard | Persistent root `FocusHandle`, `restore_focus_after_render`, Tab cycle | Focused child controls inside content |
-| Scroll & resize | `SmoothScroll` wrappers, `SmoothResize` viewport slots | Content tree and `on_resize_settled` commit |
+| Scroll & resize | `SmoothScroll` wrappers, frame-locked resize by default, opt-in `SmoothResize` viewport slots | Content tree and opt-in `on_resize_settled` commit |
 | Overlays | `ToastRenderer`, `OsdPresenter`, command palette slot | Emit toast/OSD notices and register commands |
 | Compositor v5 | Profile registration, managed region IDs, `set_intent`, `cursor_light_leave` | Surface intent hints when non-default |
 
@@ -160,7 +160,8 @@ pub trait MeniscusApp: 'static + Sized {
         cx: &mut Context<Self>,
     ) -> impl IntoElement;
 
-    /// Optional callback fired once a `SmoothResize` viewport settles.
+    /// Optional callback fired once an opt-in `SmoothResize` viewport settles.
+    /// Use this only for expensive reflows. Normal UI chrome resizes on each frame.
     fn on_resize_settled(
         &mut self,
         _slot_id: &'static str,
@@ -201,7 +202,7 @@ Every `MeniscusApp` host enforces these invariants without opt-in boilerplate:
 1. **Root window chrome and opaque fallback.** The host calls `compositor::configure_window(window, &tokens, config.overlay_split)` and wraps `A::render_content` in `panel::window_shell`. It probes `BlurCapability` and forces solid opaque fallbacks whenever `compositor_blur` is `Unknown`/`Unsupported`, or when `reduced_transparency`, `high_contrast`, `power_saver`, or `force_opaque` is set. Rounded corners and overflow clipping stay intact in both translucent and opaque modes.
 2. **Font inheritance and fractional scale.** `run_app` resolves system UI, serif, monospace, and emoji families via `fonts::FontPreferences::default().resolve_fontconfig_with_files()`. It loads emoji fallback asynchronously off the UI thread and calls `cx.refresh_windows()` once ready. The host reads `window.scale_factor()` so borders, radii, and layout dumps track integer and fractional scales cleanly.
 3. **Smooth scrolling.** Every framework-owned scrollable surface wraps its child with `controls::reveal_focus` and `SmoothScroll`. Discrete wheel notches and key paging ease with the shared motion duration and ease-out curve. Precise trackpad input tracks the device directly. Under `reduced_motion`, scrolling snaps immediately.
-4. **Smooth resizing (`SmoothResize`).** Viewport slots (such as terminal grids or web views) mount inside a host `SmoothResize` wrapper. While the window is actively resizing, the wrapper scales the previous rendered frame smoothly. Once the resize settles, the host invokes `MeniscusApp::on_resize_settled(slot_id, size, window, cx)` so the app commits the final PTY, DOM, or surface resize once.
+4. **Resizing.** Use an instantaneous, frame-locked resize for lightweight and native surfaces and for apps we control. Reflow the surface on each frame during active `xdg_toplevel::State::Resizing`. Treat `SmoothResize` as opt-in only. Use it for expensive engines where a synchronous per-frame reflow drops below the target refresh rate. In that case, the wrapper scales the previous rendered frame while the resize stays active. The host invokes `MeniscusApp::on_resize_settled(slot_id, size, window, cx)` once the resize settles, so the app commits the final PTY, DOM, or surface resize once. Keep `on_resize_settled()` available for genuinely expensive reflows, such as PTY `TIOCSWINSZ` bursts or heavy web layouts. Do not force a multi-frame visual settle delay on normal UI chrome. Even when a client scales transiently, the outer Wayland buffer and `ack_configure` must still match the configured size promptly. This keeps compositor-side rounded corners, rim glints, and shadows locked to the window silhouette. See rcomp PR #38, which locks shadows to the committed buffer footprint.
 5. **Tab content and stone gradient rule.** Tabbed views use `tab::tab_folder_styled` with `TabStyle::from_tokens`. Translucent content paints directly on the unified sea-glass ear-and-sheet stone surface. Opaque or embedded native surfaces clip to `TabStyle::panel_radius` so sharp corners never poke past the sheet. An optional top-to-bottom ear blend softens the transition when the app uses a distinct content fill.
 6. **Focus restoration, keyboard/pointer parity, and accessibility.** The host owns a persistent root `FocusHandle`. Whenever a page, tab, or overlay switches and drops a previously focused child, the host runs `restore_focus_after_render` on the next two frames. `Tab` and `Shift-Tab` cycle focus cleanly at the root. Interactive elements keep explicit `Role`, accessible name, and state attributes.
 7. **Resource-smart animation gating (`#47`).** Ambient animations and pointer-light loops pause automatically when the window is paused, hidden, unfocused, or under `reduced_motion`. Small sub-threshold deltas are deadbanded. Repaints scope damage to the animated subtree instead of redrawing the entire window at idle.
@@ -226,8 +227,8 @@ Porting `gallery/src/main.rs` deletes its manual shell setup while leaving `gall
 
 ## 5. Migration Path for `rterm`, `rweb`, and `rshell`
 
-- **`rterm`:** Implement `MeniscusApp` with `overlay_split: true`. Mount the terminal grid inside a `SmoothResize` slot and move PTY `TIOCSWINSZ` commits into `on_resize_settled`. Keep `TabStyle` owned by `meniscus_ui::tab` and clip the terminal surface to `TabStyle::panel_radius`.
-- **`rweb`:** Implement `MeniscusApp` with `overlay_split: true`. Mount each embedded web view inside a `SmoothResize` slot and clip opaque/offscreen frames to `TabStyle::panel_radius`. Route download notifications and permission prompts through `host.show_toast`.
+- **`rterm`:** Implement `MeniscusApp` with `overlay_split: true`. Use a frame-locked resize by default. Use an opt-in `SmoothResize` slot only when per-frame PTY reflow drops below the target refresh rate. Move PTY `TIOCSWINSZ` commits into `on_resize_settled` only for that opt-in case. Keep `TabStyle` owned by `meniscus_ui::tab` and clip the terminal surface to `TabStyle::panel_radius`.
+- **`rweb`:** Implement `MeniscusApp` with `overlay_split: true`. Use a frame-locked resize by default. Use an opt-in `SmoothResize` slot only when per-frame web reflow drops below the target refresh rate. Clip opaque/offscreen frames to `TabStyle::panel_radius`. Route download notifications and permission prompts through `host.show_toast`.
 - **`rshell`:** `rshell` is a shell and layer-surface host, not a normal `xdg-toplevel` app. It sets `AppConfig::open_toplevel = false` and reuses the shared host core (`Preferences`, `Tokens`, `BlurCapability`, font globals, motion gate, `OverlayHost`, and Materials v5 bridge) directly inside its own layer-shell window lifecycle.
 
 ## 6. Open Questions and Tradeoffs
