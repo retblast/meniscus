@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     App, Bounds, Corners, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -14,7 +15,7 @@ use gpui::{
 
 use crate::theme::controls::{self, PageScroll};
 use crate::theme::materials::to_rgba;
-use crate::theme::{Color, Tokens};
+use crate::theme::{Color, Opacity, Tokens};
 
 /// The direction a scrollbar moves.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -84,6 +85,21 @@ pub struct ScrollbarStyle {
 
     /// Draw the track. High contrast always draws it.
     pub show_track: bool,
+
+    /// Resting thumb opacity. `None` uses `tokens.controls.scrollbar.rest_opacity`.
+    pub rest_opacity: Option<Opacity>,
+
+    /// Track opacity. `None` uses `tokens.controls.scrollbar.track_opacity`.
+    pub track_opacity: Option<Opacity>,
+
+    /// Idle dwell in ms before fading out. `None` uses the token value.
+    pub idle_dwell_ms: Option<u32>,
+
+    /// Fade-out duration in ms. `None` uses the token value.
+    pub fade_duration_ms: Option<u32>,
+
+    /// Auto-hide on idle. `None` derives from preferences and visibility.
+    pub auto_hide: Option<bool>,
 }
 
 impl Default for ScrollbarStyle {
@@ -98,14 +114,29 @@ impl Default for ScrollbarStyle {
             thumb_active: None,
             visibility: ScrollbarVisibility::Auto,
             show_track: false,
+            rest_opacity: None,
+            track_opacity: None,
+            idle_dwell_ms: None,
+            fade_duration_ms: None,
+            auto_hide: None,
         }
     }
 }
 
 impl ScrollbarStyle {
     /// The default style for the given tokens.
-    pub fn from_tokens(_tokens: &Tokens) -> Self {
-        Self::default()
+    pub fn from_tokens(tokens: &Tokens) -> Self {
+        let scrollbar = tokens.controls.scrollbar;
+        Self {
+            thickness: scrollbar.thickness,
+            inset: scrollbar.inset,
+            min_thumb: scrollbar.min_thumb,
+            rest_opacity: Some(scrollbar.rest_opacity),
+            track_opacity: Some(scrollbar.track_opacity),
+            idle_dwell_ms: Some(scrollbar.idle_dwell_ms),
+            fade_duration_ms: Some(scrollbar.fade_duration_ms),
+            ..Self::default()
+        }
     }
 
     /// Set the thumb thickness.
@@ -159,6 +190,36 @@ impl ScrollbarStyle {
     /// Set whether the track is drawn.
     pub fn with_show_track(mut self, show_track: bool) -> Self {
         self.show_track = show_track;
+        self
+    }
+
+    /// Set the resting thumb opacity override.
+    pub fn with_rest_opacity(mut self, rest_opacity: Option<Opacity>) -> Self {
+        self.rest_opacity = rest_opacity;
+        self
+    }
+
+    /// Set the track opacity override.
+    pub fn with_track_opacity(mut self, track_opacity: Option<Opacity>) -> Self {
+        self.track_opacity = track_opacity;
+        self
+    }
+
+    /// Set the idle dwell in ms override.
+    pub fn with_idle_dwell_ms(mut self, idle_dwell_ms: Option<u32>) -> Self {
+        self.idle_dwell_ms = idle_dwell_ms;
+        self
+    }
+
+    /// Set the fade duration in ms override.
+    pub fn with_fade_duration_ms(mut self, fade_duration_ms: Option<u32>) -> Self {
+        self.fade_duration_ms = fade_duration_ms;
+        self
+    }
+
+    /// Set the auto-hide override.
+    pub fn with_auto_hide(mut self, auto_hide: Option<bool>) -> Self {
+        self.auto_hide = auto_hide;
         self
     }
 
@@ -272,13 +333,46 @@ pub fn resolve_colors(style: &ScrollbarStyle, tokens: &Tokens, active: bool) -> 
     };
     let mut track = to_rgba(track);
     let mut thumb = to_rgba(thumb);
-    if !high_contrast && style.track.is_none() {
-        track.a *= 0.35;
+    if !high_contrast {
+        let track_opacity = style
+            .track_opacity
+            .unwrap_or(tokens.controls.scrollbar.track_opacity);
+        track.a *= f32::from(track_opacity.alpha()) / 255.0;
     }
-    if !high_contrast && !active && style.thumb.is_none() {
-        thumb.a *= 0.55;
+    if !high_contrast && !active {
+        let rest_opacity = style
+            .rest_opacity
+            .unwrap_or(tokens.controls.scrollbar.rest_opacity);
+        thumb.a *= f32::from(rest_opacity.alpha()) / 255.0;
     }
     (track, thumb, style.show_track || high_contrast)
+}
+
+/// Whether idle-dwell auto-hide applies for this style and tokens.
+pub fn effective_auto_hide(style: &ScrollbarStyle, tokens: &Tokens) -> bool {
+    style.auto_hide.unwrap_or(
+        !tokens.preferences().always_show_scrollbars
+            && !tokens.preferences().high_contrast
+            && style.visibility == ScrollbarVisibility::Auto,
+    )
+}
+
+/// Opacity after `elapsed_ms` idle, fading from 1.0 to 0.0 after the dwell.
+pub fn idle_opacity(
+    elapsed_ms: f32,
+    dwell_ms: u32,
+    fade_ms: u32,
+    auto_hide: bool,
+    reduced_motion: bool,
+) -> f32 {
+    if !auto_hide || elapsed_ms <= dwell_ms as f32 {
+        return 1.0;
+    }
+    if reduced_motion || fade_ms == 0 {
+        return 0.0;
+    }
+    let t = ((elapsed_ms - dwell_ms as f32) / fade_ms as f32).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 /// Whether the scrollbar should appear.
@@ -300,6 +394,10 @@ struct LiveState {
     geometry: ScrollbarGeometry,
     dragging: Option<(f32, f32)>,
     cancel: Option<Rc<dyn Fn()>>,
+    last_active: Instant,
+    last_pos: f32,
+    hovered: bool,
+    opacity: f32,
 }
 
 fn axis_len(bounds: Bounds<Pixels>, axis: ScrollbarAxis) -> f32 {
@@ -360,7 +458,7 @@ fn on_down(
 ) {
     let live = link.borrow().clone().unwrap_or(fallback);
     let mut live = live.borrow_mut();
-    if !should_show(&live.style, live.geometry.overflows) {
+    if !should_show(&live.style, live.geometry.overflows) || live.opacity <= 0.01 {
         return;
     }
     cx.stop_propagation();
@@ -424,6 +522,10 @@ fn build(
         geometry: ScrollbarGeometry::default(),
         dragging: None,
         cancel,
+        last_active: Instant::now(),
+        last_pos: 0.0,
+        hovered: false,
+        opacity: 1.0,
     }));
     let link: Rc<RefCell<Option<Rc<RefCell<LiveState>>>>> = Rc::new(RefCell::new(None));
     let prepaint_link = link.clone();
@@ -443,11 +545,22 @@ fn build(
                         live.tokens = fresh.tokens.clone();
                         live.bounds = bounds;
                         let max = axis_max(&live.handle, live.axis);
-                        live.geometry = compute_geometry(
-                            axis_len(bounds, live.axis),
-                            max,
-                            axis_pos(&live.handle, live.axis),
-                            &live.style,
+                        let pos = axis_pos(&live.handle, live.axis);
+                        live.geometry =
+                            compute_geometry(axis_len(bounds, live.axis), max, pos, &live.style);
+                        if pos != live.last_pos || live.dragging.is_some() || live.hovered {
+                            live.last_active = Instant::now();
+                            live.last_pos = pos;
+                        }
+                        let scrollbar = live.tokens.controls.scrollbar;
+                        live.opacity = idle_opacity(
+                            live.last_active.elapsed().as_secs_f32() * 1000.0,
+                            live.style.idle_dwell_ms.unwrap_or(scrollbar.idle_dwell_ms),
+                            live.style
+                                .fade_duration_ms
+                                .unwrap_or(scrollbar.fade_duration_ms),
+                            effective_auto_hide(&live.style, &live.tokens),
+                            live.tokens.preferences().reduced_motion,
                         );
                     }
                     prepaint_link.replace(Some(state.clone()));
@@ -465,11 +578,22 @@ fn build(
                 on_up(up_live.clone());
             });
             let live = live.borrow();
-            if !should_show(&live.style, live.geometry.overflows) {
+            if !should_show(&live.style, live.geometry.overflows) || live.opacity <= 0.01 {
                 return;
             }
+            if effective_auto_hide(&live.style, &live.tokens)
+                && live.geometry.overflows
+                && live.opacity > 0.01
+                && !live.hovered
+                && live.dragging.is_none()
+            {
+                window.request_animation_frame();
+            }
             let active = live.dragging.is_some();
-            let (track, thumb, draw_track) = resolve_colors(&live.style, &live.tokens, active);
+            let (mut track, mut thumb, draw_track) =
+                resolve_colors(&live.style, &live.tokens, active);
+            track.a *= live.opacity;
+            thumb.a *= live.opacity;
             let radius = px(live.style.radius_or_pill());
             let thickness = px(live.style.thickness);
             let inset = px(live.style.inset);
@@ -542,9 +666,22 @@ fn build(
     )
     .absolute()
     .inset_0();
+    let hover_link = link.clone();
+    let hover_fallback = fallback.clone();
     let mut bar = div()
         .id(id)
         .absolute()
+        .on_hover(move |hovered, _, _| {
+            let live = hover_link
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| hover_fallback.clone());
+            let mut live = live.borrow_mut();
+            live.hovered = *hovered;
+            if *hovered {
+                live.last_active = Instant::now();
+            }
+        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             on_down(&link, fallback.clone(), event, window, cx);
         })
@@ -703,6 +840,92 @@ mod tests {
                 ..Preferences::default()
             },
         )
+    }
+
+    #[test]
+    fn test_scrollbar_from_tokens_derives_scrollbar_tokens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let t = tokens(false);
+        let s = t.controls.scrollbar;
+        let style = ScrollbarStyle::from_tokens(&t);
+        assert_eq!(style.thickness, s.thickness);
+        assert_eq!(style.inset, s.inset);
+        assert_eq!(style.min_thumb, s.min_thumb);
+        assert_eq!(style.rest_opacity, Some(s.rest_opacity));
+        assert_eq!(style.track_opacity, Some(s.track_opacity));
+        assert_eq!(style.idle_dwell_ms, Some(s.idle_dwell_ms));
+        assert_eq!(style.fade_duration_ms, Some(s.fade_duration_ms));
+        Ok(())
+    }
+
+    #[test]
+    fn test_scrollbar_idle_opacity_cases() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(idle_opacity(10_000.0, 900, 200, false, false), 1.0);
+        assert_eq!(idle_opacity(900.0, 900, 200, true, false), 1.0);
+        assert_eq!(idle_opacity(0.0, 900, 200, true, false), 1.0);
+        let mid = idle_opacity(1000.0, 900, 200, true, false);
+        assert!((mid - 0.5).abs() < f32::EPSILON, "mid fade: {mid}");
+        assert_eq!(idle_opacity(1100.0, 900, 200, true, false), 0.0);
+        assert_eq!(idle_opacity(10_000.0, 900, 200, true, false), 0.0);
+        assert_eq!(idle_opacity(901.0, 900, 200, true, true), 0.0);
+        assert_eq!(idle_opacity(901.0, 900, 0, true, false), 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_scrollbar_effective_auto_hide_cases() -> Result<(), Box<dyn std::error::Error>> {
+        let style = ScrollbarStyle::default();
+        assert!(effective_auto_hide(&style, &tokens(false)));
+        let always_show = Tokens::new(
+            Meniscus::default(),
+            Preferences {
+                always_show_scrollbars: true,
+                ..Preferences::default()
+            },
+        );
+        assert!(!effective_auto_hide(&style, &always_show));
+        assert!(!effective_auto_hide(&style, &tokens(true)));
+        assert!(effective_auto_hide(
+            &style.with_auto_hide(Some(true)),
+            &always_show
+        ));
+        assert!(!effective_auto_hide(
+            &style.with_auto_hide(Some(false)),
+            &tokens(false)
+        ));
+        assert!(!effective_auto_hide(
+            &style.with_visibility(ScrollbarVisibility::Always),
+            &tokens(false)
+        ));
+        assert!(!effective_auto_hide(
+            &style.with_visibility(ScrollbarVisibility::Hidden),
+            &tokens(false)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn test_scrollbar_resolve_colors_token_and_custom_opacities()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let t = tokens(false);
+        let s = t.controls.scrollbar;
+        let (track, thumb, _) = resolve_colors(&ScrollbarStyle::default(), &t, false);
+        assert!((track.a - f32::from(s.track_opacity.alpha()) / 255.0).abs() < f32::EPSILON);
+        assert!((thumb.a - f32::from(s.rest_opacity.alpha()) / 255.0).abs() < f32::EPSILON);
+        let custom = ScrollbarStyle::default()
+            .with_track_opacity(Some(Opacity::from_percent(20)))
+            .with_rest_opacity(Some(Opacity::from_percent(80)));
+        let (track, thumb, _) = resolve_colors(&custom, &t, false);
+        assert!((track.a - 20.0 / 100.0).abs() < 0.01);
+        assert!((thumb.a - 80.0 / 100.0).abs() < 0.01);
+        // Active thumb is not dimmed by rest opacity.
+        let (_, thumb, _) = resolve_colors(&ScrollbarStyle::default(), &t, true);
+        assert_eq!(thumb.a, 1.0);
+        // High contrast ignores opacities.
+        let (track, thumb, _) = resolve_colors(&ScrollbarStyle::default(), &tokens(true), false);
+        assert_eq!(track.a, 1.0);
+        assert_eq!(thumb.a, 1.0);
+        Ok(())
     }
 
     #[test]
