@@ -647,6 +647,35 @@ pub struct Controls {
 
     /// Press depth and the balance of light between rims and controls. §6.4, §7.1
     pub lighting: ControlLighting,
+
+    /// Scrollbar geometry, opacity, and idle-dwell timing.
+    pub scrollbar: ScrollbarTokens,
+}
+
+/// Scrollbar geometry, opacity, and idle-dwell timing tokens.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+pub struct ScrollbarTokens {
+    /// Resting thumb thickness in px (derived from `Slider::track + 2.0`).
+    pub thickness: f32,
+
+    /// Space kept inside each end of the track in px (`Slider::track / 2.0`).
+    pub inset: f32,
+
+    /// Smallest thumb length in px (matches minimum pointer target height).
+    pub min_thumb: f32,
+
+    /// Resting thumb opacity.
+    pub rest_opacity: Opacity,
+
+    /// Resting track opacity.
+    pub track_opacity: Opacity,
+
+    /// Idle dwell in ms before overlay scrollbars begin fading out.
+    pub idle_dwell_ms: u32,
+
+    /// Fade-out duration in ms (matches `Motion::durations.medium`).
+    pub fade_duration_ms: u32,
 }
 
 /// The shared lighting of a Meniscus surface and its controls. §6.4, §7.1
@@ -1191,6 +1220,23 @@ impl Default for Controls {
                 soft_light_band_ratio: Opacity::from_percent(18),
                 soft_light_exponent: 2.2,
             },
+            scrollbar: ScrollbarTokens::default(),
+        }
+    }
+}
+
+impl Default for ScrollbarTokens {
+    fn default() -> Self {
+        let slider = Slider::default();
+        let motion = Motion::default();
+        Self {
+            thickness: slider.track + 2.0,
+            inset: slider.track / 2.0,
+            min_thumb: 28.0,
+            rest_opacity: Opacity::from_percent(55),
+            track_opacity: Opacity::from_percent(35),
+            idle_dwell_ms: 900,
+            fade_duration_ms: motion.durations.medium.as_millis() as u32,
         }
     }
 }
@@ -1272,6 +1318,28 @@ mod tests {
     type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
     use super::*;
+
+    #[test]
+    fn test_theme_meniscus_scrollbar_tokens_default_matches_slider_and_motion_derivation()
+    -> Result<()> {
+        let slider = Slider::default();
+        let scrollbar = ScrollbarTokens::default();
+        assert_eq!(scrollbar.thickness, slider.track + 2.0);
+        assert_eq!(scrollbar.thickness, 8.0);
+        assert_eq!(scrollbar.inset, slider.track / 2.0);
+        assert_eq!(scrollbar.inset, 3.0);
+        assert_eq!(scrollbar.min_thumb, 28.0);
+        assert_eq!(scrollbar.rest_opacity, Opacity::from_percent(55));
+        assert_eq!(scrollbar.track_opacity, Opacity::from_percent(35));
+        assert_eq!(scrollbar.idle_dwell_ms, 900);
+        assert_eq!(
+            scrollbar.fade_duration_ms,
+            Motion::default().durations.medium.as_millis() as u32
+        );
+        assert_eq!(scrollbar.fade_duration_ms, 260);
+        assert_eq!(Controls::default().scrollbar, scrollbar);
+        Ok(())
+    }
 
     #[test]
     fn test_theme_meniscus_radii_concentric_subtracts_the_padding() -> Result<()> {

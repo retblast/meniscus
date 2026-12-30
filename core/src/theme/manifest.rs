@@ -22,8 +22,8 @@ use crate::theme::color::{Color, MIN_TEXT_CONTRAST, Opacity};
 use crate::theme::meniscus::{
     Caustic, Contrast, ControlLighting, Controls, DarkFrost, DragRail, Droplet, DropletFocus,
     DropletLabel, DropletSizes, Fallbacks, FocusRing, Frost, Glass, Glint, Gradient, InputFocus,
-    Meniscus, Nub, Osd, Palette, Paper, Pressed, Radii, Refraction, Rim, RimLight, Segmented,
-    Selection, Shadow, ShadowLayer, Sheen, Slider, Spacing, Toggle, Tooltip,
+    Meniscus, Nub, Osd, Palette, Paper, Pressed, Radii, Refraction, Rim, RimLight, ScrollbarTokens,
+    Segmented, Selection, Shadow, ShadowLayer, Sheen, Slider, Spacing, Toggle, Tooltip,
 };
 use crate::theme::motion::{
     CubicBezier, DockMotion, DragMotion, MarqueeMotion, Motion, Overshoot, PopoverMotion, Spring,
@@ -605,6 +605,7 @@ impl Override for Controls {
                 "toggle" => self.toggle.apply(key, value)?,
                 "segmented" => self.segmented.apply(key, value)?,
                 "slider" => self.slider.apply(key, value)?,
+                "scrollbar" => self.scrollbar.apply(key, value)?,
                 "lighting" => self.lighting.apply(key, value)?,
                 _ => return Err(Error::UnknownKey(key.to_owned())),
             }
@@ -754,6 +755,30 @@ impl Override for Slider {
                 "header_inset" => self.header_inset = length(key, value)?,
                 "label_size" => self.label_size = length(key, value)?,
                 "stretch" => self.stretch = length(key, value)?,
+                _ => return Err(Error::UnknownKey(key.to_owned())),
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Override for ScrollbarTokens {
+    fn apply(&mut self, key: &str, value: &Value) -> Result<()> {
+        each(key, value, |name, key, value| {
+            match name {
+                "thickness" => self.thickness = length(key, value)?,
+                "inset" => self.inset = length(key, value)?,
+                "min_thumb" => self.min_thumb = length(key, value)?,
+                "rest_opacity" => self.rest_opacity = opacity(key, value)?,
+                "track_opacity" => self.track_opacity = opacity(key, value)?,
+                "idle_dwell_ms" => {
+                    self.idle_dwell_ms = u32::try_from(millis(key, value)?.as_millis())
+                        .map_err(|_| invalid(key, "duration is too large"))?;
+                }
+                "fade_duration_ms" => {
+                    self.fade_duration_ms = u32::try_from(millis(key, value)?.as_millis())
+                        .map_err(|_| invalid(key, "duration is too large"))?;
+                }
                 _ => return Err(Error::UnknownKey(key.to_owned())),
             }
             Ok(())
@@ -1317,6 +1342,7 @@ fn validate_controls(controls: &Controls) -> Result<()> {
         slider,
         text_cursor: _,
         lighting,
+        scrollbar: _,
     } = *controls;
     if lighting.bar_button_share.percent() < lighting.button_share.percent() {
         return Err(Error::BrokenRule {

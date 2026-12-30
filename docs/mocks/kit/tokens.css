@@ -84,6 +84,16 @@
 	--mn-drag-rail: rgba(255, 255, 255, 0.141);
 	--mn-drag-card: rgba(255, 255, 255, 0.086);
 
+
+	/* Scrollbars */
+	--mn-scrollbar-thickness: 8px;
+	--mn-scrollbar-inset: 3px;
+	--mn-scrollbar-min-thumb: 28px;
+	--mn-scrollbar-rest-opacity: 55%;
+	--mn-scrollbar-track-opacity: 35%;
+	--mn-scrollbar-idle-dwell-ms: 900;
+	--mn-scrollbar-fade-duration-ms: 260;
+
 	/* Elevation shadows */
 	--mn-shadow-paper: 0 10px 32px rgba(0, 0, 0, 0.259), 0 1.5px 6px rgba(0, 0, 0, 0.2);
 	--mn-shadow-frost: 0 12px 32px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.161);

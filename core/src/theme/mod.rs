@@ -19,7 +19,7 @@ pub use contrast::{
     Backdrop, BlurTone, contrast_ratio, ensure_contrast, lift_for_hover, relative_luminance,
 };
 pub use depth::{Card, Margin, Pointer};
-pub use meniscus::{Meniscus, Palette};
+pub use meniscus::{Meniscus, Palette, ScrollbarTokens};
 pub use motion::{CubicBezier, DockMotion, DragMotion, Motion};
 pub use preferences::Preferences;
 pub use surface_tag::{

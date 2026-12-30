@@ -130,6 +130,45 @@ pub fn render_tokens_css(meniscus: &Meniscus) -> String {
     write_color_var(&mut out, "drag-card", meniscus.drag_rail.card);
 
     let _ = writeln!(out);
+    let _ = writeln!(out);
+    let _ = writeln!(out, "\t/* Scrollbars */");
+    write_px_var(
+        &mut out,
+        "scrollbar-thickness",
+        meniscus.controls.scrollbar.thickness,
+    );
+    write_px_var(
+        &mut out,
+        "scrollbar-inset",
+        meniscus.controls.scrollbar.inset,
+    );
+    write_px_var(
+        &mut out,
+        "scrollbar-min-thumb",
+        meniscus.controls.scrollbar.min_thumb,
+    );
+    write_percent_var(
+        &mut out,
+        "scrollbar-rest-opacity",
+        meniscus.controls.scrollbar.rest_opacity.percent(),
+    );
+    write_percent_var(
+        &mut out,
+        "scrollbar-track-opacity",
+        meniscus.controls.scrollbar.track_opacity.percent(),
+    );
+    let _ = writeln!(
+        out,
+        "\t--mn-scrollbar-idle-dwell-ms: {};",
+        meniscus.controls.scrollbar.idle_dwell_ms
+    );
+    let _ = writeln!(
+        out,
+        "\t--mn-scrollbar-fade-duration-ms: {};",
+        meniscus.controls.scrollbar.fade_duration_ms
+    );
+
+    let _ = writeln!(out);
     let _ = writeln!(out, "\t/* Elevation shadows */");
     write_shadow_var(&mut out, "shadow-paper", &meniscus.paper.shadow);
     write_shadow_var(&mut out, "shadow-frost", &meniscus.frost.shadow);

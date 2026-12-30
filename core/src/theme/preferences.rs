@@ -62,11 +62,22 @@ pub struct Preferences {
     /// snapshot of the window for inspection. Capture itself requires a
     /// GPUI revision with the UI snapshot API; see `meniscus_ui::app`.
     pub ui_snapshot_enabled: bool,
+
+    /// Keep scrollbars visible whenever content overflows, instead of fading
+    /// overlay scrollbars after the idle dwell. Defaults to `false` for the
+    /// macOS-style idle-dwell fade-out. The rshell/desktop authority owns
+    /// this value via `org.meniscus.Appearance1`.
+    pub always_show_scrollbars: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::Preferences;
+
+    #[test]
+    fn test_preferences_always_show_scrollbars_defaults_off() {
+        assert!(!Preferences::default().always_show_scrollbars);
+    }
 
     #[test]
     fn test_preferences_ui_snapshot_defaults_off() {

@@ -33,6 +33,9 @@ pub struct AppearanceSnapshot {
     pub reduced_transparency: bool,
     /// Whether power saver mode is active.
     pub power_saver: bool,
+    /// Whether scrollbars stay visible whenever content overflows.
+    #[serde(default)]
+    pub always_show_scrollbars: bool,
 }
 
 impl Default for AppearanceSnapshot {
@@ -45,6 +48,7 @@ impl Default for AppearanceSnapshot {
             high_contrast: false,
             reduced_transparency: false,
             power_saver: false,
+            always_show_scrollbars: false,
         }
     }
 }
@@ -56,6 +60,7 @@ impl AppearanceSnapshot {
         preferences.high_contrast = self.high_contrast;
         preferences.reduced_transparency = self.reduced_transparency;
         preferences.power_saver = self.power_saver;
+        preferences.always_show_scrollbars = self.always_show_scrollbars;
     }
 }
 
@@ -133,6 +138,27 @@ mod tests {
         };
         assert!(!state.apply(future));
         assert!(state.snapshot().reduced_motion);
+    }
+
+    #[test]
+    fn test_appearance_snapshot_apply_to_propagates_always_show_scrollbars() {
+        let snap = AppearanceSnapshot {
+            always_show_scrollbars: true,
+            ..Default::default()
+        };
+        let mut prefs = Preferences::default();
+        assert!(!prefs.always_show_scrollbars);
+        snap.apply_to(&mut prefs);
+        assert!(prefs.always_show_scrollbars);
+    }
+
+    #[test]
+    fn test_appearance_snapshot_json_without_always_show_scrollbars_defaults_false()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let json = r#"{"version":1,"generation":1,"reducedMotion":false,"highContrast":false,"reducedTransparency":false,"powerSaver":false}"#;
+        let snap: AppearanceSnapshot = serde_json::from_str(json)?;
+        assert!(!snap.always_show_scrollbars);
+        Ok(())
     }
 
     #[test]
