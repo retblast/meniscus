@@ -614,6 +614,7 @@ impl<A: MeniscusApp> AppHost<A> {
         focus.focus(window, cx);
         let mut ctx = AppContext::new(preferences, blur, focus);
         let app = A::init_with(&mut ctx, window, cx, Box::new(init));
+        Self::spawn_blur_detection(cx);
         let snapshot_socket = start_ui_snapshot_socket_from_env(window, cx);
         if snapshot_socket.is_some() {
             ctx.set_ui_snapshot_enabled(true);
@@ -627,6 +628,46 @@ impl<A: MeniscusApp> AppHost<A> {
             window_handle,
             scheduled_expiry: None,
         }
+    }
+
+    /// Detect compositor blur on a named background thread and apply the
+    /// result once. Headless hosts (no `WAYLAND_DISPLAY`) keep `Unknown`.
+    /// The one-shot update calls `cx.notify()` only when the capability
+    /// actually changes, so detection never causes idle repaints.
+    fn spawn_blur_detection(cx: &mut Context<Self>) {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|value| value.is_empty()) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<meniscus_client::BlurEffects>();
+        let spawned = std::thread::Builder::new()
+            .name("meniscus-blur-detect".into())
+            .spawn(move || {
+                let _ = tx.send(meniscus_client::detect_blur_effects());
+            });
+        if let Err(error) = spawned {
+            log::warn!("Cannot spawn blur detection thread: {error}");
+            return;
+        }
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let effects = cx
+                .background_executor()
+                .spawn(async move { rx.recv().unwrap_or(meniscus_client::BlurEffects::None) })
+                .await;
+            let capability = match effects {
+                meniscus_client::BlurEffects::None => BlurCapability::Unsupported,
+                meniscus_client::BlurEffects::Desktop | meniscus_client::BlurEffects::Materials => {
+                    BlurCapability::Supported
+                }
+            };
+            let _ = weak.update(cx, |host, cx| {
+                if host.ctx.blur_capability() != capability {
+                    host.ctx.set_blur_capability(capability);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Borrow the host [`AppContext`].

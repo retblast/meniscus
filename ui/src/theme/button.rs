@@ -46,7 +46,10 @@ impl Tone {
     /// same pebble shape, press physics and focus ring.
     pub fn style(self, tokens: &Tokens) -> Style {
         let fill = match self {
-            Self::Neutral => tokens.fallbacks.frost,
+            // Visible resting glass tint: the frost mixed toward the ink
+            // instead of the washed-out frost fallback alone. The ink
+            // stays dark on this light tint, keeping text contrast.
+            Self::Neutral => tokens.fallbacks.frost.mix(self.ink(tokens), 0.28),
             Self::Accent => tokens.droplet.background,
             Self::Danger => tokens.colors.danger_wash,
         };
@@ -196,16 +199,15 @@ pub fn styled(
 
 /// A primary, neutral or destructive action: a filled pebble button.
 ///
-/// This is a convenience wrapper over [`styled`] with [`Tone::style`].
-/// Pass `selected: Some(bool)` only for a real toggle and `None` for a
-/// momentary action. The button uses the unified pebble interaction and press
-/// physics.
+/// This is the color-forward convenience wrapper over [`styled`] with
+/// [`Tone::style`]. Pass `selected: Some(bool)` only for a real toggle and
+/// `None` for a momentary action. The button uses the unified pebble
+/// interaction and press physics.
 #[expect(
     clippy::too_many_arguments,
     reason = "id, label, content, tone, state, tokens and callback are explicit UI inputs"
 )]
-#[deprecated(note = "Use button::button or pebble::button_with_style instead.")]
-pub fn droplet(
+pub fn toned(
     id: impl Into<SharedString>,
     aria_label: impl Into<SharedString>,
     content: impl IntoElement,
@@ -228,13 +230,13 @@ pub fn droplet(
 }
 
 /// A filled pebble action with a leading theme icon and a label.
+///
+/// Color-forward wrapper over [`toned`], mirroring [`droplet_with_icon`].
 #[expect(
     clippy::too_many_arguments,
     reason = "id, label, icon, tone, state, tokens and callback are explicit UI inputs"
 )]
-#[deprecated(note = "Use button::button or pebble::button_with_style instead.")]
-#[allow(deprecated, reason = "internal delegation to the deprecated wrapper")]
-pub fn droplet_with_icon(
+pub fn toned_with_icon(
     id: impl Into<SharedString>,
     label: &'static str,
     icon: icons::IconName,
@@ -252,9 +254,54 @@ pub fn droplet_with_icon(
         .gap(px(tokens.meniscus().droplet.label.gap))
         .child(icons::sized_icon(icon, icon_size, ink))
         .child(label);
-    droplet(
+    toned(
         id, label, content, tone, selected, enabled, tokens, on_click,
     )
+}
+
+/// A primary, neutral or destructive action: a filled pebble button.
+///
+/// This is a convenience wrapper over [`styled`] with [`Tone::style`].
+/// Pass `selected: Some(bool)` only for a real toggle and `None` for a
+/// momentary action. The button uses the unified pebble interaction and press
+/// physics.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "id, label, content, tone, state, tokens and callback are explicit UI inputs"
+)]
+#[deprecated(note = "Use button::toned or button::toned_with_icon instead.")]
+pub fn droplet(
+    id: impl Into<SharedString>,
+    aria_label: impl Into<SharedString>,
+    content: impl IntoElement,
+    tone: Tone,
+    selected: Option<bool>,
+    enabled: bool,
+    tokens: &Tokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    toned(
+        id, aria_label, content, tone, selected, enabled, tokens, on_click,
+    )
+}
+
+/// A filled pebble action with a leading theme icon and a label.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "id, label, icon, tone, state, tokens and callback are explicit UI inputs"
+)]
+#[deprecated(note = "Use button::toned or button::toned_with_icon instead.")]
+pub fn droplet_with_icon(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    icon: icons::IconName,
+    tone: Tone,
+    selected: Option<bool>,
+    enabled: bool,
+    tokens: &Tokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    toned_with_icon(id, label, icon, tone, selected, enabled, tokens, on_click)
 }
 
 #[cfg(test)]
@@ -322,6 +369,45 @@ mod tests {
             &tokens,
             |_, _, _| {},
         );
+    }
+
+    #[test]
+    fn test_button_toned_neutral_has_visible_tint_and_contrast()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tokens = Tokens::default();
+        let style = Tone::Neutral.style(&tokens);
+        let Some(fill) = style.fill else {
+            return Err("neutral tone must be a filled style".into());
+        };
+        assert_ne!(
+            fill, tokens.fallbacks.frost,
+            "neutral must not use the washed-out frost fallback"
+        );
+        assert!(
+            Tone::Neutral.ink(&tokens).contrast_ratio(fill) >= 4.5,
+            "neutral ink must keep 4.5:1 contrast on its tint"
+        );
+        let _ = toned(
+            "toned",
+            "Toned",
+            "Go",
+            Tone::Neutral,
+            None,
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
+        let _ = toned_with_icon(
+            "toned-icon",
+            "Go",
+            icons::IconName::Info,
+            Tone::Danger,
+            None,
+            true,
+            &tokens,
+            |_, _, _| {},
+        );
+        Ok(())
     }
 
     #[test]

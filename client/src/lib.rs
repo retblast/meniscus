@@ -55,6 +55,57 @@ pub fn select_blur_effects(interfaces: &[&str]) -> BlurEffects {
     }
 }
 
+/// Detect compositor blur/material capability from Wayland globals.
+///
+/// Connects to the compositor named by `WAYLAND_DISPLAY`, lists its
+/// registry globals once, and maps them through [`select_blur_effects`].
+/// Returns [`BlurEffects::None`] when no compositor is reachable or the
+/// roundtrip fails, so callers fall back to the opaque path. Call this
+/// only on a background thread: it blocks on the socket roundtrip.
+pub fn detect_blur_effects() -> BlurEffects {
+    let Ok(connection) = wayland_client::Connection::connect_to_env() else {
+        return BlurEffects::None;
+    };
+    let mut state = BlurRegistry::default();
+    let mut event_queue = connection.new_event_queue::<BlurRegistry>();
+    let qhandle = event_queue.handle();
+    let _registry = connection.display().get_registry(&qhandle, ());
+    if let Err(error) = event_queue.roundtrip(&mut state) {
+        debug!("Wayland registry roundtrip failed: {error}");
+        return BlurEffects::None;
+    }
+    select_blur_effects(
+        &state
+            .interfaces
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Collects Wayland global interface names from a registry roundtrip.
+#[derive(Default)]
+struct BlurRegistry {
+    interfaces: Vec<String>,
+}
+
+impl wayland_client::Dispatch<wayland_client::protocol::wl_registry::WlRegistry, ()>
+    for BlurRegistry
+{
+    fn event(
+        state: &mut Self,
+        _registry: &wayland_client::protocol::wl_registry::WlRegistry,
+        event: wayland_client::protocol::wl_registry::Event,
+        _data: &(),
+        _connection: &wayland_client::Connection,
+        _qhandle: &wayland_client::QueueHandle<Self>,
+    ) {
+        if let wayland_client::protocol::wl_registry::Event::Global { interface, .. } = event {
+            state.interfaces.push(interface);
+        }
+    }
+}
+
 /// Handle for the background `org.meniscus.Appearance1` subscriber.
 ///
 /// Snapshots replace the complete appearance state. The channel keeps only

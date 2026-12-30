@@ -452,14 +452,18 @@ impl PanelRenderer {
         let refraction =
             self.refraction
                 .image(visuals.backdrop.clone(), shape, surface, tokens, window, cx);
-        let depth = self.depth.element(
-            (shape, surface),
-            tokens,
-            window,
-            press.clone(),
-            refraction,
-            cx,
-        );
+        // Skip FrostDepth when depth_opacity is zero so it never emits a
+        // full-card SurfaceTag::Frost blur hint while hidden or retracted.
+        let depth = (depth_opacity > 0.).then(|| {
+            self.depth.element(
+                (shape, surface),
+                tokens,
+                window,
+                press.clone(),
+                refraction,
+                cx,
+            )
+        });
         let mut body = div().size_full().relative();
         if let Some(blob) = &visuals.emerge_outline
             && blob_opacity > 0.
@@ -474,14 +478,16 @@ impl PanelRenderer {
             );
         }
         let body = body
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .opacity(depth_opacity)
-                    .child(depth),
-            )
+            .when_some(depth, |body, depth| {
+                body.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .opacity(depth_opacity)
+                        .child(depth),
+                )
+            })
             .child(content);
         let body = if let Some(press) = press {
             controls::project_panel(body, press, card, tokens, |_| {}).into_any_element()

@@ -116,7 +116,7 @@ Rules:
 
 | Control | Use | API | Gallery page |
 | --- | --- | --- | --- |
-| Pebble | The only button style: Circle (1:1) for single-element actions, Capsule for single-line text, Rounded-Rect for multi-line tiles; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::droplet`, `button::droplet_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
+| Pebble | The only button style: Circle (1:1) for single-element actions, Capsule for single-line text, Rounded-Rect for multi-line tiles; clear toolbar tools or filled custom actions | `button::button`, `button::icon_button`, `button::styled`, `button::toned`, `button::toned_with_icon`, `button::Tone`, `pebble::button`, `pebble::button_with_style` | Buttons, footer, Panels |
 | Widget | Flush status pill on a panel or bar for live ambient readouts with an optional inline action (MPRIS, System Sensors) | `widget::status`, `widget::Widget`, `widget::pill` | — |
 | Well | Raised sea-glass Pebble container holding a quiet header and fluid slider; the only control with gentle liquid bounce | `level::Well`, `level::header`, `slider::slider`, `slider::ranged_slider` | Inputs |
 | Row / list item | Selectable launcher, clipboard, settings, menu and dock entry on the shared Pebble face with rounded-rectangle geometry | `row::Row` | Panels |
@@ -300,10 +300,13 @@ sheet or replaces it with an opaque surface:
 - **One pebble button:** Every button uses `pebble::button` (or the
   `pebble::button_with_style` wrapper) and the same press physics.
   `button::button`/`icon_button` are clear; `button::styled` customizes fill,
-  text colour and shape; `button::droplet`/`droplet_with_icon` are filled-action
-  convenience wrappers for `Tone::Neutral`, `Tone::Accent` or
-  `Tone::Danger`, taking the same `selected` and `enabled` flags as every other
-  button. Do not add another button shape or face.
+  text colour and shape; `button::toned`/`toned_with_icon` are filled-action
+  convenience wrappers over `button::styled` for `Tone::Neutral`,
+  `Tone::Accent` or `Tone::Danger`, taking the same `selected` and `enabled`
+  flags as every other button. `Tone::Neutral` uses a visible resting glass
+  tint (frost mixed toward ink) that keeps 4.5:1 ink contrast. The
+  `button::droplet`/`droplet_with_icon` names are deprecated aliases for the
+  `toned` wrappers. Do not add another button shape or face.
 - **Pebble silhouettes:** Use `Shape::Circle` (1:1) for single-element
   actions, `Shape::Capsule` for single-line text, and `Shape::Rounded` for
   multi-line or tall tiles. All three share the same sea-glass material,
@@ -568,7 +571,7 @@ level::Well::new("volume-well")
 | Toolbar/footer/icon action | `button::button`, `button::icon_button`, `pebble::button`, `pebble::button_with_style` | removed `controls::projective_ghost` composition |
 | Flush status widget | `widget::status`, `widget::Widget`, `widget::pill` | local bar status clusters |
 | Custom fill/ink/shape action | `button::styled` with `button::Style { fill, ink, shape }` | former droplet button surface |
-| Primary/neutral/destructive action | `button::droplet`, `button::droplet_with_icon`, `button::Tone` | `controls::droplet_button`, `controls::droplet_button_with_icon`, `controls::Tone` |
+| Primary/neutral/destructive action | `button::toned`, `button::toned_with_icon`, `button::Tone` | `button::droplet`, `button::droplet_with_icon` (deprecated) |
 | Selectable row | `row::Row` | removed `controls::ghost_face_projective`, `controls::sea_glass_row_layer` |
 | Toggle row | `toggle::row` | `controls::projective_toggle` |
 | Slider / level well | `slider::slider`, `slider::ranged_slider`, `level::Well`, `level::header`, `level::indicator`, `level::loading_bar` | `controls::slider`, `controls::ranged_slider`, `controls::level_well_style`, `controls::level_indicator`, `controls::loading_bar` |

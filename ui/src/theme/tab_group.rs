@@ -569,17 +569,25 @@ pub(crate) struct GroupedTabDragPreview;
 /// Direction to cycle in for a scroll delta, or `None` when the delta is zero.
 /// The dominant axis wins, matching the standalone grouped tab strip.
 pub(crate) fn cycle_direction(delta_x: f32, delta_y: f32) -> Option<bool> {
-    let primary = if delta_x.abs() > delta_y.abs() {
-        delta_x
+    if delta_x.abs() > delta_y.abs() {
+        // Horizontal scroll: positive delta moves right (forward).
+        if delta_x > 0. {
+            Some(true)
+        } else if delta_x < 0. {
+            Some(false)
+        } else {
+            None
+        }
     } else {
-        delta_y
-    };
-    if primary > 0. {
-        Some(true)
-    } else if primary < 0. {
-        Some(false)
-    } else {
-        None
+        // Vertical scroll: GPUI reports scroll-down as negative delta_y,
+        // and scroll-down cycles forward (right).
+        if delta_y < 0. {
+            Some(true)
+        } else if delta_y > 0. {
+            Some(false)
+        } else {
+            None
+        }
     }
 }
 
@@ -1418,10 +1426,11 @@ mod tests {
         assert_eq!(cycle_direction(0., 0.), None);
         assert_eq!(cycle_direction(8., 2.), Some(true));
         assert_eq!(cycle_direction(-8., 2.), Some(false));
-        assert_eq!(cycle_direction(2., 8.), Some(true));
-        assert_eq!(cycle_direction(2., -8.), Some(false));
-        assert_eq!(cycle_direction(4., 4.), Some(true));
-        assert_eq!(cycle_direction(-4., -4.), Some(false));
+        // Vertical: GPUI scroll-down is negative delta_y -> forward.
+        assert_eq!(cycle_direction(2., 8.), Some(false));
+        assert_eq!(cycle_direction(2., -8.), Some(true));
+        assert_eq!(cycle_direction(4., 4.), Some(false));
+        assert_eq!(cycle_direction(-4., -4.), Some(true));
     }
 
     #[test]

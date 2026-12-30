@@ -483,7 +483,7 @@ in the opening paragraph.
   Wayland blur/material capability selection.
 - `meniscus_ui::theme::button::icon_button_with_focus(id: impl Into<SharedString>, aria_label: impl Into<SharedString>, icon: impl IntoElement, selected: Option<bool>, enabled: bool, tokens: &Tokens, focus_handle: &FocusHandle, on_click: ...)`.
 - `Tokens.colors` is a field (`core::theme::Palette`), not a method: use `tokens.colors.ink`, not `tokens.colors()`.
-- `button::droplet` and `button::droplet_with_icon` are deprecated. Use `button::button` or `pebble::button_with_style` instead. For reference, `button::droplet(id: impl Into<SharedString>, aria_label: impl Into<SharedString>, content: impl IntoElement, tone: Tone, selected: Option<bool>, enabled: bool, tokens: &Tokens, on_click: ...)`; `pebble::button_with_style` takes `label: impl Into<SharedString>`.
+- `button::toned(id: impl Into<SharedString>, aria_label: impl Into<SharedString>, content: impl IntoElement, tone: Tone, selected: Option<bool>, enabled: bool, tokens: &Tokens, on_click: ...)` and `button::toned_with_icon(id, label: &'static str, icon: icons::IconName, tone: Tone, selected, enabled, tokens, on_click)` are the color-forward wrappers over `button::styled` with `Tone::{Neutral, Accent, Danger}`. `button::droplet` and `button::droplet_with_icon` are deprecated in favour of `button::toned` / `button::toned_with_icon` (not plain `button::button`). `Tone::Neutral` uses a visible resting glass tint (frost mixed toward ink) with 4.5:1 ink contrast, not the washed-out frost fallback.
 - `meniscus_core::theme::SurfaceRegion::with_clip_rect(clip)` and
   `intersect_clip(clip)`.
 - Static backdrop blur caching is opt-out: `SurfaceRegion` defaults to

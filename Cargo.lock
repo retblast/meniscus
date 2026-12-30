@@ -3193,6 +3193,7 @@ dependencies = [
  "log",
  "meniscus-core",
  "serde_json",
+ "wayland-client",
  "zbus 5.19.0",
 ]
 
