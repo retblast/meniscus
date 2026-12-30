@@ -530,3 +530,9 @@ scrollbar::scrollbar("list", &handle, scrollbar::ScrollbarAxis::Vertical, Scroll
 ```
 
 `scrollbar_for_page` cancels eased wheel motion on click and drag. The scrollbar paints from `handle.bounds()`, `handle.max_offset()`, and `handle.offset()` at paint time, so it takes no layout space.
+
+Token defaults come from `tokens.controls.scrollbar` (`ScrollbarTokens`), also exported as `--mn-scrollbar-*` in `tokens.css`. Overlay scrollbars fade out after `idle_dwell_ms` over `fade_duration_ms` by default. `Preferences::always_show_scrollbars` (propagated via `org.meniscus.Appearance1`) or `high_contrast` keeps them visible.
+
+Built-in default wiring: `calendar::calendar_page` and `calendar::calendar_page_with_selection` include a pinned vertical overlay scrollbar by default. For tab content areas, use `tab::tab_panel_scrollable` and `tab::tab_panel_scrollable_styled`.
+
+For virtualized lists and grids, use `scrollbar::virtual_scrollbar` (read-only) and `scrollbar::virtual_scrollbar_interactive`, or the combined helpers `table::virtualized_container_with_scrollbar` and `grid::virtualized_grid_container_with_scrollbar`.
