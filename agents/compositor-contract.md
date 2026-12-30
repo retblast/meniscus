@@ -79,6 +79,23 @@ these paths, and report framework gaps upstream instead of working around them.
   solid/opaque fallbacks. `force_opaque` is the host override when blur is
   advertised but renders badly.
 
+### Tagged overlay regions on tiled subsurfaces
+
+- Visual effects (blur, refraction, absorption, rim light, and shadows) are
+  always owned by the compositor. Meniscus does not add a client-side
+  `RefractionPaint` fallback to `pressable_frost_panel`.
+- When `overlay_split: true` routes `SurfaceTag::Glass` and
+  `SurfaceTag::Frost` hints (for example from `window_shell` and
+  `pressable_frost_panel`) to `CompositorLayer::Overlay`, the compositor must
+  run a per-region backdrop pass (blur and refraction) for explicitly tagged
+  regions even on tiled window overlay subsurfaces. It must not blur base
+  window text under unrelated transparent areas.
+- Current limitation (retblast/rcomp#61): rcomp currently skips
+  `self.backdrop(...)` when `tile.is_some()` on tiled window overlay
+  subsurfaces. Menus from `pressable_frost_panel` in apps using
+  `overlay_split: true` therefore lose blur and refraction under rcomp.
+  Fix this in rcomp; do not work around it with a client-side paint fallback.
+
 ## wgpu / gpui pin parity
 
 - GPUI and wgpu are pinned from the `meniscus` branch of their forks
