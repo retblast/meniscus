@@ -154,8 +154,7 @@ pub fn virtualized_grid_viewport(
     layout: GridLayout,
     render_cell: impl Fn(usize) -> gpui::AnyElement + 'static,
 ) -> gpui::Div {
-    let mut container = div().overflow_hidden();
-    container = container.child(div().h(px(range.top_spacer_px)));
+    let mut block = div().child(div().h(px(range.top_spacer_px)));
     for r in range.start..range.end {
         let mut row_div = div().flex().gap(px(layout.gap_px));
         for c in 0..layout.columns {
@@ -165,13 +164,17 @@ pub fn virtualized_grid_viewport(
             }
             row_div = row_div.child(div().w(px(layout.cell_width_px)).child(render_cell(idx)));
         }
-        container = container.child(row_div);
+        block = block.child(row_div);
         if r + 1 < layout.rows && layout.gap_px > 0.0 {
-            container = container.child(div().h(px(layout.gap_px)));
+            block = block.child(div().h(px(layout.gap_px)));
         }
     }
-    container = container.child(div().h(px(range.bottom_spacer_px)));
-    container
+    block = block.child(div().h(px(range.bottom_spacer_px)));
+    // Shift up by the fractional remainder so scrolling down reveals
+    // lower rows instead of pushing rendered rows down off-screen.
+    div()
+        .overflow_hidden()
+        .child(crate::table::scrolled_block(range, block))
 }
 
 #[cfg(test)]
@@ -257,6 +260,18 @@ mod tests {
             navigate_grid_index(Some(4), GridNavKey::Down, l, 1),
             Some(4)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_grid_visible_range_scroll_offset_is_negative_shift()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Row height 40+8=48: offset 100 -> first row 2, spacer 96, remainder 4.
+        let l = compute_grid_layout(200.0, 80.0, 40.0, 8.0, 20);
+        let r = visible_grid_range(l, 100.0, 100.0, 0);
+        assert_eq!(r.start, 2);
+        assert_eq!(r.top_spacer_px, 96.0);
+        assert_eq!(r.scroll_offset_px, 4.0);
         Ok(())
     }
 

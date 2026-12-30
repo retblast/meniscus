@@ -173,6 +173,10 @@ pub struct VirtualRange {
     pub end: usize,
     pub top_spacer_px: f32,
     pub bottom_spacer_px: f32,
+    /// Fractional remainder of `scroll_offset_px` past the first rendered
+    /// row. Renderers shift the rendered block up by this amount so the
+    /// first visible row sits at the viewport top instead of below it.
+    pub scroll_offset_px: f32,
 }
 
 /// Compute the rows to render for a virtualized list.
@@ -194,6 +198,7 @@ pub fn visible_row_range(
         end: 0,
         top_spacer_px: 0.0,
         bottom_spacer_px: 0.0,
+        scroll_offset_px: 0.0,
     };
     if total_rows == 0
         || !row_height_px.is_finite()
@@ -217,11 +222,15 @@ pub fn visible_row_range(
     let top_spacer_px = start as f32 * row_height_px;
     let total_height = total_rows as f32 * row_height_px;
     let bottom_spacer_px = (total_height - end as f32 * row_height_px).max(0.0);
+    // Remainder past the first rendered row: e.g. offset 175 with 20px
+    // rows and start 8 leaves 15px to shift up, not 175px of spacer.
+    let scroll_offset_px = (scroll_offset_px - top_spacer_px).max(0.0);
     VirtualRange {
         start,
         end,
         top_spacer_px,
         bottom_spacer_px,
+        scroll_offset_px,
     }
 }
 
@@ -294,17 +303,27 @@ pub fn sortable_header(
         .child(indicator)
 }
 
+/// Shift a rendered block up by `top_spacer_px + scroll_offset_px`.
+///
+/// The block keeps `top_spacer_px` above the first rendered row so total
+/// content height stays accurate; shifting by both cancels the spacer and
+/// positions the scroll offset at the viewport top, so scrolling down
+/// reveals lower rows instead of pushing rows down off-screen.
+pub fn scrolled_block(range: VirtualRange, block: gpui::Div) -> gpui::Div {
+    let shift = range.top_spacer_px + range.scroll_offset_px;
+    block.relative().top(px(-shift))
+}
+
 pub fn virtualized_container(
     range: VirtualRange,
     render_row: impl Fn(usize) -> gpui::AnyElement + 'static,
 ) -> gpui::Div {
-    let mut container = div().overflow_hidden();
-    container = container.child(div().h(px(range.top_spacer_px)));
+    let mut block = div().child(div().h(px(range.top_spacer_px)));
     for i in range.start..range.end {
-        container = container.child(render_row(i));
+        block = block.child(render_row(i));
     }
-    container = container.child(div().h(px(range.bottom_spacer_px)));
-    container
+    block = block.child(div().h(px(range.bottom_spacer_px)));
+    div().overflow_hidden().child(scrolled_block(range, block))
 }
 
 impl fmt::Display for SortDirection {
@@ -399,6 +418,22 @@ mod tests {
         assert_eq!(r.bottom_spacer_px, 0.0);
         let r = visible_row_range(10, 20.0, f32::NAN, 0.0, 0);
         assert_eq!((r.start, r.end), (0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn test_table_visible_row_range_scroll_offset_is_negative_shift()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Offset 175 with 20px rows: first row 8, spacer 160, remainder 15.
+        // The renderer offsets by -15px (scrolled_block), not +175px.
+        let r = visible_row_range(20, 20.0, 100.0, 175.0, 0);
+        assert_eq!(r.start, 8);
+        assert_eq!(r.top_spacer_px, 160.0);
+        assert_eq!(r.scroll_offset_px, 15.0);
+        assert_eq!(-r.scroll_offset_px, -15.0);
+        // Aligned offsets leave no shift.
+        let aligned = visible_row_range(20, 20.0, 100.0, 160.0, 0);
+        assert_eq!(aligned.scroll_offset_px, 0.0);
         Ok(())
     }
 

@@ -76,14 +76,22 @@ fn test_consumer_ui_docs_signatures_stay_in_sync() -> Result<(), Box<dyn std::er
         button_rs.contains("pub fn droplet(") && button_rs.contains("pub fn droplet_with_icon("),
         "droplet helpers must remain defined"
     );
+    assert!(
+        button_rs.contains("pub fn toned(") && button_rs.contains("pub fn toned_with_icon("),
+        "toned helpers must be defined as the color-forward replacements"
+    );
     assert_eq!(
         button_rs
             .matches(
-                "#[deprecated(note = \"Use button::button or pebble::button_with_style instead.\")]"
+                "#[deprecated(note = \"Use button::toned or button::toned_with_icon instead.\")]"
             )
             .count(),
         2,
-        "both droplet helpers must be deprecated in favour of button/pebble"
+        "both droplet helpers must be deprecated in favour of button::toned"
+    );
+    assert!(
+        doc.contains("button::toned"),
+        "docs must document button::toned"
     );
     // Recipes (calls at the start of a line) must not use the deprecated
     // helpers; prose/signature references are allowed.

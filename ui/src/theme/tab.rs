@@ -985,14 +985,22 @@ pub fn tab_folder_styled(
                 }
                 strip_tabs.push(tab.into_any_element());
             } else {
-                let local_pressure = Pressure::projective(tokens);
-                let local_press = Rc::new(Cell::new(PressVisual::default()));
-                let pose_progress = local_press.clone();
-                tab = local_pressure
+                // Use the shared pressure state, not a fresh local one:
+                // a per-render local Pressure resets on every render, so
+                // the in-flight tilt is cancelled the moment the press
+                // selects the tab (selected branch uses shared_pressure).
+                // The shared state persists across the selection swap.
+                let pose_progress = shared_press.clone();
+                tab = shared_pressure
                     .track_where(tab, false, |_, _, cx| {
                         !cx.default_global::<ButtonLightFocus>().control_down
                     })
-                    .child(local_pressure.shade(ear_radius, tokens, Some(local_press), None))
+                    .child(shared_pressure.shade(
+                        ear_radius,
+                        tokens,
+                        Some(shared_press.clone()),
+                        None,
+                    ))
                     .child(label);
                 if let Some(on_close) = entry_on_close {
                     tab = tab.child(build_close(on_close, close_id, entry_close_label));
@@ -1066,17 +1074,8 @@ pub fn tab_folder_styled(
                     }
                 });
         }
-        if let Some(reorder) = on_reorder.clone() {
-            let target = entry_id.clone();
-            let preview = entry_id.clone();
-            group = group
-                .on_drag(preview, |_, _, _, cx| {
-                    cx.new(|_| crate::theme::tab_group::GroupedTabDragPreview)
-                })
-                .on_drop(move |dragged: &SharedString, window, cx| {
-                    reorder(dragged, &target, window, cx);
-                });
-        }
+        // on_drag is attached after pressure tracking below, so a press
+        // starts the tilt before a drag can intercept the gesture.
         if let Some(cycle) = on_cycle.clone() {
             group = group.on_scroll(move |event, window, cx| {
                 let delta = event.delta.pixel_delta(px(16.));
@@ -1376,6 +1375,17 @@ pub fn tab_folder_styled(
             group = shared_pressure.track_where(group, false, |_, _, cx| {
                 !cx.default_global::<ButtonLightFocus>().control_down
             });
+            if let Some(reorder) = on_reorder.clone() {
+                let target = entry_id.clone();
+                let preview = entry_id.clone();
+                group = group
+                    .on_drag(preview, |_, _, _, cx| {
+                        cx.new(|_| crate::theme::tab_group::GroupedTabDragPreview)
+                    })
+                    .on_drop(move |dragged: &SharedString, window, cx| {
+                        reorder(dragged, &target, window, cx);
+                    });
+            }
             for pane in pane_elements {
                 group = group.child(pane);
             }
@@ -1410,19 +1420,31 @@ pub fn tab_folder_styled(
             )
             .absolute()
             .inset_0();
-            let local_pressure = Pressure::projective(tokens);
-            let local_press = Rc::new(Cell::new(PressVisual::default()));
-            let pose_progress = local_press.clone();
-            group = local_pressure.track_where(group, false, |_, _, cx| {
+            // Shared pressure, as for singular inactive tabs: a fresh
+            // local state would cancel the tilt when selection swaps the
+            // branch to shared_pressure.
+            let pose_progress = shared_press.clone();
+            group = shared_pressure.track_where(group, false, |_, _, cx| {
                 !cx.default_global::<ButtonLightFocus>().control_down
             });
+            if let Some(reorder) = on_reorder.clone() {
+                let target = entry_id.clone();
+                let preview = entry_id.clone();
+                group = group
+                    .on_drag(preview, |_, _, _, cx| {
+                        cx.new(|_| crate::theme::tab_group::GroupedTabDragPreview)
+                    })
+                    .on_drop(move |dragged: &SharedString, window, cx| {
+                        reorder(dragged, &target, window, cx);
+                    });
+            }
             for pane in pane_elements {
                 group = group.child(pane);
             }
-            let group = group.child(group_ring).child(local_pressure.shade(
+            let group = group.child(group_ring).child(shared_pressure.shade(
                 ear_radius,
                 tokens,
-                Some(local_press),
+                Some(shared_press.clone()),
                 None,
             ));
             let depth = tokens.controls.lighting.panel_press_offset;
