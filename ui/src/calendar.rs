@@ -611,7 +611,22 @@ pub fn calendar_page_with_selection(
         .child("Next seven days")
         .child(agenda_list(agenda));
     let body = controls::ring_room(body, controls::FocusShape::Rectangle, tokens);
-    controls::reveal_focus(body, &calendar.scroll, tokens)
+    let body = controls::reveal_focus(body, &calendar.scroll, tokens);
+    div()
+        .id("calendar-page-shell")
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h(px(0.))
+        .w_full()
+        .child(body)
+        .child(crate::scrollbar::scrollbar_for_page(
+            "calendar-scrollbar",
+            &calendar.scroll,
+            crate::scrollbar::ScrollbarAxis::Vertical,
+            crate::scrollbar::ScrollbarStyle::from_tokens(tokens),
+            tokens,
+        ))
 }
 
 #[cfg(test)]

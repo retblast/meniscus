@@ -713,6 +713,30 @@ pub fn tab_panel(content: impl IntoElement, press: &TabPress, tokens: &Tokens) -
     )
 }
 
+/// Wrap tab panel content in a scrollable viewport with the default
+/// Meniscus overlay scrollbar wired to `scroll`.
+pub fn tab_panel_scrollable(
+    id: impl Into<SharedString>,
+    scroll: &crate::theme::controls::PageScroll,
+    content: impl IntoElement,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    crate::scrollbar::scroll_area(id, scroll, content, tokens)
+}
+
+/// Wrap tab panel content in a scrollable viewport with custom axes
+/// and scrollbar style, wired to `scroll`.
+pub fn tab_panel_scrollable_styled(
+    id: impl Into<SharedString>,
+    scroll: &crate::theme::controls::PageScroll,
+    content: impl IntoElement,
+    axes: crate::scrollbar::ScrollbarAxes,
+    style: crate::scrollbar::ScrollbarStyle,
+    tokens: &Tokens,
+) -> impl IntoElement {
+    crate::scrollbar::scroll_area_styled(id, scroll, content, axes, style, tokens)
+}
+
 /// Build a unified folder tab sheet where the active tab ear and its content
 /// panel form one continuous polygon, border, shadow, and projective press layer.
 ///

@@ -177,6 +177,39 @@ pub fn virtualized_grid_viewport(
         .child(crate::table::scrolled_block(range, block))
 }
 
+/// Render a virtualized grid viewport with a wired overlay scrollbar.
+///
+/// `scroll_offset_px` is the current positive vertical offset in px. Track
+/// clicks and thumb drags call `on_scroll` with the next clamped offset in px.
+pub fn virtualized_grid_container_with_scrollbar(
+    id: impl Into<gpui::SharedString>,
+    layout: GridLayout,
+    range: crate::table::VirtualRange,
+    scroll_offset_px: f32,
+    render_cell: impl Fn(usize) -> gpui::AnyElement + 'static,
+    tokens: &crate::theme::Tokens,
+    on_scroll: impl Fn(f32, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    let id: gpui::SharedString = id.into();
+    let content_height_px = layout.rows as f32 * layout.cell_height_px
+        + layout.rows.saturating_sub(1) as f32 * layout.gap_px;
+    div()
+        .relative()
+        .size_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(virtualized_grid_viewport(range, layout, render_cell))
+        .child(crate::scrollbar::virtual_scrollbar_interactive(
+            format!("{id}-scrollbar"),
+            scroll_offset_px,
+            content_height_px,
+            crate::scrollbar::ScrollbarAxis::Vertical,
+            crate::scrollbar::ScrollbarStyle::from_tokens(tokens),
+            tokens,
+            on_scroll,
+        ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

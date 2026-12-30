@@ -326,6 +326,38 @@ pub fn virtualized_container(
     div().overflow_hidden().child(scrolled_block(range, block))
 }
 
+/// Render a virtualized row viewport with a wired overlay scrollbar.
+///
+/// `scroll_offset_px` is the current positive vertical offset in px, and
+/// `content_height_px` is the total virtualized height in px. Track clicks
+/// and thumb drags call `on_scroll` with the next clamped offset in px.
+pub fn virtualized_container_with_scrollbar(
+    id: impl Into<gpui::SharedString>,
+    range: VirtualRange,
+    scroll_offset_px: f32,
+    content_height_px: f32,
+    render_row: impl Fn(usize) -> gpui::AnyElement + 'static,
+    tokens: &crate::theme::Tokens,
+    on_scroll: impl Fn(f32, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    let id: gpui::SharedString = id.into();
+    div()
+        .relative()
+        .size_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(virtualized_container(range, render_row))
+        .child(crate::scrollbar::virtual_scrollbar_interactive(
+            format!("{id}-scrollbar"),
+            scroll_offset_px,
+            content_height_px,
+            crate::scrollbar::ScrollbarAxis::Vertical,
+            crate::scrollbar::ScrollbarStyle::from_tokens(tokens),
+            tokens,
+            on_scroll,
+        ))
+}
+
 impl fmt::Display for SortDirection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
