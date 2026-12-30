@@ -2,17 +2,19 @@
 //!
 //! When the `org.meniscus.Appearance1` D-Bus provider is unavailable,
 //! applications can resolve the user's accent color from `shell.json` or
-//! `tokens.toml` inside the `rshell` config directory and poll for changes
-//! on a background thread without adding a `notify` dependency.
+//! `tokens.toml` inside the `rshell` config directory and watch for changes
+//! on a background thread.
 
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use log::debug;
+use notify::Watcher;
 use serde_json::Value;
 
 /// Default polling interval used by [`AccentWatcher::spawn`].
@@ -156,46 +158,29 @@ pub fn parse_shell_json_accent(
 
 /// Parse `[colors].accent` from `tokens.toml`.
 ///
-/// Supports `#` comments, surrounding whitespace, double- or single-quoted
-/// strings, and section switches. Unrelated keys and sections are ignored.
+/// Returns `Ok(None)` when there is no `[colors].accent`. A malformed
+/// document or a non-string accent returns an error so callers keep the
+/// last valid color.
 pub fn parse_tokens_toml_accent(content: &str) -> Result<Option<u32>, AccentParseError> {
-    let mut in_colors = false;
-    let mut accent = None;
-
-    for raw_line in content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(after_bracket) = line.strip_prefix('[') {
-            let Some((section, rest)) = after_bracket.split_once(']') else {
-                return Err(AccentParseError::InvalidTokensToml(
-                    "unterminated section header".to_owned(),
-                ));
-            };
-            let rest = rest.trim();
-            if !rest.is_empty() && !rest.starts_with('#') {
-                return Err(AccentParseError::InvalidTokensToml(
-                    "unexpected characters after section header".to_owned(),
-                ));
-            }
-            in_colors = section.trim() == "colors";
-            continue;
-        }
-        if !in_colors {
-            continue;
-        }
-        let Some((key, raw_value)) = line.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "accent" {
-            continue;
-        }
-        let quoted = parse_quoted_toml_string(raw_value.trim())?;
-        accent = Some(parse_hex_rgb(quoted)?);
-    }
-
-    Ok(accent)
+    let table: toml::Table = toml::from_str(content)
+        .map_err(|err| AccentParseError::InvalidTokensToml(err.to_string()))?;
+    let Some(colors) = table.get("colors") else {
+        return Ok(None);
+    };
+    let toml::Value::Table(colors) = colors else {
+        return Err(AccentParseError::InvalidTokensToml(
+            "expected 'colors' table".to_owned(),
+        ));
+    };
+    let Some(accent) = colors.get("accent") else {
+        return Ok(None);
+    };
+    let toml::Value::String(hex) = accent else {
+        return Err(AccentParseError::InvalidTokensToml(
+            "expected 'colors.accent' string".to_owned(),
+        ));
+    };
+    parse_hex_rgb(hex).map(Some)
 }
 
 /// Resolve the active accent color from `dir`.
@@ -245,9 +230,11 @@ impl AccentWatcher {
     /// Start watching an explicit directory at `poll_interval`.
     ///
     /// Emits the initial resolved accent (or `default_rgb` if initial read
-    /// fails), then polls directory and file metadata for changes. Partial or
-    /// malformed writes keep the last valid color; removing the files resets
-    /// to `default_rgb`. The thread exits when the receiver is dropped.
+    /// fails), then watches the directory with `notify`. `poll_interval`
+    /// bounds the fallback retry interval when a watcher cannot be
+    /// installed. Partial or malformed writes keep the last valid color;
+    /// removing the files resets to `default_rgb`. The thread exits when
+    /// the receiver is dropped.
     pub fn spawn_dir(
         dir: PathBuf,
         default_rgb: u32,
@@ -272,7 +259,6 @@ impl AccentWatcher {
 }
 
 fn watch_loop(dir: PathBuf, default_rgb: u32, poll_interval: Duration, tx: Sender<u32>) {
-    let mut last_stamp = DirStamp::capture(&dir);
     let initial = match resolve_accent(&dir, None, default_rgb) {
         Ok(rgb) => rgb,
         Err(error) => {
@@ -284,18 +270,41 @@ fn watch_loop(dir: PathBuf, default_rgb: u32, poll_interval: Duration, tx: Sende
     if tx.force_send(initial).is_err() {
         return;
     }
+    // Fallback interval when no watcher can be installed; capped by
+    // poll_interval so short-interval callers (tests) stay responsive.
+    let fallback_timeout = if poll_interval.is_zero() {
+        Duration::from_secs(2)
+    } else {
+        poll_interval.min(Duration::from_secs(2))
+    };
+    let debounce = if poll_interval >= Duration::from_millis(100) {
+        Duration::from_millis(100)
+    } else {
+        poll_interval
+    };
 
     while !tx.is_closed() {
-        std::thread::sleep(poll_interval);
+        let (watcher, rx, active) = subscribe(&dir);
+        let timeout = if active {
+            Duration::from_secs(60)
+        } else {
+            fallback_timeout
+        };
+        match rx.recv_timeout(timeout) {
+            Ok(()) => {
+                if debounce > Duration::from_millis(0) {
+                    std::thread::sleep(debounce);
+                }
+                // Drain duplicate notifications coalesced by the debounce.
+                while rx.try_recv().is_ok() {}
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        drop(watcher);
         if tx.is_closed() {
             break;
         }
-        let next_stamp = DirStamp::capture(&dir);
-        if next_stamp == last_stamp {
-            continue;
-        }
-        last_stamp = next_stamp;
-
         match resolve_accent(&dir, None, default_rgb) {
             Ok(rgb) => {
                 if rgb != last_valid {
@@ -315,41 +324,65 @@ fn watch_loop(dir: PathBuf, default_rgb: u32, poll_interval: Duration, tx: Sende
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileStamp {
-    len: u64,
-    modified: Option<SystemTime>,
-    #[cfg(unix)]
-    inode: u64,
-}
-
-impl FileStamp {
-    fn capture(path: &Path) -> Option<Self> {
-        let meta = fs::metadata(path).ok()?;
-        Some(Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            #[cfg(unix)]
-            inode: std::os::unix::fs::MetadataExt::ino(&meta),
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DirStamp {
-    dir: Option<FileStamp>,
-    shell_json: Option<FileStamp>,
-    tokens_toml: Option<FileStamp>,
-}
-
-impl DirStamp {
-    fn capture(dir: &Path) -> Self {
-        Self {
-            dir: FileStamp::capture(dir),
-            shell_json: FileStamp::capture(&dir.join(SHELL_JSON_FILE)),
-            tokens_toml: FileStamp::capture(&dir.join(TOKENS_TOML_FILE)),
+/// Install a `notify` watcher on `dir` and up to three ancestor levels.
+///
+/// Watching ancestors (non-recursively) means a deleted and recreated
+/// parent directory is detected and re-watched on the next cycle.
+/// Returns the watcher (when installed), the wake-up receiver, and
+/// whether at least one path was watched. Access events and events
+/// unrelated to the config files are filtered out before waking.
+fn subscribe(dir: &Path) -> (Option<notify::RecommendedWatcher>, mpsc::Receiver<()>, bool) {
+    let (sender, receiver) = mpsc::sync_channel::<()>(16);
+    let watched_dir = dir.to_path_buf();
+    let watcher = match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+        if let Ok(event) = result
+            && is_relevant(&watched_dir, &event)
+        {
+            let _ = sender.send(());
         }
+    }) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            debug!(
+                "Failed to create accent watcher for {}: {error}",
+                dir.display()
+            );
+            return (None, receiver, false);
+        }
+    };
+    let mut watcher = watcher;
+    let mut watched_any = false;
+    let mut current = Some(dir);
+    for _ in 0..=3 {
+        let Some(path) = current else {
+            break;
+        };
+        if path.exists() {
+            match watcher.watch(path, notify::RecursiveMode::NonRecursive) {
+                Ok(()) => watched_any = true,
+                Err(error) => {
+                    debug!("Failed to watch {}: {error}", path.display());
+                }
+            }
+        }
+        current = path.parent();
     }
+    (Some(watcher), receiver, watched_any)
+}
+
+fn is_relevant(dir: &Path, event: &notify::Event) -> bool {
+    if event.kind.is_access() {
+        return false;
+    }
+    if event.paths.is_empty() {
+        return true;
+    }
+    event.paths.iter().any(|path| {
+        matches!(
+            path.file_name().and_then(std::ffi::OsStr::to_str),
+            Some(SHELL_JSON_FILE) | Some(TOKENS_TOML_FILE)
+        ) || dir.starts_with(path)
+    })
 }
 
 fn read_optional_file(path: &Path) -> Result<Option<String>, AccentParseError> {
@@ -361,31 +394,6 @@ fn read_optional_file(path: &Path) -> Result<Option<String>, AccentParseError> {
             source,
         }),
     }
-}
-
-fn parse_quoted_toml_string(raw: &str) -> Result<&str, AccentParseError> {
-    let quote = match raw.chars().next() {
-        Some('"') => '"',
-        Some('\'') => '\'',
-        _ => {
-            return Err(AccentParseError::InvalidTokensToml(
-                "accent value must be a quoted string".to_owned(),
-            ));
-        }
-    };
-    let rest = &raw[quote.len_utf8()..];
-    let Some((inner, trailing)) = rest.split_once(quote) else {
-        return Err(AccentParseError::InvalidTokensToml(
-            "unterminated quoted accent value".to_owned(),
-        ));
-    };
-    let trailing = trailing.trim();
-    if !trailing.is_empty() && !trailing.starts_with('#') {
-        return Err(AccentParseError::InvalidTokensToml(
-            "unexpected trailing characters after accent value".to_owned(),
-        ));
-    }
-    Ok(inner)
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -411,8 +419,8 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> Result<Self> {
-            let unique = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)?
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)?
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
                 "meniscus-accent-{name}-{}-{unique}",
@@ -522,6 +530,9 @@ accent = "#ffffff"
 
         let single_quoted = "[colors]\naccent = '#fedcba'\n";
         assert_eq!(parse_tokens_toml_accent(single_quoted)?, Some(0xfedcba));
+
+        let inline = "colors = { accent = \"#112233\" }\n";
+        assert_eq!(parse_tokens_toml_accent(inline)?, Some(0x112233));
 
         let missing = "[colors]\nbg = \"#101010\"\n";
         assert_eq!(parse_tokens_toml_accent(missing)?, None);
