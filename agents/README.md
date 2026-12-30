@@ -8,6 +8,14 @@ from `main` before loading a note. Load only the notes the task needs.
 | [consumer-ui.md](consumer-ui.md) | Building or refactoring UI in any R-suite consumer app (`rweb`, `rterm`, `rshell`, `rcode`). Contains exact signatures, recipes, banned shortcuts, and field-name traps. |
 | [meniscus-internals.md](meniscus-internals.md) | Changing Meniscus controls or porting a consumer: Pebble/Widget/Well, Row, Toast, projective controls, buttons, panel emerge, TabStyle, blur/opaque fallback, compositor regions, optical stacking. |
 | [compositor-contract.md](compositor-contract.md) | Touching the gpui/wgpu/rcomp boundary: monotonic `Scene::revision`, buffer offset-0 clobber, `CompositorLayerElement` origin, `panel_commit` focus sync, clips before alpha blending, `last_panel_bounds` pruning. |
+| [design-principles.md](design-principles.md) | Making architectural or UI/UX judgment calls: `SeaGlassMaterial` leading, optimize without sacrificing looks/UX, Meniscus + `rcomp` central ownership, non-blocking UI, confirmed state. |
+| [project-goals.md](project-goals.md) | Checking release gates, subsystem pass/fail criteria, Intel Iris Xe `render_pct <= 30%` busy-scene GPU budget, and the change scorecard. |
+| [empirical-research.md](empirical-research.md) | Mandatory pre-flight before non-trivial features, refactors, or bug fixes (local source + online/local GPU and driver research + smallest empirical check + verdict). |
+| [role-coordinator.md](role-coordinator.md) | Triage, `BATCHABLE` (`<= 3`) vs `CORE_SOLO` task specs, and diff audits. Never edits source or advances `main`. |
+| [role-feature-engine.md](role-feature-engine.md) | Scoped UI, compositor, input, and theming work in an isolated worktree. Never commits to `main`. |
+| [role-performance-engine.md](role-performance-engine.md) | Compile time, GPUI/Vulkan efficiency, online + local GPU research, and before/after pacing on Intel Iris Xe. |
+| [role-merge-queue.md](role-merge-queue.md) | Sole writer advancing `main`: no PRs, no merge commits, linear rebase + `--ff-only`, bisect on failure, one SemVer bump commit per landing. |
+| [worktrees-and-builds.md](worktrees-and-builds.md) | Isolated `git worktree` layout, cleanup checks, serialized laptop builds, and `sccache` + `mold` hygiene. |
 
 ## Shared references
 

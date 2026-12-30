@@ -47,13 +47,12 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 - Inspect missing APIs instead of inventing them.
 - Report limitations upstream (missing API, control, icon, or defect) in the owning repo with revision, minimal repro, observed vs expected, and workaround. Never silently work around them.
 
-### Parallel work and PR stacks
+### 3-lane + sole-writer Merge Queue
 
-- Assign exclusive paths and roles. Agree on interfaces first.
-- One integrator owns shared interfaces, manifests, lockfiles, and release metadata.
+- Use the 3-lane workflow in `agents/`: [`role-coordinator.md`](agents/role-coordinator.md) (triage, `BATCHABLE` `<= 3` vs `CORE_SOLO` specs, diff audits), [`role-feature-engine.md`](agents/role-feature-engine.md) (scoped builds in isolated worktree), [`role-performance-engine.md`](agents/role-performance-engine.md) (compile time, GPU/Vulkan efficiency, online + local GPU research, measured pacing), and [`role-merge-queue.md`](agents/role-merge-queue.md) (sole writer).
+- **No PRs · No merge commits · Linear history only (rebase + `--ff-only`).** Only the Merge Queue advances `main`; lanes work strictly in isolated worktrees (see [`worktrees-and-builds.md`](agents/worktrees-and-builds.md)).
+- Assign exclusive paths and roles. Agree on interfaces first. One integrator owns shared interfaces, manifests, lockfiles, and release metadata.
 - Leave a handoff with worktree, branch, `HEAD`, goal, constraints, changed files, verified results, active jobs, and next step. Verify the handoff on resumption.
-- For PR stacks, compare head vs declared base, land dependencies first, re-check base/head/CI, and stop on unexpected commits or conflicts.
-- After local checks pass on head, add `- [x] Verified locally (<first 7 chars of head SHA>)` to the PR body.
 
 ### HTML-first visual verification and mock kit
 
@@ -114,7 +113,7 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 
 ### Versions and releases
 
-- Use SemVer 2.0.0 with one increment per PR on `main`. On `0.y.z`: breaking -> minor, additive -> minor, fixes/refinements/internals/docs -> patch.
+- Use SemVer 2.0.0 with **one SemVer bump commit per landed batch or `CORE_SOLO` task** on `main` (handled by the Merge Queue). On `0.y.z`: breaking -> minor, additive -> minor, fixes/refinements/internals/docs -> patch.
 - Keep version only in `[package]` of `Cargo.toml`; run `cargo update -p <crate> --offline` for `--locked`; read version from `Cargo.toml` in `flake.nix`.
 - Verify the version is strictly higher than existing tags and `main` before tagging `vX.Y.Z` or publishing a GitHub Release.
 
@@ -131,7 +130,8 @@ To add knowledge, put a Markdown file in `agents/` and list it in
 
 - Component contracts (Pebble/Widget/Well, Row, Toast, projective controls, buttons, panel emerge, TabStyle, tab rounding, blur/opaque fallback, compositor regions, optical stacking): [`agents/meniscus-internals.md`](agents/meniscus-internals.md) — read before changing controls or porting a consumer. Keep `agents/consumer-ui.md` updated in same PR when a consumer-facing primitive/signature/token field/`IconName`/mock-kit class changes.
 - Compositor/renderer invariants (wgpu/gpui/rcomp: monotonic `Scene::revision`, no buffer offset-0 clobber across batched passes, `CompositorLayerElement` origin non-doubling, `panel_commit` `sync_focus` on `keyboard_interactivity` change, disjoint clips before alpha blending, `last_panel_bounds` pruning, automatic regions): [`agents/compositor-contract.md`](agents/compositor-contract.md).
-- Consumer UI recipes, signatures, banned shortcuts, field traps: [`agents/consumer-ui.md`](agents/consumer-ui.md). Index: [`agents/README.md`](agents/README.md).
+- Consumer UI recipes, signatures, banned shortcuts, field traps: [`agents/consumer-ui.md`](agents/consumer-ui.md).
+- Autonomous decisions, pre-flight research, goals, and 3-lane Merge Queue roles: [`agents/design-principles.md`](agents/design-principles.md), [`agents/project-goals.md`](agents/project-goals.md), [`agents/empirical-research.md`](agents/empirical-research.md), [`agents/role-coordinator.md`](agents/role-coordinator.md), [`agents/role-feature-engine.md`](agents/role-feature-engine.md), [`agents/role-performance-engine.md`](agents/role-performance-engine.md), [`agents/role-merge-queue.md`](agents/role-merge-queue.md), [`agents/worktrees-and-builds.md`](agents/worktrees-and-builds.md). Index: [`agents/README.md`](agents/README.md).
 
 ## Meniscus entry points
 
@@ -161,4 +161,4 @@ Keep framework usable without a running shell. Verify downstream Cargo patches i
 
 ### Performance reference
 
-Keep [sekka](https://github.com/bitemyapp/sekka) (Rust compositor/toolkit stack Aizome and Sukumo) in mind: app must not lag; keep frame time inside tight budgets (Aizome aims 4 ms/frame); run work async off UI thread, keep callbacks non-blocking, coalesce/cancel stale results; prefer opaque surfaces to reduce overdraw/blur cost; damage-only redraws, cache resolved token snapshots across renders; snap geometry to device grid, avoid avoidable allocations in hot render paths.
+Keep [sekka](https://github.com/bitemyapp/sekka) (Rust compositor/toolkit stack Aizome and Sukumo) in mind: app must not lag; keep frame time inside tight budgets (Aizome aims 4 ms/frame); run work async off UI thread, keep callbacks non-blocking, coalesce/cancel stale results; **keep `SeaGlassMaterial` visuals, motion, and UI/UX intact**—hit the Intel Iris Xe / ADL GT2 budget (`render_pct <= 30%` busy scenes) by optimizing pipelines (damage-only redraws, target reuse, culling, cached resolved tokens, device-grid snapping, zero hot-path allocations) and researching target GPU/driver capabilities both online and locally. Fall back to solid `RiverSlate` only for `high_contrast` or missing blur capability.

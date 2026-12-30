@@ -1,0 +1,41 @@
+# Role: Merge Queue (Sole Writer)
+
+The **only** role allowed to advance `main`. **No PRs · No merge commits · Linear history only (rebase + fast-forward).**
+
+## Batching Policy
+
+- **`BATCHABLE`:** Group `<= 3` Coordinator-approved, non-overlapping tasks into one integration batch.
+- **`CORE_SOLO`:** Process strictly **alone** (batch size = 1). Never mix with `BATCHABLE` tasks.
+- Reject any task lacking a Coordinator audit summary, branch/SHA, or lane verification output.
+
+## Integration Procedure
+
+1. **Sync base:** In the queue worktree, fetch `origin` and inspect `main`:
+   ```sh
+   git fetch origin
+   git status --short --branch
+   ```
+   Confirm `main` has no colliding dirty/untracked files; leave unrelated user files untouched.
+
+2. **Rebase linearly onto `main`:**
+   - Rebase each task branch onto the current tip of `main` (or the prior task in the batch) with `git rebase`.
+   - **Never** run `git merge` unless it is strictly `--ff-only`. Zero merge commits.
+   - On rebase conflict, abort (`git rebase --abort`) and kick the conflicting task back to the Coordinator with the exact conflict files.
+
+3. **Verify before fast-forwarding `main`:**
+   - `direnv exec . cargo check --locked --offline`
+   - Repo `scripts/check` (fmt, strict clippy, isolated tests with `test_` prefix, structural scans, `legacy_limit`, and `nix flake check --no-build` where present).
+   - Run `nix build .#default --no-link` when `Cargo.toml`, `Cargo.lock`, or `flake.nix` changed (verify `cargoLock.outputHashes`).
+   - Run headless WGPU tests or isolated profiling (`render_pct <= 30%`) when tied to the batch's [project-goals.md](project-goals.md) subsystem.
+
+4. **Release version bump:**
+   - Add one SemVer bump commit (`Cargo.toml` + `cargo update -p <pkg> --offline`) per landed batch or `CORE_SOLO` task before fast-forwarding `main` when the repo's CI release script enforces per-push versions.
+
+5. **Fast-forward `main` (only when all checks pass):**
+   - Advance `main` with `git merge --ff-only <batch-tip>`.
+   - Push only when explicitly authorized by the user.
+   - Clean up integrated worktrees using [worktrees-and-builds.md](worktrees-and-builds.md).
+
+6. **On batch failure (bisect & kickback):**
+   - For a `CORE_SOLO` failure: drop it immediately and send the Coordinator the exact failing command and error output.
+   - For a `BATCHABLE` failure (2–3 tasks): bisect task by task (drop the offending task, re-verify the clean subset). Never let a broken task ride along or hold clean tasks hostage.
