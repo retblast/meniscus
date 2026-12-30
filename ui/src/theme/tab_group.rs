@@ -5,14 +5,16 @@
 //! drag reorder hook, Alt-hover reveal, title marquee and tab styling.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, IntoElement, MouseButton, Render, Role,
-    SharedString, TextRun, Window, div, prelude::*, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, HoverListenerMode,
+    IntoElement, MouseButton, Render, Role, SharedString, TextRun, Transformation, Window, div,
+    prelude::*, px, radians, rgb,
 };
 
 use crate::icons::{self, IconName};
+use crate::theme::button;
 use crate::theme::controls::{
     self, ButtonLightFocus, PressVisual, Pressure, ProjectedPressure, projected_content,
 };
@@ -154,6 +156,7 @@ struct RevealState {
     amount: f32,
     last: Option<Instant>,
     hover_started: Option<Instant>,
+    split_motion: Rc<RefCell<SplitIconMotion>>,
 }
 
 impl Default for RevealState {
@@ -166,6 +169,7 @@ impl Default for RevealState {
             amount: 0.,
             last: None,
             hover_started: None,
+            split_motion: Rc::new(RefCell::new(SplitIconMotion::default())),
         }
     }
 }
@@ -179,6 +183,10 @@ pub struct GroupedTabReveal {
 impl GroupedTabReveal {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn split_motion(&self) -> Rc<RefCell<SplitIconMotion>> {
+        self.state.borrow().split_motion.clone()
     }
 
     /// Advance the reveal animation for the current frame using the default
@@ -749,8 +757,10 @@ pub struct GroupedTabStrip {
     pub wheel_mode: TabWheelMode,
     pub scroll: Option<GroupedTabScroll>,
     pub on_new_tab: Option<GroupedActionHandler>,
+    pub new_tab_focus: Option<gpui::FocusHandle>,
     pub on_split: Option<GroupedSplitHandler>,
     pub on_menu: Option<GroupedActionHandler>,
+    pub menu_open: bool,
     pub split_model: GridSplitModel,
     pub split_icon_override: Option<IconName>,
     /// Optional shared [`TabPress`] handle coupling the active group ear to a
@@ -782,8 +792,10 @@ impl GroupedTabStrip {
             wheel_mode: TabWheelMode::default(),
             scroll: None,
             on_new_tab: None,
+            new_tab_focus: None,
             on_split: None,
             on_menu: None,
+            menu_open: false,
             split_model: GridSplitModel::default(),
             split_icon_override: None,
             sheet_press: None,
@@ -845,6 +857,13 @@ impl GroupedTabStrip {
         self
     }
 
+    /// Track an external focus handle on the shared new-tab button (for example
+    /// F6 toolbar focus traversal).
+    pub fn with_new_tab_focus(mut self, focus_handle: gpui::FocusHandle) -> Self {
+        self.new_tab_focus = Some(focus_handle);
+        self
+    }
+
     pub fn with_split(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_split = Some(Rc::new(handler));
         self
@@ -852,6 +871,13 @@ impl GroupedTabStrip {
 
     pub fn with_menu(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_menu = Some(Rc::new(handler));
+        self
+    }
+
+    /// Report whether the strip menu is currently open (`aria-expanded` on the
+    /// shared menu button).
+    pub fn with_menu_open(mut self, open: bool) -> Self {
+        self.menu_open = open;
         self
     }
 
@@ -877,61 +903,300 @@ impl GroupedTabStrip {
     }
 }
 
-fn split_icon_for(
+/// Quintic ease-out progress for `t` clamped to `0..=1`.
+fn ease_out_quint_progress(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(5)
+}
+
+/// Pure rotation state for the shared split button icon.
+///
+/// `from`/`to` bracket the current transition; `started` is `None` when
+/// settled. `nonce` increments only when the target changes, so a remount
+/// with an unchanged nonce does not replay the animation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SplitIconMotion {
+    pub hovered: bool,
+    pub from: f32,
+    pub to: f32,
+    pub started: Option<Instant>,
+    pub nonce: u64,
+}
+
+impl SplitIconMotion {
+    /// Record hover state without changing the rotation target.
+    pub fn set_hovered(&mut self, hovered: bool) {
+        self.hovered = hovered;
+    }
+
+    /// Interpolated angle at `now`, eased quintic from `from` to `to`.
+    pub fn current_angle(&self, now: Instant, duration: Duration) -> f32 {
+        let Some(started) = self.started else {
+            return self.to;
+        };
+        let t = now.duration_since(started).as_secs_f32() / duration.as_secs_f32().max(0.001);
+        if t >= 1.0 {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * ease_out_quint_progress(t)
+    }
+
+    /// Whether a transition is still in flight at `now`.
+    pub fn is_animating(&self, now: Instant, duration: Duration) -> bool {
+        self.started
+            .map(|started| now.duration_since(started) < duration)
+            .unwrap_or(false)
+    }
+
+    /// Move the target to the hovered angle, settling any finished
+    /// transition first and reversing mid-flight from the interpolated
+    /// angle. Snaps instantly under `reduced_motion`. Returns whether the
+    /// target changed (and `nonce` was incremented).
+    pub fn update_target(
+        &mut self,
+        hovered: bool,
+        reduced_motion: bool,
+        now: Instant,
+        duration: Duration,
+    ) -> bool {
+        self.hovered = hovered;
+        if !self.is_animating(now, duration) {
+            self.from = self.to;
+            self.started = None;
+        }
+        let target = if hovered {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        if target == self.to {
+            return false;
+        }
+        self.from = self.current_angle(now, duration);
+        self.to = target;
+        self.started = (!reduced_motion).then_some(now);
+        if reduced_motion {
+            self.from = target;
+        }
+        self.nonce += 1;
+        true
+    }
+}
+
+/// Icon, accessible label and resting rotation for a split preview.
+///
+/// `Custom` rotates by a quarter turn while Alt is armed. The default 2x2
+/// model previews the layout the click would select
+/// (`layout.advance(alt_armed)`) and never rotates the glyph sideways.
+pub fn split_preview_for(
     split_model: GridSplitModel,
     override_icon: Option<IconName>,
-) -> (IconName, SharedString) {
+    alt_armed: bool,
+) -> (IconName, SharedString, f32) {
     match split_model {
-        GridSplitModel::Default2x2(layout) => (layout.icon(), SharedString::from(layout.label())),
+        GridSplitModel::Default2x2(layout) => {
+            let next = layout.advance(alt_armed);
+            (next.icon(), SharedString::from(next.label()), 0.0)
+        }
         GridSplitModel::Custom => (
             override_icon.unwrap_or(IconName::Columns2),
             SharedString::from("Split panes"),
+            if alt_armed {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                0.0
+            },
         ),
     }
 }
 
+#[cfg(test)]
+fn split_icon_for(
+    split_model: GridSplitModel,
+    override_icon: Option<IconName>,
+) -> (IconName, SharedString) {
+    let (icon, label, _) = split_preview_for(split_model, override_icon, false);
+    (icon, label)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "control id, label, icon, ink, tokens, focus, expanded state and handler are explicit inputs"
+)]
 fn shared_control(
     id: &str,
     aria_label: SharedString,
     icon: IconName,
     ink_rgba: gpui::Rgba,
+    tokens: &Tokens,
+    focus: Option<&gpui::FocusHandle>,
+    aria_expanded: Option<bool>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    controls::block_panel_press(
-        div()
-            .id(ElementId::from(SharedString::from(id)))
-            .role(Role::Button)
-            .aria_label(aria_label)
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(px(6.))
-            .focusable()
-            .tab_index(0)
-            .child(icons::sized_icon(icon, 16., ink_rgba))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.default_global::<ButtonLightFocus>().control_down = true;
-                cx.stop_propagation();
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                on_click(window, cx);
-            }),
+    let icon_el = icons::sized_icon(icon, 16., ink_rgba);
+    let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        on_click(window, cx);
+    };
+    let control: AnyElement = match focus {
+        Some(focus_handle) => button::icon_button_with_focus(
+            id,
+            aria_label,
+            icon_el,
+            None,
+            true,
+            tokens,
+            focus_handle,
+            on_click,
+        )
+        .into_any_element(),
+        None => button::icon_button(id, aria_label, icon_el, None, true, tokens, on_click)
+            .into_any_element(),
+    };
+    // `icon_button` returns an opaque `impl IntoElement`, so `aria_expanded`
+    // is applied on an id-bearing wrapper div instead.
+    let control = div()
+        .id(ElementId::Name(SharedString::from(format!("{id}-aria"))))
+        .when_some(aria_expanded, |d, expanded| d.aria_expanded(expanded))
+        .child(control);
+    controls::block_panel_press(control).into_any_element()
+}
+
+/// Shared split button with Alt-hover rotation for the `Custom` model.
+///
+/// Use [`split_button_with_motion`] (or [`GroupedTabStrip`] via
+/// [`GroupedTabReveal`]) to persist hover and animation state across renders.
+/// The icon animates over `tokens.motion.durations.small` with quintic
+/// ease-out, and once settled renders at its resting angle without replaying.
+/// The default 2x2 model previews the next layout and never rotates the glyph.
+pub fn split_button(
+    id: &str,
+    split_model: GridSplitModel,
+    split_icon_override: Option<IconName>,
+    ink_rgba: gpui::Rgba,
+    tokens: &Tokens,
+    window: &Window,
+    on_split: GroupedSplitHandler,
+) -> AnyElement {
+    split_button_with_motion(
+        id,
+        split_model,
+        split_icon_override,
+        ink_rgba,
+        tokens,
+        window,
+        Rc::new(RefCell::new(SplitIconMotion::default())),
+        on_split,
     )
-    .into_any_element()
+}
+
+/// Shared split button backed by a caller-held [`SplitIconMotion`] handle.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "button id, model, icon override, ink, tokens, window, motion state and handler are explicit inputs"
+)]
+pub fn split_button_with_motion(
+    id: &str,
+    split_model: GridSplitModel,
+    split_icon_override: Option<IconName>,
+    ink_rgba: gpui::Rgba,
+    tokens: &Tokens,
+    window: &Window,
+    motion: Rc<RefCell<SplitIconMotion>>,
+    on_split: GroupedSplitHandler,
+) -> AnyElement {
+    let duration = tokens.motion.durations.small;
+    let reduced_motion = tokens.preferences().reduced_motion;
+    let now = Instant::now();
+    let (hovered, alt_armed, from, to, nonce, animating) = {
+        let mut state = motion.borrow_mut();
+        let hovered = state.hovered;
+        let alt_armed = hovered && window.modifiers().alt;
+        state.update_target(alt_armed, reduced_motion, now, duration);
+        state.set_hovered(hovered);
+        (
+            hovered,
+            alt_armed,
+            state.from,
+            state.to,
+            state.nonce,
+            state.is_animating(now, duration),
+        )
+    };
+    let _ = hovered;
+    let (icon, label, rest_angle) = split_preview_for(split_model, split_icon_override, alt_armed);
+    let icon_el = icons::sized_icon(icon, 16., ink_rgba);
+    let icon_el = if split_model == GridSplitModel::Custom && animating && !reduced_motion {
+        icon_el
+            .with_animation(
+                ("split-toggle-icon", nonce),
+                Animation::new(duration).with_easing(gpui::ease_out_quint()),
+                move |icon, t| {
+                    let angle = from + (to - from) * t;
+                    icon.with_transformation(Transformation::rotate(radians(angle)))
+                },
+            )
+            .into_any_element()
+    } else {
+        icon_el
+            .with_transformation(Transformation::rotate(radians(rest_angle)))
+            .into_any_element()
+    };
+    let hover_motion = motion.clone();
+    let modifier_motion = motion.clone();
+    let control = button::icon_button(
+        id,
+        label,
+        icon_el,
+        None,
+        true,
+        tokens,
+        move |event, window, cx| {
+            cx.stop_propagation();
+            on_split(event.modifiers().alt, window, cx);
+        },
+    );
+    let wrapper = div()
+        .id(ElementId::Name(SharedString::from(format!("{id}-hover"))))
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(move |hover, window, _| {
+            let mut state = hover_motion.borrow_mut();
+            let armed = *hover && window.modifiers().alt;
+            state.update_target(armed, reduced_motion, Instant::now(), duration);
+            state.set_hovered(*hover);
+            window.refresh();
+        })
+        .on_modifiers_changed(move |_, window, _| {
+            let mut state = modifier_motion.borrow_mut();
+            let hovered = state.hovered;
+            let armed = hovered && window.modifiers().alt;
+            if state.update_target(armed, reduced_motion, Instant::now(), duration) {
+                window.refresh();
+            }
+            state.set_hovered(hovered);
+        })
+        .child(control);
+    controls::block_panel_press(wrapper).into_any_element()
 }
 
 /// Shared new-tab / split / menu controls, in that order. Returns `None`
 /// when no handler is set. Split layout is inferred from pane counts by the
 /// caller via `GridSplitLayout::from_pane_count`; this helper only renders
 /// the buttons.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "strip id, ink, tokens, window and all control handlers are explicit inputs"
+)]
 fn shared_controls(
     strip_id: &str,
     ink_rgba: gpui::Rgba,
+    tokens: &Tokens,
+    window: &Window,
+    split_motion: Rc<RefCell<SplitIconMotion>>,
     on_new_tab: Option<GroupedActionHandler>,
+    new_tab_focus: Option<gpui::FocusHandle>,
     on_split: Option<GroupedSplitHandler>,
     on_menu: Option<GroupedActionHandler>,
+    menu_open: bool,
     split_model: GridSplitModel,
     split_icon_override: Option<IconName>,
 ) -> Option<AnyElement> {
@@ -946,33 +1211,24 @@ fn shared_controls(
             SharedString::from("New tab"),
             IconName::Plus,
             ink_rgba,
+            tokens,
+            new_tab_focus.as_ref(),
+            None,
             move |window, cx| handler(window, cx),
         ));
     }
     if let Some(handler) = on_split {
-        let (icon, label) = split_icon_for(split_model, split_icon_override);
         let prefix = format!("{}-split", strip_id);
-        let control = div()
-            .id(ElementId::from(SharedString::from(prefix)))
-            .role(Role::Button)
-            .aria_label(label)
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(px(6.))
-            .focusable()
-            .tab_index(0)
-            .child(icons::sized_icon(icon, 16., ink_rgba))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.default_global::<ButtonLightFocus>().control_down = true;
-                cx.stop_propagation();
-            })
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                handler(event.modifiers().alt, window, cx);
-            });
-        row = row.child(controls::block_panel_press(control).into_any_element());
+        row = row.child(split_button_with_motion(
+            &prefix,
+            split_model,
+            split_icon_override,
+            ink_rgba,
+            tokens,
+            window,
+            split_motion,
+            handler,
+        ));
     }
     if let Some(handler) = on_menu {
         let prefix = format!("{}-menu", strip_id);
@@ -981,6 +1237,9 @@ fn shared_controls(
             SharedString::from("Menu"),
             IconName::Menu,
             ink_rgba,
+            tokens,
+            None,
+            Some(menu_open),
             move |window, cx| handler(window, cx),
         ));
     }
@@ -1035,8 +1294,10 @@ pub fn grouped_tabs_folder(
         wheel_mode,
         scroll: _scroll,
         on_new_tab,
+        new_tab_focus,
         on_split,
         on_menu,
+        menu_open,
         split_model,
         split_icon_override,
         sheet_press: _sheet_press,
@@ -1056,9 +1317,14 @@ pub fn grouped_tabs_folder(
         shared_controls(
             &id,
             ink_rgba,
+            tokens,
+            window,
+            reveal.split_motion(),
             on_new_tab,
+            new_tab_focus,
             on_split,
             on_menu,
+            menu_open,
             split_model,
             split_icon_override,
         ),
@@ -1286,8 +1552,10 @@ pub fn grouped_tabs(
         wheel_mode,
         scroll,
         on_new_tab,
+        new_tab_focus,
         on_split,
         on_menu,
+        menu_open,
         split_model,
         split_icon_override,
         sheet_press,
@@ -1891,9 +2159,14 @@ pub fn grouped_tabs(
         shared_controls(
             &id,
             ink_rgba,
+            tokens,
+            window,
+            reveal.split_motion(),
             on_new_tab,
+            new_tab_focus,
             on_split,
             on_menu,
+            menu_open,
             split_model,
             split_icon_override,
         ),
@@ -2339,5 +2612,138 @@ mod issue_111_112_tests {
             split_icon_for(GridSplitModel::Custom, Some(IconName::LayoutGrid)),
             (IconName::LayoutGrid, SharedString::from("Split panes"))
         );
+    }
+}
+
+#[cfg(test)]
+mod issue_115_tests {
+    use super::*;
+
+    const DUR: Duration = Duration::from_millis(160);
+
+    #[test]
+    fn test_tab_group_split_icon_motion_quintic_ease() {
+        let start = Instant::now();
+        let mut motion = SplitIconMotion::default();
+        assert_eq!(motion, SplitIconMotion::default());
+        assert!(!motion.is_animating(start, DUR));
+        assert_eq!(motion.current_angle(start, DUR), 0.0);
+        assert!(motion.update_target(true, false, start, DUR));
+        assert_eq!(motion.nonce, 1);
+        assert!(motion.is_animating(start, DUR));
+        // Halfway: quintic ease-out reaches 1 - 0.5^5 = 31/32 of the way.
+        assert!(
+            (motion.current_angle(start + DUR / 2, DUR)
+                - std::f32::consts::FRAC_PI_2 * 31.0 / 32.0)
+                .abs()
+                < 1e-6
+        );
+        assert_eq!(
+            motion.current_angle(start + DUR, DUR),
+            std::f32::consts::FRAC_PI_2
+        );
+        assert!(!motion.is_animating(start + DUR, DUR));
+        // Re-setting the same target is a no-op; nonce does not advance.
+        assert!(!motion.update_target(true, false, start + DUR, DUR));
+        assert_eq!(motion.nonce, 1);
+        assert_eq!(motion.from, std::f32::consts::FRAC_PI_2);
+    }
+
+    #[test]
+    fn test_tab_group_split_icon_motion_mid_flight_reversal() {
+        let start = Instant::now();
+        let mut motion = SplitIconMotion::default();
+        assert!(motion.update_target(true, false, start, DUR));
+        let mid = start + DUR / 2;
+        let angle_at_mid = motion.current_angle(mid, DUR);
+        assert!(motion.update_target(false, false, mid, DUR));
+        assert_eq!(motion.nonce, 2);
+        assert_eq!(motion.from, angle_at_mid);
+        assert_eq!(motion.to, 0.0);
+        assert!(motion.is_animating(mid, DUR));
+        assert_eq!(motion.current_angle(mid + DUR, DUR), 0.0);
+    }
+
+    #[test]
+    fn test_tab_group_split_icon_motion_reduced_motion_snaps() {
+        let start = Instant::now();
+        let mut motion = SplitIconMotion::default();
+        assert!(motion.update_target(true, true, start, DUR));
+        assert!(!motion.is_animating(start, DUR));
+        assert_eq!(
+            motion.current_angle(start, DUR),
+            std::f32::consts::FRAC_PI_2
+        );
+        assert_eq!(motion.from, std::f32::consts::FRAC_PI_2);
+        motion.set_hovered(false);
+        assert!(!motion.hovered);
+    }
+
+    #[test]
+    fn test_tab_group_split_preview_for_custom_and_default() {
+        assert_eq!(
+            split_preview_for(GridSplitModel::Custom, None, false),
+            (IconName::Columns2, SharedString::from("Split panes"), 0.0)
+        );
+        assert_eq!(
+            split_preview_for(GridSplitModel::Custom, Some(IconName::LayoutGrid), true),
+            (
+                IconName::LayoutGrid,
+                SharedString::from("Split panes"),
+                std::f32::consts::FRAC_PI_2
+            )
+        );
+        // Default 2x2 previews the advanced layout, never sideways rotation.
+        assert_eq!(
+            split_preview_for(
+                GridSplitModel::Default2x2(GridSplitLayout::Single),
+                None,
+                false
+            ),
+            (
+                IconName::Columns2,
+                SharedString::from("Split into grid"),
+                0.0
+            )
+        );
+        assert_eq!(
+            split_preview_for(
+                GridSplitModel::Default2x2(GridSplitLayout::Single),
+                None,
+                true
+            ),
+            (
+                IconName::Columns2PlusLeft,
+                SharedString::from("Split into grid"),
+                0.0
+            )
+        );
+        assert_eq!(
+            split_preview_for(
+                GridSplitModel::Default2x2(GridSplitLayout::Grid2x2),
+                None,
+                true
+            ),
+            (IconName::Rows2, SharedString::from("Split into grid"), 0.0)
+        );
+        // split_icon_for delegates with alt disarmed.
+        assert_eq!(
+            split_icon_for(GridSplitModel::Custom, None),
+            (IconName::Columns2, SharedString::from("Split panes"))
+        );
+    }
+
+    #[test]
+    fn test_tab_group_strip_new_tab_focus_and_menu_open_builders() {
+        let app = gpui::TestApp::new();
+        let focus = app.read(|app| app.focus_handle());
+        let strip = GroupedTabStrip::new("tabs", "Tabs", Vec::new(), TabStyle::default())
+            .with_new_tab_focus(focus.clone())
+            .with_menu_open(true);
+        assert_eq!(strip.new_tab_focus, Some(focus));
+        assert!(strip.menu_open);
+        let strip = GroupedTabStrip::new("tabs", "Tabs", Vec::new(), TabStyle::default());
+        assert!(strip.new_tab_focus.is_none());
+        assert!(!strip.menu_open);
     }
 }
