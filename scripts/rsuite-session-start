@@ -1,0 +1,5 @@
+#!/bin/sh
+# Antigravity SessionStart hook: lean Turn-1 directive for R-suite repos.
+set -eu
+
+printf '%s\n' '{"injectSteps":[{"systemMessage":{"systemMessage":"R-suite Turn-1 gate: Before replying, planning, or editing, read retblast/meniscus AGENTS.md, agents/README.md, agents/design-principles.md, agents/project-goals.md, agents/empirical-research.md, and the role/topic notes matching this task (use ../meniscus when on main; otherwise https://raw.githubusercontent.com/retblast/meniscus/main/). Do not guess rules from memory; if unreachable, report the failure and stop."}}]}'
