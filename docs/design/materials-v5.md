@@ -437,3 +437,29 @@ the client draws tilt and rim locally as it does today
 - Quad warp limits: server clamps radius and rejects non-finite
   corners; aspect deviation is not rejected, the SDF normal field is
   computed from the quad as given (§9).
+
+## 17. Adaptive backdrop contrast (v7)
+
+`meniscus_material_manager_v1` version 7 adds the optional
+`region_backdrop_tone` event so the compositor can report coarse
+backdrop tone per managed region without blocking presentation.
+
+- **GPU sampling (B+C hybrid):** a tiny fragment pass samples the
+  coarsest Kawase mip for each managed region into a 2-slot async ring
+  buffer read back on the next frame. This avoids flip stalls and
+  requires no full-resolution readback.
+- **Quantization and hysteresis:** `luma`, `spread`, and `chroma` use
+  the `0..=1000` wire range; `hue` uses `0..=359` (meaningful only when
+  `chroma > 0`). Compositors suppress events whose delta is below `50`
+  or that arrive within the `150 ms` settle cooldown, except when
+  `|delta| >= 250` (jump bypass). Clients apply a default `0.42` /
+  `0.58` luma deadband when switching ink polarity.
+- **Color data:** average hue and chroma are computed in Cartesian
+  space `(c * cos(h), c * sin(h))` to avoid wraparound discontinuity
+  at `359` / `0` degrees.
+- **Transitions:** scrim and tint fades run for `180 ms`; ink polarity
+  flips/crossfades run for `80-120 ms`. Under `reduced_motion`,
+  transitions snap immediately.
+- **Accessibility and power fallbacks:** adaptive scrim is disabled
+  when `reduced_transparency`, `high_contrast`, or `power_saver` is
+  active.

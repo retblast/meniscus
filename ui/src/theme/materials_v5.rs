@@ -336,6 +336,220 @@ impl MaterialsV5Emitter for MaterialsV5Buffer {
     }
 }
 
+/// Wire-quantized backdrop tone sample emitted by v7 `region_backdrop_tone`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackdropTone {
+    pub region_id: u32,
+    pub luma: u16,
+    pub spread: u16,
+    pub hue: u16,
+    pub chroma: u16,
+}
+
+impl BackdropTone {
+    /// Returns a copy with luma, spread, and chroma clamped to `0..=1000`
+    /// and hue clamped to `0..=359`.
+    pub fn clamped(self) -> Self {
+        Self {
+            luma: self.luma.min(1000),
+            spread: self.spread.min(1000),
+            hue: self.hue.min(359),
+            chroma: self.chroma.min(1000),
+            ..self
+        }
+    }
+
+    /// Returns luma clamped to `0..=1000` and normalized to `0.0..=1.0`.
+    pub fn normalized_luma(&self) -> f32 {
+        f32::from(self.luma.min(1000)) / 1000.0
+    }
+
+    /// Returns spread clamped to `0..=1000` and normalized to `0.0..=1.0`.
+    pub fn normalized_spread(&self) -> f32 {
+        f32::from(self.spread.min(1000)) / 1000.0
+    }
+
+    /// Returns chroma clamped to `0..=1000` and normalized to `0.0..=1.0`.
+    pub fn normalized_chroma(&self) -> f32 {
+        f32::from(self.chroma.min(1000)) / 1000.0
+    }
+
+    /// Returns hue clamped to `0..=359` and normalized to `0.0..=1.0`.
+    pub fn normalized_hue(&self) -> f32 {
+        f32::from(self.hue.min(359)) / 359.0
+    }
+
+    /// Returns `true` when chroma is zero (hue is ignored).
+    pub fn is_achromatic(&self) -> bool {
+        self.chroma == 0
+    }
+}
+
+/// Foreground ink polarity chosen from backdrop luminance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InkPolarity {
+    Light,
+    Dark,
+}
+
+/// Hysteresis and timing parameters for adaptive backdrop contrast (v7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackdropToneConfig {
+    pub dark_threshold: f32,
+    pub light_threshold: f32,
+    pub min_delta: u16,
+    pub cooldown_ms: u32,
+    pub jump_bypass_delta: u16,
+    pub scrim_fade_ms: u32,
+    pub ink_fade_ms: u32,
+}
+
+impl Default for BackdropToneConfig {
+    fn default() -> Self {
+        Self {
+            dark_threshold: 0.42,
+            light_threshold: 0.58,
+            min_delta: 50,
+            cooldown_ms: 150,
+            jump_bypass_delta: 250,
+            scrim_fade_ms: 180,
+            ink_fade_ms: 100,
+        }
+    }
+}
+
+/// Per-region adaptive backdrop tone state with deadband and cooldown gating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackdropToneState {
+    last_tone: Option<BackdropTone>,
+    last_timestamp_ms: Option<u32>,
+    polarity: InkPolarity,
+}
+
+impl Default for BackdropToneState {
+    fn default() -> Self {
+        Self {
+            last_tone: None,
+            last_timestamp_ms: None,
+            polarity: InkPolarity::Light,
+        }
+    }
+}
+
+impl BackdropToneState {
+    /// Creates a new state starting with `initial_polarity`.
+    pub fn new(initial_polarity: InkPolarity) -> Self {
+        Self {
+            last_tone: None,
+            last_timestamp_ms: None,
+            polarity: initial_polarity,
+        }
+    }
+
+    /// Returns the last accepted tone, if any.
+    pub fn last_tone(&self) -> Option<BackdropTone> {
+        self.last_tone
+    }
+
+    /// Returns the timestamp of the last accepted tone update, if any.
+    pub fn last_timestamp_ms(&self) -> Option<u32> {
+        self.last_timestamp_ms
+    }
+
+    /// Returns the current ink polarity.
+    pub fn polarity(&self) -> InkPolarity {
+        self.polarity
+    }
+
+    /// Applies an incoming tone sample if it passes delta and cooldown checks.
+    ///
+    /// Returns `true` when the state accepted the sample.
+    pub fn update(
+        &mut self,
+        incoming: BackdropTone,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+    ) -> bool {
+        if let (Some(prev), Some(prev_ts)) = (self.last_tone, self.last_timestamp_ms) {
+            let max_delta = prev
+                .luma
+                .abs_diff(incoming.luma)
+                .max(prev.spread.abs_diff(incoming.spread))
+                .max(prev.chroma.abs_diff(incoming.chroma));
+            if max_delta < config.min_delta {
+                return false;
+            }
+            let elapsed = timestamp_ms.wrapping_sub(prev_ts);
+            if elapsed < config.cooldown_ms && max_delta < config.jump_bypass_delta {
+                return false;
+            }
+        }
+
+        let luma = incoming.normalized_luma();
+        if luma <= config.dark_threshold {
+            self.polarity = InkPolarity::Light;
+        } else if luma >= config.light_threshold {
+            self.polarity = InkPolarity::Dark;
+        }
+
+        self.last_tone = Some(incoming);
+        self.last_timestamp_ms = Some(timestamp_ms);
+        true
+    }
+
+    /// Returns additional scrim opacity derived from backdrop spread,
+    /// clamped to `0.0..=1.0`.
+    pub fn scrim_boost(&self, spread_weight: f32) -> f32 {
+        self.last_tone
+            .map_or(0.0, |tone| {
+                tone.normalized_spread() * spread_weight.clamp(0.0, 1.0)
+            })
+            .clamp(0.0, 1.0)
+    }
+}
+
+/// Returns `true` when adaptive scrim adjustment is allowed by active prefs.
+pub fn adaptive_scrim_enabled(
+    reduced_transparency: bool,
+    high_contrast: bool,
+    power_saver: bool,
+) -> bool {
+    !(reduced_transparency || high_contrast || power_saver)
+}
+
+/// Computes mean hue (0..=359) and chroma (0..=1000) using Cartesian averaging
+/// to avoid wraparound discontinuity at 359/0 degrees.
+pub fn mean_hue_chroma_cartesian(samples: &[(f32, f32)]) -> (u16, u16) {
+    if samples.is_empty() {
+        return (0, 0);
+    }
+
+    let mut sum_x = 0.0_f32;
+    let mut sum_y = 0.0_f32;
+    for &(hue_deg, chroma) in samples {
+        let c = chroma.clamp(0.0, 1.0);
+        let rad = hue_deg.to_radians();
+        sum_x += c * rad.cos();
+        sum_y += c * rad.sin();
+    }
+
+    let count = samples.len() as f32;
+    let mx = sum_x / count;
+    let my = sum_y / count;
+    let mean_chroma = (mx * mx + my * my).sqrt().clamp(0.0, 1.0);
+    let chroma_u16 = (mean_chroma * 1000.0).round() as u16;
+    if chroma_u16 == 0 {
+        return (0, 0);
+    }
+
+    let mut deg = my.atan2(mx).to_degrees();
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    let hue_u16 = (deg.round() as u16) % 360;
+    (hue_u16, chroma_u16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,5 +751,118 @@ mod tests {
             anchor_y: 8.0,
         }));
         assert_eq!(buf.len(), 1);
+    }
+
+    fn tone(luma: u16, spread: u16, hue: u16, chroma: u16) -> BackdropTone {
+        BackdropTone {
+            region_id: 1,
+            luma,
+            spread,
+            hue,
+            chroma,
+        }
+    }
+
+    #[test]
+    fn test_backdrop_tone_hysteresis_deadband() {
+        let cfg = BackdropToneConfig::default();
+        let mut state = BackdropToneState::new(InkPolarity::Light);
+
+        // Dark backdrop selects light ink.
+        assert!(state.update(tone(300, 100, 0, 0), 0, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Light);
+
+        // Inside 0.42..0.58 deadband keeps current polarity.
+        assert!(state.update(tone(500, 100, 0, 0), 200, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Light);
+
+        // Bright backdrop (>= 0.58) flips to dark ink.
+        assert!(state.update(tone(600, 100, 0, 0), 400, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Dark);
+
+        // Returning inside deadband keeps dark ink.
+        assert!(state.update(tone(450, 100, 0, 0), 600, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Dark);
+
+        // Dropping to <= 0.42 (delta >= min_delta) flips back to light ink.
+        assert!(state.update(tone(400, 100, 0, 0), 800, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Light);
+    }
+
+    #[test]
+    fn test_backdrop_tone_min_delta_and_cooldown() {
+        let cfg = BackdropToneConfig::default();
+        let mut state = BackdropToneState::default();
+
+        assert!(state.update(tone(500, 200, 0, 100), 1000, &cfg));
+
+        // Delta < min_delta (50) is suppressed even after cooldown.
+        assert!(!state.update(tone(549, 200, 0, 100), 2000, &cfg));
+        assert_eq!(state.last_timestamp_ms(), Some(1000));
+
+        // Delta >= 50 but within cooldown (150 ms) and < jump_bypass (250) is suppressed.
+        assert!(!state.update(tone(600, 200, 0, 100), 1100, &cfg));
+        assert_eq!(state.last_timestamp_ms(), Some(1000));
+
+        // Jump >= 250 bypasses cooldown immediately.
+        assert!(state.update(tone(800, 200, 0, 100), 1120, &cfg));
+        assert_eq!(state.last_timestamp_ms(), Some(1120));
+        assert_eq!(state.polarity(), InkPolarity::Dark);
+    }
+
+    #[test]
+    fn test_mean_hue_chroma_cartesian_red_wraparound() {
+        let (hue, chroma) = mean_hue_chroma_cartesian(&[(359.0, 0.8), (1.0, 0.8)]);
+        assert_eq!(hue, 0);
+        assert!((790..=810).contains(&chroma));
+
+        assert_eq!(mean_hue_chroma_cartesian(&[]), (0, 0));
+        assert_eq!(mean_hue_chroma_cartesian(&[(120.0, 0.0)]), (0, 0));
+    }
+
+    #[test]
+    fn test_backdrop_tone_clamping_and_normalization() {
+        let clamped = tone(1200, 2000, 400, 1500).clamped();
+        assert_eq!(clamped.luma, 1000);
+        assert_eq!(clamped.spread, 1000);
+        assert_eq!(clamped.hue, 359);
+        assert_eq!(clamped.chroma, 1000);
+
+        // Normalization clamps even without calling `clamped` first.
+        let raw = tone(2000, 500, 720, 1000);
+        assert_eq!(raw.normalized_luma(), 1.0);
+        assert_eq!(raw.normalized_spread(), 0.5);
+        assert_eq!(raw.normalized_hue(), 1.0);
+        assert_eq!(raw.normalized_chroma(), 1.0);
+        assert!(!raw.is_achromatic());
+        assert!(tone(0, 0, 0, 0).is_achromatic());
+    }
+
+    #[test]
+    fn test_backdrop_tone_config_defaults() {
+        let cfg = BackdropToneConfig::default();
+        assert_eq!(cfg.dark_threshold, 0.42);
+        assert_eq!(cfg.light_threshold, 0.58);
+        assert_eq!(cfg.min_delta, 50);
+        assert_eq!(cfg.cooldown_ms, 150);
+        assert_eq!(cfg.jump_bypass_delta, 250);
+        assert_eq!(cfg.scrim_fade_ms, 180);
+        assert_eq!(cfg.ink_fade_ms, 100);
+        assert!((80..=120).contains(&cfg.ink_fade_ms));
+    }
+
+    #[test]
+    fn test_backdrop_tone_scrim_boost_and_prefs() {
+        let cfg = BackdropToneConfig::default();
+        let mut state = BackdropToneState::default();
+        assert_eq!(state.scrim_boost(0.2), 0.0);
+
+        assert!(state.update(tone(300, 500, 0, 0), 0, &cfg));
+        assert!((state.scrim_boost(0.2) - 0.1).abs() < 1e-6);
+
+        assert!(adaptive_scrim_enabled(false, false, false));
+        assert!(!adaptive_scrim_enabled(true, false, false));
+        assert!(!adaptive_scrim_enabled(false, true, false));
+        assert!(!adaptive_scrim_enabled(false, false, true));
     }
 }

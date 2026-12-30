@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  meniscus_material_manager_v1, version 6.
+  meniscus_material_manager_v1, version 7.
 
   Single source of truth for the Meniscus materials protocol. GPUI and
   rcomp generate bindings from this file. See materials-v5.md in this
@@ -16,9 +16,11 @@
        and intent events, surface-local cursor light. (No version 4.)
     6: add_managed_region_v6 with clip_rect and explicit z_order
        (preserving v5 add_managed_region wire compatibility).
+    7: region_backdrop_tone event for optional adaptive backdrop
+       contrast (preserving all v1-v6 requests and events intact).
 -->
 <protocol name="meniscus_v1">
-  <interface name="meniscus_material_manager_v1" version="6">
+  <interface name="meniscus_material_manager_v1" version="7">
     <description summary="optional backdrop material and region hints for a surface">
       Version 1 sets one surface-local material rectangle on a layer
       surface, xdg_popup or xdg_toplevel. Version 2 adds cursor_light
@@ -349,6 +351,26 @@
         aim. Also clears the compositor-side light anchor.
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
+    </event>
+
+    <event name="region_backdrop_tone" since="7">
+      <description summary="coarse backdrop tone sampled behind a managed region">
+        Optional version 7 event reporting coarse backdrop tone for a
+        managed region so clients can adapt foreground ink polarity and
+        scrim opacity without full-resolution readback. luma, spread,
+        and chroma are quantized to 0..=1000. hue is in degrees
+        0..=359 and is meaningful only when chroma is greater than 0
+        (chroma 0 means achromatic). Compositors should apply a minimum
+        event delta of 50 and a 150 ms settle cooldown, bypassed when
+        |delta| >= 250. Clients may ignore this event and keep static
+        contrast defaults.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="region_id" type="uint"/>
+      <arg name="luma" type="uint"/>
+      <arg name="spread" type="uint"/>
+      <arg name="hue" type="uint"/>
+      <arg name="chroma" type="uint"/>
     </event>
   </interface>
 </protocol>
