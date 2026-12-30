@@ -39,12 +39,18 @@ use std::rc::Rc;
 
 pub mod fx;
 pub mod geometry;
+pub mod motion;
+pub mod scrim;
 
 pub use fx::{RefractionBackdrop, RefractionPaint, refraction_enabled};
 pub use geometry::{
     Blob, GAP, Outline, OverlayAnchor, PanelRegions, PanelRequest, PanelVisuals, PopoverPlacement,
     clip_under, frame_outline, lerp, neck_center, page_opacity, phase, resolve_panel, seed_top,
     shadow_room, smooth,
+};
+pub use motion::{PopoverMotion, cubic_bezier, retract_ease};
+pub use scrim::{
+    dismiss_scrim, dismiss_scrim_when, dismiss_scrim_with_focus_return, should_mount_scrim,
 };
 
 /// Clamp emerge animation progress into `[0.0, 1.0]`, snapping to `1.0` under reduced motion.
