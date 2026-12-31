@@ -8,7 +8,7 @@
 //! and region updates through [`MaterialsV5Emitter`]; a future compositor
 //! bridge consumes the queued buffer.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 struct Fnv1a(u32);
 
@@ -463,6 +463,11 @@ impl BackdropToneState {
 
     /// Applies an incoming tone sample if it passes delta and cooldown checks.
     ///
+    /// Matches `rcomp` server hysteresis: clamps incoming values, includes
+    /// circular hue delta when both samples have `chroma > 0`, bypasses the
+    /// settle cooldown on jumps `>= jump_bypass_delta`, and accepts a polarity
+    /// flip once the cooldown has elapsed.
+    ///
     /// Returns `true` when the state accepted the sample.
     pub fn update(
         &mut self,
@@ -470,28 +475,39 @@ impl BackdropToneState {
         timestamp_ms: u32,
         config: &BackdropToneConfig,
     ) -> bool {
+        let incoming = incoming.clamped();
+        let luma = incoming.normalized_luma();
+        let next_polarity = if luma <= config.dark_threshold {
+            InkPolarity::Light
+        } else if luma >= config.light_threshold {
+            InkPolarity::Dark
+        } else {
+            self.polarity
+        };
+        let polarity_flipped = next_polarity != self.polarity;
+
         if let (Some(prev), Some(prev_ts)) = (self.last_tone, self.last_timestamp_ms) {
-            let max_delta = prev
+            let mut max_delta = prev
                 .luma
                 .abs_diff(incoming.luma)
                 .max(prev.spread.abs_diff(incoming.spread))
                 .max(prev.chroma.abs_diff(incoming.chroma));
-            if max_delta < config.min_delta {
-                return false;
+            if prev.chroma > 0 && incoming.chroma > 0 {
+                let diff = prev.hue.abs_diff(incoming.hue);
+                let min_deg = diff.min(360 - diff);
+                let hue_delta = (u32::from(min_deg) * 1000 / 360) as u16;
+                max_delta = max_delta.max(hue_delta);
             }
             let elapsed = timestamp_ms.wrapping_sub(prev_ts);
-            if elapsed < config.cooldown_ms && max_delta < config.jump_bypass_delta {
+            let accepted = max_delta >= config.jump_bypass_delta
+                || (elapsed >= config.cooldown_ms
+                    && (max_delta >= config.min_delta || polarity_flipped));
+            if !accepted {
                 return false;
             }
         }
 
-        let luma = incoming.normalized_luma();
-        if luma <= config.dark_threshold {
-            self.polarity = InkPolarity::Light;
-        } else if luma >= config.light_threshold {
-            self.polarity = InkPolarity::Dark;
-        }
-
+        self.polarity = next_polarity;
         self.last_tone = Some(incoming);
         self.last_timestamp_ms = Some(timestamp_ms);
         true
@@ -506,6 +522,214 @@ impl BackdropToneState {
             })
             .clamp(0.0, 1.0)
     }
+}
+
+/// Per-region table of [`BackdropToneState`] entries keyed by `region_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackdropToneTracker {
+    regions: HashMap<u32, BackdropToneState>,
+}
+
+impl Default for BackdropToneTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BackdropToneTracker {
+    /// Creates an empty per-region backdrop tone tracker.
+    pub fn new() -> Self {
+        Self {
+            regions: HashMap::new(),
+        }
+    }
+
+    /// Updates the tracked state for `incoming.region_id`.
+    ///
+    /// Returns `true` when the sample was accepted.
+    pub fn update(
+        &mut self,
+        incoming: BackdropTone,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+    ) -> bool {
+        self.regions
+            .entry(incoming.region_id)
+            .or_default()
+            .update(incoming, timestamp_ms, config)
+    }
+
+    /// Returns the tracked state for `region_id`, if present.
+    pub fn state(&self, region_id: u32) -> Option<&BackdropToneState> {
+        self.regions.get(&region_id)
+    }
+
+    /// Returns the active ink polarity for `region_id`, or `fallback` when unseen.
+    pub fn polarity(&self, region_id: u32, fallback: InkPolarity) -> InkPolarity {
+        self.regions
+            .get(&region_id)
+            .map_or(fallback, BackdropToneState::polarity)
+    }
+
+    /// Returns the adaptive scrim boost for `region_id`, or `0.0` when unseen.
+    pub fn scrim_boost(&self, region_id: u32, spread_weight: f32) -> f32 {
+        self.regions
+            .get(&region_id)
+            .map_or(0.0, |state| state.scrim_boost(spread_weight))
+    }
+
+    /// Drops any tracked region for which `keep` returns `false`.
+    pub fn retain_regions(&mut self, keep: impl Fn(u32) -> bool) {
+        self.regions.retain(|&region_id, _| keep(region_id));
+    }
+
+    /// Removes all tracked region entries.
+    pub fn clear(&mut self) {
+        self.regions.clear();
+    }
+
+    /// Returns the number of tracked regions.
+    pub fn len(&self) -> usize {
+        self.regions.len()
+    }
+
+    /// Returns `true` when no regions are tracked.
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+    }
+}
+
+/// Hybrid transition state for adaptive backdrop scrim opacity and ink polarity.
+///
+/// Scrim boost interpolates over `config.scrim_fade_ms` (default 180 ms) while
+/// ink polarity crossfades over `config.ink_fade_ms` (default 100 ms). Under
+/// `reduced_motion`, all changes snap immediately and [`Self::is_animating`]
+/// returns `false`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackdropToneTransition {
+    scrim_from: f32,
+    scrim_to: f32,
+    scrim_started_ms: u32,
+    ink_from: InkPolarity,
+    ink_to: InkPolarity,
+    ink_started_ms: u32,
+}
+
+impl Default for BackdropToneTransition {
+    fn default() -> Self {
+        Self::new(InkPolarity::Light)
+    }
+}
+
+impl BackdropToneTransition {
+    /// Creates a settled transition at `initial_polarity` with zero scrim boost.
+    pub fn new(initial_polarity: InkPolarity) -> Self {
+        Self {
+            scrim_from: 0.0,
+            scrim_to: 0.0,
+            scrim_started_ms: 0,
+            ink_from: initial_polarity,
+            ink_to: initial_polarity,
+            ink_started_ms: 0,
+        }
+    }
+
+    /// Retargets scrim boost and ink polarity from the current interpolated state.
+    pub fn set_target(
+        &mut self,
+        scrim_boost: f32,
+        polarity: InkPolarity,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+        reduced_motion: bool,
+    ) {
+        let target_scrim = scrim_boost.clamp(0.0, 1.0);
+        if reduced_motion {
+            self.scrim_from = target_scrim;
+            self.scrim_to = target_scrim;
+            self.scrim_started_ms = timestamp_ms;
+            self.ink_from = polarity;
+            self.ink_to = polarity;
+            self.ink_started_ms = timestamp_ms;
+            return;
+        }
+
+        if (target_scrim - self.scrim_to).abs() > 1e-4 {
+            self.scrim_from = self.current_scrim_boost(timestamp_ms, config, false);
+            self.scrim_to = target_scrim;
+            self.scrim_started_ms = timestamp_ms;
+        }
+
+        if polarity != self.ink_to {
+            self.ink_from = self.ink_to;
+            self.ink_to = polarity;
+            self.ink_started_ms = timestamp_ms;
+        }
+    }
+
+    /// Returns the interpolated scrim boost in `0.0..=1.0` at `timestamp_ms`.
+    pub fn current_scrim_boost(
+        &self,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+        reduced_motion: bool,
+    ) -> f32 {
+        if reduced_motion || config.scrim_fade_ms == 0 {
+            return self.scrim_to;
+        }
+        let elapsed = timestamp_ms.wrapping_sub(self.scrim_started_ms);
+        if elapsed >= config.scrim_fade_ms {
+            return self.scrim_to;
+        }
+        let t = (elapsed as f32 / config.scrim_fade_ms as f32).clamp(0.0, 1.0);
+        (self.scrim_from + (self.scrim_to - self.scrim_from) * t).clamp(0.0, 1.0)
+    }
+
+    /// Returns `(from_polarity, to_polarity, progress)` with `progress` in `0.0..=1.0`.
+    pub fn ink_mix(
+        &self,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+        reduced_motion: bool,
+    ) -> (InkPolarity, InkPolarity, f32) {
+        if reduced_motion || self.ink_from == self.ink_to || config.ink_fade_ms == 0 {
+            return (self.ink_to, self.ink_to, 1.0);
+        }
+        let elapsed = timestamp_ms.wrapping_sub(self.ink_started_ms);
+        if elapsed >= config.ink_fade_ms {
+            return (self.ink_to, self.ink_to, 1.0);
+        }
+        let t = (elapsed as f32 / config.ink_fade_ms as f32).clamp(0.0, 1.0);
+        (self.ink_from, self.ink_to, t)
+    }
+
+    /// Returns `true` only while a scrim or ink fade is still in progress.
+    pub fn is_animating(
+        &self,
+        timestamp_ms: u32,
+        config: &BackdropToneConfig,
+        reduced_motion: bool,
+    ) -> bool {
+        if reduced_motion {
+            return false;
+        }
+        let scrim_active = (self.scrim_to - self.scrim_from).abs() > 1e-4
+            && config.scrim_fade_ms > 0
+            && timestamp_ms.wrapping_sub(self.scrim_started_ms) < config.scrim_fade_ms;
+        let ink_active = self.ink_from != self.ink_to
+            && config.ink_fade_ms > 0
+            && timestamp_ms.wrapping_sub(self.ink_started_ms) < config.ink_fade_ms;
+        scrim_active || ink_active
+    }
+}
+
+/// Applies `scrim_boost` to `base_alpha` when `enabled`, clamping to `0.0..=1.0`.
+pub fn apply_adaptive_scrim_alpha(base_alpha: f32, scrim_boost: f32, enabled: bool) -> f32 {
+    let base = base_alpha.clamp(0.0, 1.0);
+    if !enabled {
+        return base;
+    }
+    (base + scrim_boost.clamp(0.0, 1.0)).clamp(0.0, 1.0)
 }
 
 /// Returns `true` when adaptive scrim adjustment is allowed by active prefs.
@@ -864,5 +1088,126 @@ mod tests {
         assert!(!adaptive_scrim_enabled(true, false, false));
         assert!(!adaptive_scrim_enabled(false, true, false));
         assert!(!adaptive_scrim_enabled(false, false, true));
+    }
+
+    #[test]
+    fn test_backdrop_tone_hue_delta_and_clamping_parity() {
+        let cfg = BackdropToneConfig::default();
+        let mut state = BackdropToneState::default();
+
+        // Chromatic sample at 359 deg.
+        assert!(state.update(tone(500, 100, 359, 400), 0, &cfg));
+
+        // Wraparound to 1 deg is 2 deg (~5/1000) -> suppressed.
+        assert!(!state.update(tone(500, 100, 1, 400), 500, &cfg));
+
+        // Moving 30 deg (~83/1000) passes min_delta after cooldown.
+        assert!(state.update(tone(500, 100, 29, 400), 500, &cfg));
+
+        // Unclamped input clamps safely (hue 400 -> 359) without underflow.
+        assert!(state.update(tone(500, 100, 400, 400), 1000, &cfg));
+        assert_eq!(state.last_tone().map(|t| t.hue), Some(359));
+
+        // Achromatic samples ignore hue changes.
+        let mut neutral = BackdropToneState::default();
+        assert!(neutral.update(tone(500, 100, 10, 0), 0, &cfg));
+        assert!(!neutral.update(tone(500, 100, 190, 0), 500, &cfg));
+    }
+
+    #[test]
+    fn test_backdrop_tone_polarity_flip_accepted_after_cooldown() {
+        let cfg = BackdropToneConfig::default();
+        let mut state = BackdropToneState::new(InkPolarity::Light);
+        assert!(state.update(tone(540, 100, 0, 0), 100, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Light);
+
+        // Delta is 40 (< min_delta 50), but crossing 0.58 flips polarity.
+        // Suppressed inside cooldown, accepted once cooldown elapses.
+        assert!(!state.update(tone(580, 100, 0, 0), 200, &cfg));
+        assert!(state.update(tone(580, 100, 0, 0), 250, &cfg));
+        assert_eq!(state.polarity(), InkPolarity::Dark);
+    }
+
+    #[test]
+    fn test_backdrop_tone_tracker_multi_region_and_retain() {
+        let cfg = BackdropToneConfig::default();
+        let mut tracker = BackdropToneTracker::new();
+        assert!(tracker.is_empty());
+        assert_eq!(tracker.polarity(9, InkPolarity::Light), InkPolarity::Light);
+        assert_eq!(tracker.scrim_boost(9, 0.25), 0.0);
+
+        let r1 = BackdropTone {
+            region_id: 1,
+            luma: 250,
+            spread: 400,
+            hue: 0,
+            chroma: 0,
+        };
+        let r2 = BackdropTone {
+            region_id: 2,
+            luma: 800,
+            spread: 600,
+            hue: 120,
+            chroma: 300,
+        };
+        assert!(tracker.update(r1, 0, &cfg));
+        assert!(tracker.update(r2, 0, &cfg));
+        assert_eq!(tracker.len(), 2);
+        assert_eq!(tracker.polarity(1, InkPolarity::Dark), InkPolarity::Light);
+        assert_eq!(tracker.polarity(2, InkPolarity::Light), InkPolarity::Dark);
+        assert!((tracker.scrim_boost(1, 0.5) - 0.2).abs() < 1e-6);
+        assert!(tracker.state(2).is_some());
+
+        tracker.retain_regions(|id| id == 2);
+        assert_eq!(tracker.len(), 1);
+        assert!(tracker.state(1).is_none());
+
+        tracker.clear();
+        assert!(tracker.is_empty());
+    }
+
+    #[test]
+    fn test_backdrop_tone_transition_hybrid_and_reduced_motion() {
+        let cfg = BackdropToneConfig::default();
+        let mut tr = BackdropToneTransition::new(InkPolarity::Light);
+        assert!(!tr.is_animating(0, &cfg, false));
+
+        tr.set_target(0.2, InkPolarity::Dark, 1000, &cfg, false);
+        assert!(tr.is_animating(1000, &cfg, false));
+        assert!((tr.current_scrim_boost(1090, &cfg, false) - 0.1).abs() < 1e-5);
+        let (from, to, ink_t) = tr.ink_mix(1050, &cfg, false);
+        assert_eq!((from, to), (InkPolarity::Light, InkPolarity::Dark));
+        assert!((ink_t - 0.5).abs() < 1e-5);
+
+        // Ink finishes at 100 ms; scrim continues to 180 ms.
+        assert_eq!(
+            tr.ink_mix(1100, &cfg, false),
+            (InkPolarity::Dark, InkPolarity::Dark, 1.0)
+        );
+        assert!(tr.is_animating(1100, &cfg, false));
+
+        // Interrupt mid-flight scrim transition preserves continuity.
+        tr.set_target(0.0, InkPolarity::Dark, 1090, &cfg, false);
+        assert!((tr.current_scrim_boost(1090, &cfg, false) - 0.1).abs() < 1e-5);
+        assert!((tr.current_scrim_boost(1180, &cfg, false) - 0.05).abs() < 1e-5);
+        assert!(!tr.is_animating(1270, &cfg, false));
+        assert_eq!(tr.current_scrim_boost(1270, &cfg, false), 0.0);
+
+        // Reduced motion snaps immediately and never animates.
+        tr.set_target(0.3, InkPolarity::Light, 2000, &cfg, true);
+        assert!(!tr.is_animating(2000, &cfg, true));
+        assert!((tr.current_scrim_boost(2000, &cfg, true) - 0.3).abs() < 1e-6);
+        assert_eq!(
+            tr.ink_mix(2000, &cfg, true),
+            (InkPolarity::Light, InkPolarity::Light, 1.0)
+        );
+    }
+
+    #[test]
+    fn test_apply_adaptive_scrim_alpha() {
+        assert!((apply_adaptive_scrim_alpha(0.5, 0.2, false) - 0.5).abs() < 1e-6);
+        assert!((apply_adaptive_scrim_alpha(0.5, 0.2, true) - 0.7).abs() < 1e-6);
+        assert_eq!(apply_adaptive_scrim_alpha(0.9, 0.4, true), 1.0);
+        assert_eq!(apply_adaptive_scrim_alpha(-0.2, -0.5, true), 0.0);
     }
 }

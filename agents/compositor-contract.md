@@ -90,11 +90,27 @@ these paths, and report framework gaps upstream instead of working around them.
   run a per-region backdrop pass (blur and refraction) for explicitly tagged
   regions even on tiled window overlay subsurfaces. It must not blur base
   window text under unrelated transparent areas.
-- Current limitation (retblast/rcomp#61): rcomp currently skips
-  `self.backdrop(...)` when `tile.is_some()` on tiled window overlay
-  subsurfaces. Menus from `pressable_frost_panel` in apps using
-  `overlay_split: true` therefore lose blur and refraction under rcomp.
-  Fix this in rcomp; do not work around it with a client-side paint fallback.
+- Landed on `rcomp` `main` (`retblast/rcomp@e91b730`, `retblast/rcomp@e18c474`):
+  tiled, maximized, and fullscreen overlay subsurfaces keep `Frost`/`DarkFrost`
+  backdrop passes on top of the base window, and `Glass` hints are hoisted
+  behind translucent base windows (`!blit.opaque`) so base window text is not
+  blurred. Remaining verification (#113): visual check in `rterm` (hamburger
+  menu, memory panel, branch switcher, translucent window background) against
+  a rebuilt `rcomp`.
+
+### Adaptive backdrop contrast (`meniscus_material_manager_v1` v7)
+
+- Wire event: `region_backdrop_tone(surface, region_id, luma, spread, hue, chroma)`
+  with `luma`, `spread`, and `chroma` quantized to `0..=1000`, and `hue` in
+  `0..=359` (`0` when `chroma == 0`).
+- Server parity landed in `retblast/rcomp@f4b794f` (min delta `50`, sharp
+  delta `250`, settle cooldown `150 ms`, ink deadband `420`/`580`, circular
+  hue delta when both samples have `chroma > 0`, async 2-slot ring readback
+  over the coarsest Kawase mip).
+- Client runtime state lives in `ui/src/theme/materials_v5.rs`. Remaining
+  gap (#114): `retblast/gpui` still bundles `meniscus-v1.xml` at v6 (binds
+  `1..=6`), so live clients do not receive `region_backdrop_tone` until
+  `gpui` bumps its protocol binding to v7 and forwards the event to windows.
 
 ## wgpu / gpui pin parity
 

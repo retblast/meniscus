@@ -463,3 +463,9 @@ backdrop tone per managed region without blocking presentation.
 - **Accessibility and power fallbacks:** adaptive scrim is disabled
   when `reduced_transparency`, `high_contrast`, or `power_saver` is
   active.
+- **Implementation status:** `rcomp` emits v7 `region_backdrop_tone`
+  events as of `retblast/rcomp@f4b794f` (including circular hue delta
+  when both samples have `chroma > 0` and emitting on polarity flips
+  once the `150 ms` cooldown has elapsed). `retblast/gpui` still binds
+  `meniscus_material_manager_v1` at `1..=6` and needs a v7 bump plus
+  event forwarding before live clients receive the event end-to-end.
