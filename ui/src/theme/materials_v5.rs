@@ -348,13 +348,15 @@ pub struct BackdropTone {
 
 impl BackdropTone {
     /// Returns a copy with luma, spread, and chroma clamped to `0..=1000`
-    /// and hue clamped to `0..=359`.
+    /// and hue clamped to `0..=359`. Achromatic tones (chroma `0`)
+    /// normalize hue to `0`.
     pub fn clamped(self) -> Self {
+        let chroma = self.chroma.min(1000);
         Self {
             luma: self.luma.min(1000),
             spread: self.spread.min(1000),
-            hue: self.hue.min(359),
-            chroma: self.chroma.min(1000),
+            hue: if chroma == 0 { 0 } else { self.hue.min(359) },
+            chroma,
             ..self
         }
     }
@@ -1051,6 +1053,20 @@ mod tests {
         assert_eq!(clamped.spread, 1000);
         assert_eq!(clamped.hue, 359);
         assert_eq!(clamped.chroma, 1000);
+
+        // Achromatic tones normalize hue to 0.
+        assert_eq!(
+            BackdropTone {
+                region_id: 1,
+                luma: 500,
+                spread: 100,
+                hue: 240,
+                chroma: 0,
+            }
+            .clamped()
+            .hue,
+            0
+        );
 
         // Normalization clamps even without calling `clamped` first.
         let raw = tone(2000, 500, 720, 1000);

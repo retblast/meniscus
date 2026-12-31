@@ -2712,6 +2712,63 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn test_theme_materials_adaptive_ink_pair_contrast_at_least_4_5_on_every_background()
+    -> Result<()> {
+        // -- Setup & Fixtures
+        // `contrast_ratio` ignores alpha, so an opaque background is the
+        // token's RGB. A translucent frost is checked composited over both
+        // backdrop extremes, which is what token resolution guarantees.
+        let check = |ink: Rgba, muted: Rgba, background: Color, label: &str| {
+            assert!(
+                to_color(ink).contrast_ratio(background) >= MIN_TEXT_CONTRAST,
+                "{label} ink contrast"
+            );
+            assert!(
+                to_color(muted).contrast_ratio(background) >= MIN_TEXT_CONTRAST,
+                "{label} muted contrast"
+            );
+        };
+
+        // -- Normal preferences: light polarity on the dark frost.
+        let tokens = translucent_tokens();
+        let (ink, muted) = adaptive_ink_pair(InkPolarity::Light, &tokens);
+        check(ink, muted, tokens.dark_frost.background, "normal light");
+
+        // -- Normal preferences: dark polarity on the frost, composited over
+        // a light and a dark backdrop, and on the opaque fallback frost.
+        let (ink, muted) = adaptive_ink_pair(InkPolarity::Dark, &tokens);
+        for backdrop in [Color::white(), Color::black()] {
+            check(
+                ink,
+                muted,
+                tokens.frost.background.over(backdrop),
+                "normal dark",
+            );
+        }
+        check(ink, muted, tokens.fallbacks.frost, "normal dark fallback");
+
+        // -- Fallback preferences: light polarity on the (solid) dark frost,
+        // dark polarity on the opaque fallback frost.
+        for preferences in [
+            Preferences {
+                high_contrast: true,
+                ..Preferences::default()
+            },
+            Preferences {
+                reduced_transparency: true,
+                ..Preferences::default()
+            },
+        ] {
+            let tokens = Tokens::new(crate::theme::Meniscus::default(), preferences);
+            let (ink, muted) = adaptive_ink_pair(InkPolarity::Light, &tokens);
+            check(ink, muted, tokens.dark_frost.background, "fallback light");
+            let (ink, muted) = adaptive_ink_pair(InkPolarity::Dark, &tokens);
+            check(ink, muted, tokens.fallbacks.frost, "fallback dark");
+        }
+        Ok(())
+    }
 }
 
 // endregion: --- Tests
