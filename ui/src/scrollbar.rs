@@ -556,7 +556,7 @@ fn on_move(
     };
     let target = offset_from_drag(pos - start_pos, start_offset, live.geometry);
     apply_scroll(&live, target, window, cx);
-    window.request_animation_frame();
+    window.refresh();
 }
 
 fn on_up(live: Rc<RefCell<LiveState>>) {

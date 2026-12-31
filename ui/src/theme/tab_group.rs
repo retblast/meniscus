@@ -2122,7 +2122,7 @@ pub fn grouped_tabs(
                             scroll.set_offset(next);
                         } else {
                             scroll.set_target(next);
-                            window.request_animation_frame();
+                            window.refresh();
                         }
                     }
                     gpui::ScrollDelta::Pixels(point) => {
