@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, HoverListenerMode,
-    IntoElement, MouseButton, Render, Role, SharedString, TextRun, Transformation, Window, div,
-    prelude::*, px, radians, rgb,
+    IntoElement, MouseButton, Render, Role, SharedString, TextRun, Transformation, Window, canvas,
+    div, prelude::*, px, radians, rgb,
 };
 
 use crate::icons::{self, IconName};
@@ -1157,8 +1157,32 @@ pub fn split_button_with_motion(
             on_split(event.modifiers().alt, window, cx);
         },
     );
+    // Register the window-level modifier listener during paint: element
+    // `on_modifiers_changed` only fires through the focus path, so a
+    // non-focusable button hovered while focus sits in another pane would
+    // never see Alt changes. Listeners are cleared at the start of the
+    // next frame, so re-registering on every paint is expected. The
+    // canvas is inert (no pointer handlers) and sits behind `control`,
+    // so it never intercepts clicks meant for the button.
+    let modifier_probe = canvas(
+        |_, _, _| (),
+        move |_, _, window, _cx| {
+            let probe_motion = modifier_motion.clone();
+            window.on_window_modifiers_changed(move |_, window, _cx| {
+                let mut state = probe_motion.borrow_mut();
+                let hovered = state.hovered;
+                let armed = hovered && window.modifiers().alt;
+                if state.update_target(armed, reduced_motion, Instant::now(), duration) {
+                    window.refresh();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
     let wrapper = div()
         .id(ElementId::Name(SharedString::from(format!("{id}-hover"))))
+        .relative()
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |hover, window, _| {
             let mut state = hover_motion.borrow_mut();
@@ -1167,15 +1191,7 @@ pub fn split_button_with_motion(
             state.set_hovered(*hover);
             window.refresh();
         })
-        .on_modifiers_changed(move |_, window, _| {
-            let mut state = modifier_motion.borrow_mut();
-            let hovered = state.hovered;
-            let armed = hovered && window.modifiers().alt;
-            if state.update_target(armed, reduced_motion, Instant::now(), duration) {
-                window.refresh();
-            }
-            state.set_hovered(hovered);
-        })
+        .child(modifier_probe)
         .child(control);
     controls::block_panel_press(wrapper).into_any_element()
 }

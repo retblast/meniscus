@@ -203,6 +203,15 @@ let el = grouped_tabs(strip, &tokens, window, cx);
 
 - Do not clone `Tokens` to theme dark tabs; override fields on `TabStyle` instead.
 - Do not use deprecated `tab_item` / `tab_panel`.
+- Alt-hover controls: do not use element `on_modifiers_changed` for a
+  non-focusable hover target. That handler only fires through the focus
+  path, so it misses Alt changes while focus is in another pane. Register
+  `window.on_window_modifiers_changed(...)` during paint from an inert
+  `canvas(...).absolute().inset_0()` child placed behind the control
+  (added in `retblast/gpui@2bc79cd3`). Listeners are cleared at the start
+  of the next frame, so re-register on every paint. Guard on hover state
+  and call `window.refresh()` only when the state update actually
+  changes the target.
 
 ### 5.3 Text inputs (`meniscus_ui::controls::field`, `meniscus_ui::text_input`)
 
