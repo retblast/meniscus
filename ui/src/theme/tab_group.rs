@@ -956,23 +956,22 @@ impl SplitIconMotion {
             .unwrap_or(false)
     }
 
-    /// Move the target to the hovered angle, settling any finished
+    /// Move the target to the armed angle, settling any finished
     /// transition first and reversing mid-flight from the interpolated
     /// angle. Snaps instantly under `reduced_motion`. Returns whether the
     /// target changed (and `nonce` was incremented).
     pub fn update_target(
         &mut self,
-        hovered: bool,
+        armed: bool,
         reduced_motion: bool,
         now: Instant,
         duration: Duration,
     ) -> bool {
-        self.hovered = hovered;
         if !self.is_animating(now, duration) {
             self.from = self.to;
             self.started = None;
         }
-        let target = if hovered {
+        let target = if armed {
             std::f32::consts::FRAC_PI_2
         } else {
             0.0
@@ -2696,6 +2695,23 @@ mod issue_115_tests {
         assert_eq!(motion.from, std::f32::consts::FRAC_PI_2);
         motion.set_hovered(false);
         assert!(!motion.hovered);
+    }
+
+    #[test]
+    fn test_tab_group_split_icon_motion_update_target_preserves_hovered() {
+        let start = Instant::now();
+        let mut motion = SplitIconMotion::default();
+        motion.set_hovered(true);
+        assert!(motion.hovered);
+        assert!(motion.update_target(true, false, start, DUR));
+        assert!(motion.hovered);
+        // Alt released while still hovering: target returns to resting
+        // angle, but hover state stays owned by `set_hovered`.
+        assert!(motion.update_target(false, false, start + DUR, DUR));
+        assert!(motion.hovered);
+        // Alt pressed again without leaving and re-entering hover re-arms.
+        assert!(motion.update_target(true, false, start + 2 * DUR, DUR));
+        assert!(motion.hovered);
     }
 
     #[test]
