@@ -466,6 +466,8 @@ backdrop tone per managed region without blocking presentation.
 - **Implementation status:** `rcomp` emits v7 `region_backdrop_tone`
   events as of `retblast/rcomp@f4b794f` (including circular hue delta
   when both samples have `chroma > 0` and emitting on polarity flips
-  once the `150 ms` cooldown has elapsed). `retblast/gpui` still binds
-  `meniscus_material_manager_v1` at `1..=6` and needs a v7 bump plus
-  event forwarding before live clients receive the event end-to-end.
+  once the `150 ms` cooldown has elapsed). `retblast/gpui@25830eae` binds
+  `meniscus_material_manager_v1` at `1..=7` and exposes
+  `Window::backdrop_tone` / `Window::observe_backdrop_tone`. Remaining
+  check: end-to-end testing with a live `rcomp` and Intel Iris Xe
+  `render_pct` measurement.

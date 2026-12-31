@@ -107,10 +107,13 @@ these paths, and report framework gaps upstream instead of working around them.
   delta `250`, settle cooldown `150 ms`, ink deadband `420`/`580`, circular
   hue delta when both samples have `chroma > 0`, async 2-slot ring readback
   over the coarsest Kawase mip).
-- Client runtime state lives in `ui/src/theme/materials_v5.rs`. Remaining
-  gap (#114): `retblast/gpui` still bundles `meniscus-v1.xml` at v6 (binds
-  `1..=6`), so live clients do not receive `region_backdrop_tone` until
-  `gpui` bumps its protocol binding to v7 and forwards the event to windows.
+- Client runtime state lives in `ui/src/theme/materials_v5.rs` and
+  `ui/src/app.rs` (`AppContext`). `retblast/gpui@25830eae` binds
+  `meniscus_material_manager_v1` at `1..=7`, normalizes achromatic hue to
+  `0`, seeds `Window::new` from `PlatformWindow::backdrop_tones()`, and
+  exposes `Window::backdrop_tone` / `Window::observe_backdrop_tone`.
+  Remaining verification (#114): end-to-end live check against a rebuilt
+  `rcomp` and Intel Iris Xe `render_pct` measurement.
 
 ## wgpu / gpui pin parity
 
