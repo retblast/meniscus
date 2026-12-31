@@ -25,6 +25,7 @@ use gpui::{
 };
 
 use crate::theme::depth::{self, Card};
+use crate::theme::materials_v5::{InkPolarity, adaptive_scrim_enabled, apply_adaptive_scrim_alpha};
 use crate::theme::meniscus::{Rim, Shadow};
 use crate::theme::optics::{
     normalize_cursor_light, reveal_soft_edge_shadows, sea_glass_edge, sea_glass_fill,
@@ -937,6 +938,64 @@ pub fn dark_frost_palette(tokens: &Tokens) -> (Rgba, Rgba) {
         to_rgba(tokens.dark_frost.background),
         to_rgba(tokens.dark_frost.text),
     )
+}
+
+/// Apply the adaptive scrim boost to `base`, keeping its RGB channels.
+///
+/// The boost is skipped under reduced transparency, high contrast, and
+/// power saver, matching [`adaptive_scrim_enabled`]; the result alpha is
+/// clamped to `0..=1` by [`apply_adaptive_scrim_alpha`].
+pub fn adaptive_scrim_fill(base: Rgba, scrim_boost: f32, tokens: &Tokens) -> Rgba {
+    let prefs = tokens.preferences();
+    let enabled = adaptive_scrim_enabled(
+        prefs.reduced_transparency,
+        prefs.high_contrast,
+        prefs.power_saver,
+    );
+    Rgba {
+        a: apply_adaptive_scrim_alpha(base.a, scrim_boost, enabled),
+        ..base
+    }
+}
+
+/// Contrast-safe `(ink, muted)` foreground pair for `polarity`.
+///
+/// Light polarity reads on dark backdrops: the dark frost's light text,
+/// with the muted tone mixed toward the dark frost background. Dark
+/// polarity reads on light backdrops: the frost inks, which token
+/// resolution already raises until they read on the frost.
+///
+/// Under high contrast or reduced transparency the translucent materials
+/// are replaced by solid fallbacks, so the pair falls back to the solid
+/// ink tokens (`colors.ink` / `colors.ink_2` on the light side, and the
+/// inverse ink mixed toward `fallbacks.edge` on the dark side) instead of
+/// trusting a translucent tint.
+pub fn adaptive_ink_pair(polarity: InkPolarity, tokens: &Tokens) -> (Rgba, Rgba) {
+    let prefs = tokens.preferences();
+    if prefs.high_contrast || prefs.reduced_transparency {
+        return match polarity {
+            InkPolarity::Light => (
+                to_rgba(tokens.colors.ink_inverse),
+                to_rgba(tokens.colors.ink_inverse.mix(tokens.fallbacks.edge, 0.35)),
+            ),
+            InkPolarity::Dark => (to_rgba(tokens.colors.ink), to_rgba(tokens.colors.ink_2)),
+        };
+    }
+    match polarity {
+        InkPolarity::Light => (
+            to_rgba(tokens.dark_frost.text),
+            to_rgba(
+                tokens
+                    .dark_frost
+                    .text
+                    .mix(tokens.dark_frost.background, 0.35),
+            ),
+        ),
+        InkPolarity::Dark => {
+            let (_, ink, muted) = frost_palette(tokens);
+            (ink, muted)
+        }
+    }
 }
 
 /// The two 1 px lines of a rim: the dark one along a surface's edge and the
@@ -2550,6 +2609,107 @@ mod tests {
                 >= 4.5
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_materials_adaptive_scrim_fill_unchanged_when_disabled_by_preferences()
+    -> Result<()> {
+        // -- Setup & Fixtures
+        let base = Rgba {
+            r: 0.1,
+            g: 0.2,
+            b: 0.3,
+            a: 0.4,
+        };
+        for preferences in [
+            Preferences {
+                reduced_transparency: true,
+                ..Preferences::default()
+            },
+            Preferences {
+                high_contrast: true,
+                ..Preferences::default()
+            },
+            Preferences {
+                power_saver: true,
+                ..Preferences::default()
+            },
+        ] {
+            let tokens = Tokens::new(crate::theme::Meniscus::default(), preferences);
+
+            // -- Exec & Check
+            let filled = adaptive_scrim_fill(base, 0.3, &tokens);
+            assert_eq!(filled, base, "preferences {preferences:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_materials_adaptive_scrim_fill_increases_alpha_clamped_to_one() -> Result<()> {
+        // -- Setup & Fixtures
+        let tokens = Tokens::default();
+        let base = Rgba {
+            r: 0.1,
+            g: 0.2,
+            b: 0.3,
+            a: 0.4,
+        };
+
+        // -- Exec & Check
+        let boosted = adaptive_scrim_fill(base, 0.3, &tokens);
+        assert!((boosted.a - 0.7).abs() < 1e-6);
+        assert_eq!((boosted.r, boosted.g, boosted.b), (base.r, base.g, base.b));
+        assert_eq!(adaptive_scrim_fill(base, 2.0, &tokens).a, 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_materials_adaptive_ink_pair_distinct_light_and_dark_from_tokens() -> Result<()> {
+        // -- Setup & Fixtures
+        let tokens = translucent_tokens();
+
+        // -- Exec
+        let (light_ink, light_muted) = adaptive_ink_pair(InkPolarity::Light, &tokens);
+        let (dark_ink, dark_muted) = adaptive_ink_pair(InkPolarity::Dark, &tokens);
+
+        // -- Check
+        // Light polarity is the dark frost text; dark polarity is the frost ink.
+        assert_eq!(light_ink, to_rgba(tokens.dark_frost.text));
+        assert_eq!(dark_ink, to_rgba(tokens.colors.ink));
+        assert_ne!(light_ink, dark_ink);
+        assert_ne!(light_muted, dark_muted);
+        assert_ne!(light_ink, light_muted);
+        // Light ink is brighter than dark ink on every channel.
+        assert!(light_ink.r > dark_ink.r && light_ink.g > dark_ink.g && light_ink.b > dark_ink.b);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_materials_adaptive_ink_pair_fallbacks_under_high_contrast_and_reduced_transparency()
+    -> Result<()> {
+        // -- Setup & Fixtures
+        for preferences in [
+            Preferences {
+                high_contrast: true,
+                ..Preferences::default()
+            },
+            Preferences {
+                reduced_transparency: true,
+                ..Preferences::default()
+            },
+        ] {
+            let tokens = Tokens::new(crate::theme::Meniscus::default(), preferences);
+
+            // -- Exec & Check
+            let (light_ink, light_muted) = adaptive_ink_pair(InkPolarity::Light, &tokens);
+            assert_eq!(light_ink, to_rgba(tokens.colors.ink_inverse));
+            assert_ne!(light_muted, light_ink);
+            let (dark_ink, dark_muted) = adaptive_ink_pair(InkPolarity::Dark, &tokens);
+            assert_eq!(dark_ink, to_rgba(tokens.colors.ink));
+            assert_eq!(dark_muted, to_rgba(tokens.colors.ink_2));
+            assert_ne!(light_ink, dark_ink);
+        }
         Ok(())
     }
 }

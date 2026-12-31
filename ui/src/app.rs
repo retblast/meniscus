@@ -45,7 +45,9 @@ use crate::fonts;
 use crate::icons;
 use crate::osd::{OsdNotice, OsdPresenter, PillMotion, PillRenderer};
 use crate::theme::materials_v5::{
+    BackdropTone, BackdropToneConfig, BackdropToneState, BackdropToneTracker, InkPolarity,
     IntentState, IntentUpdate, MaterialsV5Buffer, MaterialsV5Command, MaterialsV5Emitter,
+    adaptive_scrim_enabled,
 };
 use crate::theme::smooth_resize::SmoothResize;
 use crate::theme::{BlurCapability, Meniscus, Preferences, Tokens};
@@ -210,6 +212,8 @@ pub struct AppContext {
     osd: OsdPresenter,
     intents: MaterialsV5Buffer,
     materials_bridge: MaterialsBridge,
+    backdrop_tones: BackdropToneTracker,
+    backdrop_tone_config: BackdropToneConfig,
 }
 
 impl AppContext {
@@ -228,6 +232,8 @@ impl AppContext {
             osd: OsdPresenter::default(),
             intents: MaterialsV5Buffer::default(),
             materials_bridge: MaterialsBridge::default(),
+            backdrop_tones: BackdropToneTracker::default(),
+            backdrop_tone_config: BackdropToneConfig::default(),
             pending_snapshot: None,
         }
     }
@@ -496,6 +502,63 @@ impl AppContext {
     pub fn clear_overlays(&mut self) {
         self.toasts.clear();
         self.osd.clear();
+    }
+
+    /// Current backdrop tone hysteresis and timing configuration.
+    pub fn backdrop_tone_config(&self) -> &BackdropToneConfig {
+        &self.backdrop_tone_config
+    }
+
+    /// Replace the backdrop tone hysteresis and timing configuration.
+    ///
+    /// Existing per-region state is kept; new samples use the new config.
+    pub fn set_backdrop_tone_config(&mut self, config: BackdropToneConfig) {
+        self.backdrop_tone_config = config;
+    }
+
+    /// Apply a backdrop tone sample for `tone.region_id` at `timestamp_ms`.
+    ///
+    /// Forwards to [`BackdropToneTracker::update`] with the current
+    /// config. Returns `true` when the sample was accepted.
+    pub fn apply_backdrop_tone(&mut self, tone: BackdropTone, timestamp_ms: u32) -> bool {
+        self.backdrop_tones
+            .update(tone, timestamp_ms, &self.backdrop_tone_config)
+    }
+
+    /// Tracked backdrop tone state for `region_id`, if any sample was accepted.
+    pub fn backdrop_tone_state(&self, region_id: u32) -> Option<&BackdropToneState> {
+        self.backdrop_tones.state(region_id)
+    }
+
+    /// Active ink polarity for `region_id`, or `fallback` when unseen.
+    pub fn backdrop_polarity(&self, region_id: u32, fallback: InkPolarity) -> InkPolarity {
+        self.backdrop_tones.polarity(region_id, fallback)
+    }
+
+    /// Adaptive scrim boost for `region_id` at `spread_weight`.
+    ///
+    /// Returns `0.0` when adaptive scrim is disabled by preferences
+    /// (`reduced_transparency`, `high_contrast`, or `power_saver`), so
+    /// accessibility and power preferences automatically disable it.
+    pub fn backdrop_scrim_boost(&self, region_id: u32, spread_weight: f32) -> f32 {
+        if !adaptive_scrim_enabled(
+            self.preferences.reduced_transparency,
+            self.preferences.high_contrast,
+            self.preferences.power_saver,
+        ) {
+            return 0.0;
+        }
+        self.backdrop_tones.scrim_boost(region_id, spread_weight)
+    }
+
+    /// Drop tracked backdrop tone state for regions where `keep` returns `false`.
+    pub fn retain_backdrop_tone_regions(&mut self, keep: impl Fn(u32) -> bool) {
+        self.backdrop_tones.retain_regions(keep);
+    }
+
+    /// Remove all tracked backdrop tone state.
+    pub fn clear_backdrop_tones(&mut self) {
+        self.backdrop_tones.clear();
     }
 
     /// Open a secondary [`MeniscusApp`] window from within an existing host context.
@@ -1455,6 +1518,105 @@ mod tests {
             let task: gpui::Task<gpui::Result<WindowHandle<AppHost<PickerApp>>>> =
                 open_window_with::<PickerApp, _>(cx, spec);
             drop(task);
+        });
+    }
+
+    fn backdrop_tone(region_id: u32, luma: u16, spread: u16) -> BackdropTone {
+        BackdropTone {
+            region_id,
+            luma,
+            spread,
+            hue: 0,
+            chroma: 0,
+        }
+    }
+
+    #[gpui::test]
+    fn test_app_context_apply_backdrop_tone_polarity_and_hysteresis(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            assert_eq!(ctx.backdrop_tone_config(), &BackdropToneConfig::default());
+            assert_eq!(
+                ctx.backdrop_polarity(1, InkPolarity::Dark),
+                InkPolarity::Dark
+            );
+            assert!(ctx.backdrop_tone_state(1).is_none());
+
+            // Dark backdrop selects light ink.
+            assert!(ctx.apply_backdrop_tone(backdrop_tone(1, 300, 100), 0));
+            assert_eq!(
+                ctx.backdrop_polarity(1, InkPolarity::Dark),
+                InkPolarity::Light
+            );
+            assert!(ctx.backdrop_tone_state(1).is_some());
+
+            // Deadband keeps polarity; small delta inside cooldown is rejected.
+            assert!(!ctx.apply_backdrop_tone(backdrop_tone(1, 320, 100), 10));
+            assert_eq!(
+                ctx.backdrop_polarity(1, InkPolarity::Dark),
+                InkPolarity::Light
+            );
+
+            // Bright backdrop after cooldown flips to dark ink.
+            assert!(ctx.apply_backdrop_tone(backdrop_tone(1, 600, 100), 200));
+            assert_eq!(
+                ctx.backdrop_polarity(1, InkPolarity::Light),
+                InkPolarity::Dark
+            );
+
+            // Config round trip.
+            let mut config = *ctx.backdrop_tone_config();
+            config.cooldown_ms = 42;
+            ctx.set_backdrop_tone_config(config);
+            assert_eq!(ctx.backdrop_tone_config().cooldown_ms, 42);
+        });
+    }
+
+    #[gpui::test]
+    fn test_app_context_backdrop_scrim_boost_gated_by_preferences(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            assert!(ctx.apply_backdrop_tone(backdrop_tone(1, 300, 500), 0));
+            assert!((ctx.backdrop_scrim_boost(1, 0.2) - 0.1).abs() < 1e-6);
+            assert_eq!(ctx.backdrop_scrim_boost(99, 0.2), 0.0);
+
+            for field in ["reduced_transparency", "high_contrast", "power_saver"] {
+                let mut prefs = Preferences::default();
+                match field {
+                    "reduced_transparency" => prefs.reduced_transparency = true,
+                    "high_contrast" => prefs.high_contrast = true,
+                    _ => prefs.power_saver = true,
+                }
+                ctx.set_preferences(prefs);
+                assert_eq!(
+                    ctx.backdrop_scrim_boost(1, 0.2),
+                    0.0,
+                    "adaptive scrim must be disabled by {field}"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn test_app_context_retain_and_clear_backdrop_tones(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            assert!(ctx.apply_backdrop_tone(backdrop_tone(1, 300, 100), 0));
+            assert!(ctx.apply_backdrop_tone(backdrop_tone(2, 800, 100), 0));
+
+            ctx.retain_backdrop_tone_regions(|region_id| region_id == 2);
+            assert!(ctx.backdrop_tone_state(1).is_none());
+            assert!(ctx.backdrop_tone_state(2).is_some());
+
+            ctx.clear_backdrop_tones();
+            assert!(ctx.backdrop_tone_state(2).is_none());
+            assert_eq!(
+                ctx.backdrop_polarity(2, InkPolarity::Light),
+                InkPolarity::Light
+            );
         });
     }
 }
