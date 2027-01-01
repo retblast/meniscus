@@ -424,7 +424,12 @@ pub fn card_size(
 
 /// The tooltip card, which fills its parent: `label` in light ink on dark
 /// frost, inside the dark frost rim.
-pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight, cx: &App) -> Div {
+pub fn card(
+    label: SharedString,
+    tokens: &Tokens,
+    light: materials::SurfaceLight,
+    cx: &App,
+) -> impl IntoElement {
     let (tint, ink) = materials::dark_frost_palette(tokens);
     let rim = materials::rim_lines(
         tokens.meniscus().dark_frost.rim,
@@ -433,7 +438,7 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
     );
     let sea_glass = (!tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast)
         .then_some(SeaGlassMaterial::dark());
-    materials::rimmed(
+    crate::theme::compositor::chrome_layer(materials::rimmed(
         tint,
         corner_radius(tokens),
         rim,
@@ -461,7 +466,7 @@ pub fn card(label: SharedString, tokens: &Tokens, light: materials::SurfaceLight
             .text_size(px(materials::BODY_SIZE))
             .text_color(ink)
             .child(div().min_w(px(0.)).truncate().child(label)),
-    )
+    ))
 }
 
 #[cfg(test)]

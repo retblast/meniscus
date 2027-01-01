@@ -675,6 +675,7 @@ pub(super) fn tab_item_styled_inner(
     }
 
     let tab = tab_focus_ring(tab, radius, tokens);
+    let tab = crate::theme::compositor::chrome_layer(tab);
     projected_content(
         tab,
         tab_progress
@@ -1078,7 +1079,7 @@ pub fn tab_folder_styled_with_scroll(
                 let depth = tokens.controls.lighting.panel_press_offset;
                 let padding = px(depth + 2.);
                 let wrapped = projected_content(
-                    tab_focus_ring(tab, ear_radius, tokens),
+                    crate::theme::compositor::chrome_layer(tab_focus_ring(tab, ear_radius, tokens)),
                     (!prefs.reduced_motion && !prefs.high_contrast).then_some(ProjectedPressure {
                         pose: Box::new(move || pose_progress.get()),
                         depth,
@@ -1582,7 +1583,7 @@ pub fn tab_folder_styled_with_scroll(
         ..accent
     };
     let active_hover_fill = hover_bg;
-    FolderTabsElement {
+    crate::theme::compositor::chrome_layer(FolderTabsElement {
         id: ElementId::from(folder_id),
         active: active_index,
         active_ear_hover,
@@ -1620,7 +1621,7 @@ pub fn tab_folder_styled_with_scroll(
         focus_width: tokens.focus.width,
         focus_color: to_rgba(tokens.focus.ring),
         fade_color,
-    }
+    })
 }
 
 fn tab_focus_ring(control: Stateful<Div>, radius: f32, tokens: &Tokens) -> Stateful<Div> {
@@ -2743,6 +2744,7 @@ pub use super::tab_group::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Context, Render, TestAppContext, Window};
 
     #[test]
     fn test_tab_inactive_tab_pressure_each_call_isolated_and_resting()
@@ -3120,5 +3122,67 @@ mod tests {
         assert_eq!(style.flex_shrink, 1.);
         assert_eq!(style.min_size.height, relative(1.).into());
         assert_eq!(style.flex_basis, relative(1.).into());
+    }
+
+    #[gpui::test]
+    fn test_tab_folder_chrome_routes_to_active_effect_layer(cx: &mut TestAppContext) {
+        struct FolderView {
+            split: bool,
+        }
+
+        impl Render for FolderView {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                window.set_compositor_layer_split(if self.split {
+                    gpui::CompositorLayerSplit::OVERLAY
+                } else {
+                    gpui::CompositorLayerSplit::default()
+                });
+                let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
+                let entry = TabFolderEntry {
+                    id: "folder-tab".into(),
+                    label: "Tab".into(),
+                    content: div().child("Body").into_any_element(),
+                    on_select: Box::new(|_, _, _| {}),
+                    on_close: None,
+                    close_label: "Close Tab".into(),
+                    panes: Vec::new(),
+                    active_pane: 0,
+                    reveal: None,
+                    on_reveal_change: None,
+                    on_reorder: None,
+                    on_cycle: None,
+                };
+                tab_folder_styled(
+                    "folder",
+                    vec![entry],
+                    0,
+                    None,
+                    |_, _, _| {},
+                    div()
+                        .child("Panel")
+                        .child(div().h(gpui::px(12.)).bg(gpui::red())),
+                    TabStyle::from_tokens(tokens),
+                    tokens,
+                    window,
+                    cx,
+                )
+            }
+        }
+
+        let split = cx.add_window(|_, _| FolderView { split: true });
+        let result = split.update(cx, |_, window, _| {
+            assert!(
+                !window.painted_overlay_quads().is_empty(),
+                "folder sheet chrome should paint on the overlay layer"
+            );
+        });
+        assert!(result.is_ok(), "window update should succeed");
+
+        let unsplit = cx.add_window(|_, _| FolderView { split: false });
+        let result = unsplit.update(cx, |_, window, _| {
+            assert!(window.painted_overlay_quads().is_empty());
+            assert!(!window.painted_quads().is_empty());
+        });
+        assert!(result.is_ok(), "window update should succeed");
     }
 }

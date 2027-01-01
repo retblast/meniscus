@@ -597,26 +597,24 @@ pub(crate) fn control_with_face(
         control
     };
     let control = attach_face(control, radius, tokens, enabled, move |layer| {
-        crate::theme::compositor::chrome_layer(
-            div()
-                .relative()
-                .w_full()
-                .min_h(px(tokens.controls.target))
-                .px(padding)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(radius))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when_some(ink, |face, ink| face.text_color(ink))
-                .when(selected == Some(true) && ink.is_none(), |face| {
-                    face.text_color(to_rgba(tokens.accent_ink))
-                })
-                .child(face_layer(selected, enabled, style, radius, tokens))
-                .when_some(layer, |face, layer| face.child(layer))
-                .child(content),
-        )
-        .into_any_element()
+        div()
+            .relative()
+            .w_full()
+            .min_h(px(tokens.controls.target))
+            .px(padding)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when_some(ink, |face, ink| face.text_color(ink))
+            .when(selected == Some(true) && ink.is_none(), |face| {
+                face.text_color(to_rgba(tokens.accent_ink))
+            })
+            .child(face_layer(selected, enabled, style, radius, tokens))
+            .when_some(layer, |face, layer| face.child(layer))
+            .child(content)
+            .into_any_element()
     });
     if enabled {
         focus_ring(control, radius, tokens)
@@ -638,7 +636,7 @@ pub(crate) fn attach_face(
     build_inner: impl FnOnce(Option<AnyElement>) -> AnyElement,
 ) -> Stateful<Div> {
     if !interactive {
-        return control.child(build_inner(None));
+        return control.child(crate::theme::compositor::chrome_layer(build_inner(None)));
     }
     let pressure = Pressure::projective(tokens);
     let layer = pressure.layer(radius, tokens).into_any_element();
@@ -646,6 +644,7 @@ pub(crate) fn attach_face(
     let padding = px(tokens.controls.lighting.press_offset + 2.);
     let effect = pressure.projection(tokens, padding);
     let control = pressure.track(control);
+    let inner = crate::theme::compositor::chrome_layer(inner);
     control.child(projected_content(inner, effect))
 }
 
@@ -814,6 +813,51 @@ pub(crate) fn face_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Context, Render, TestAppContext, Window};
+
+    #[gpui::test]
+    fn test_pebble_button_chrome_routes_to_active_effect_layer(cx: &mut TestAppContext) {
+        struct ButtonView {
+            split: bool,
+        }
+
+        impl Render for ButtonView {
+            fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                window.set_compositor_layer_split(if self.split {
+                    gpui::CompositorLayerSplit::OVERLAY
+                } else {
+                    gpui::CompositorLayerSplit::default()
+                });
+                let tokens = Tokens::default();
+                div().size_full().child(button(
+                    "routing-button",
+                    "Click",
+                    div().child("Label"),
+                    None,
+                    true,
+                    &tokens,
+                    |_, _, _| {},
+                ))
+            }
+        }
+
+        let split = cx.add_window(|_, _| ButtonView { split: true });
+        let result = split.update(cx, |_, window, _| {
+            assert!(
+                !window.painted_overlay_quads().is_empty(),
+                "pebble chrome should paint on the overlay layer"
+            );
+        });
+        assert!(result.is_ok(), "window update should succeed");
+
+        let unsplit = cx.add_window(|_, _| ButtonView { split: false });
+        let result = unsplit.update(cx, |_, window, _| {
+            assert!(window.painted_overlay_quads().is_empty());
+            assert!(!window.painted_quads().is_empty());
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
     #[test]
     fn test_pebble_face_states() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let tokens = Tokens::default();

@@ -485,44 +485,46 @@ impl PillRenderer {
                 .child(div().flex_shrink_0().child(format!("{percent}%"))),
             OsdContent::Message(_) => div().min_w(px(0.)).truncate().child(text.clone()),
         };
-        div()
-            .size_full()
-            .overflow_hidden()
-            .font(materials::ui_font(cx))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(pose.offset))
-                    .w(surface.width)
-                    .h(surface.height)
-                    .opacity(pose.opacity)
-                    .child(depth)
-                    .child(
-                        div()
-                            .id("osd-pill")
-                            .role(Role::Status)
-                            .aria_label(text.clone())
-                            .absolute()
-                            .left(pill.left())
-                            .top(pill.top())
-                            .w(pill.size.width)
-                            .h(pill.size.height)
-                            .px(px(osd.padding))
-                            .flex()
-                            .items_center()
-                            .gap(px(osd.icon_gap))
-                            .text_size(px(materials::BODY_SIZE))
-                            .text_color(ink)
-                            .children(
-                                notice
-                                    .icon
-                                    .map(|name| render_icon(name, ink).flex_shrink_0()),
-                            )
-                            .child(content),
-                    ),
-            )
-            .into_any_element()
+        crate::theme::compositor::chrome_layer(
+            div()
+                .size_full()
+                .overflow_hidden()
+                .font(materials::ui_font(cx))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(pose.offset))
+                        .w(surface.width)
+                        .h(surface.height)
+                        .opacity(pose.opacity)
+                        .child(depth)
+                        .child(
+                            div()
+                                .id("osd-pill")
+                                .role(Role::Status)
+                                .aria_label(text.clone())
+                                .absolute()
+                                .left(pill.left())
+                                .top(pill.top())
+                                .w(pill.size.width)
+                                .h(pill.size.height)
+                                .px(px(osd.padding))
+                                .flex()
+                                .items_center()
+                                .gap(px(osd.icon_gap))
+                                .text_size(px(materials::BODY_SIZE))
+                                .text_color(ink)
+                                .children(
+                                    notice
+                                        .icon
+                                        .map(|name| render_icon(name, ink).flex_shrink_0()),
+                                )
+                                .child(content),
+                        ),
+                ),
+        )
+        .into_any_element()
     }
 }
 

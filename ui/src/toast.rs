@@ -367,7 +367,8 @@ pub fn toast_card(
         .text_ellipsis()
         .child(data.body.clone());
     let open = on_open.clone();
-    card.child(div().pt(px(3.)).child(render_icon(IconName::Bell, ink)))
+    let toast = card
+        .child(div().pt(px(3.)).child(render_icon(IconName::Bell, ink)))
         .child(
             div()
                 .flex_1()
@@ -413,8 +414,9 @@ pub fn toast_card(
             true,
             tokens,
             move |_, window, cx| on_dismiss(window, cx),
-        ))
-        .into_any_element()
+        ));
+
+    crate::theme::compositor::chrome_layer(toast).into_any_element()
 }
 
 /// One frame to paint on a host-supplied toast surface.

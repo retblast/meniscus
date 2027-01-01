@@ -107,13 +107,15 @@ panel::window_shell("app-window", content, &tokens)
     scrolling. Layout, hit testing and input are unchanged. Meniscus panels
     (`frost_panel`, `pressable_frost_panel`, `emerging_card`) apply this
     internally.
-  - Frost and glass chrome must paint on the active effect layer: wrap pebble
-    faces and frost panel content in `compositor::chrome_layer(child)`. It
-    resolves the overlay split at paint time, so with `overlay_split` enabled
-    the chrome paints on the overlay surface beneath the compositor's Frost
-    backdrop pass; without the split it falls back to the base layer. Without
-    this routing the backdrop pass blurs labels, icons and rims. Meniscus
-    pebble and panel builders apply it internally.
+  - Frost and glass chrome must paint on the active effect layer: wrap custom
+    chrome in `compositor::chrome_layer(child)`. It resolves the overlay
+    split at paint time, so with `overlay_split` enabled the chrome paints on
+    the overlay surface beneath the compositor's Frost backdrop pass; without
+    the split it falls back to the base layer. Without this routing the
+    backdrop pass blurs labels, icons and rims. Meniscus applies it
+    internally to pebble controls (via `pebble::attach_face`), frost panels,
+    toasts, tooltips, tabs, OSD pills and folder tab sheets; hosts building
+    their own Frost chrome should wrap it too.
   - Under `reduced_transparency`, `high_contrast`, `power_saver`, or `force_opaque`, `panel::window_shell` switches to a solid opaque fill while preserving rounded corners and overflow clipping.
 
 - `Radii` fields: `chip` (`8.`), `button` (`10.`), `field` (`11.`), `group`, `container`, `minimum`.

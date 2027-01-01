@@ -2056,8 +2056,11 @@ pub fn grouped_tabs(
             row = row.child(close_group);
         }
         group_elements.push(
-            projected_content(row, grouped_tab_projection(pose_progress, tokens))
-                .into_any_element(),
+            projected_content(
+                crate::theme::compositor::chrome_layer(row),
+                grouped_tab_projection(pose_progress, tokens),
+            )
+            .into_any_element(),
         );
     }
 
