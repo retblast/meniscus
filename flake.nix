@@ -23,6 +23,7 @@
           ./client
           ./ui
           ./gallery
+          ./agents
           ./docs/mocks/kit/tokens.css
           ./docs/mocks/kit/galaxy.png
         ];
