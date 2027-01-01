@@ -328,12 +328,12 @@ pub struct Opacities {
 
 /// The inks text is drawn in on the translucent materials.
 ///
-/// A material's tint rises only until the darkest ink, `colors.ink`, reads
-/// on it. Each role below is its designed ink where that reads at 4.5:1 on
-/// the material over what is behind it. Where it does not, primary text
-/// takes `colors.ink` and secondary text takes its material's primary text.
-/// Text therefore always reads, and the material stays as thin as its
-/// darkest text allows.
+/// A material's tint rises only until its inks read on it. Each role below
+/// is its designed ink where that reads at 4.5:1 on the material over what
+/// is behind it. Where it does not, primary text takes whichever of the
+/// theme's dark or light ink reads better (black or white), and secondary
+/// text takes its material's primary text. Text therefore always reads, and
+/// the material stays as thin as its darkest text allows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextInks {
     /// Primary text on ambient glass, such as the bar's window title.
@@ -463,9 +463,10 @@ pub struct Translucent {
     fallback: Color,
     floor: Opacity,
 
-    /// The inks the tint rises for. Glass and frost carry only the darkest
-    /// ink, `colors.ink`: their other text falls back toward it where its
-    /// designed ink would not read, see [`TextInks`].
+    /// The inks the tint rises for. Glass and frost carry the darkest ink,
+    /// `colors.ink`; where its designed ink would not read, text falls back
+    /// to whichever of the theme's dark or light ink reads better, see
+    /// [`TextInks`].
     inks: Inks,
     states: &'static [ControlState],
 }
@@ -746,7 +747,13 @@ impl Tokens {
         let glass_text = if reads(&ambient, colors.ink_glass, glass_opacity) {
             colors.ink_glass
         } else {
-            colors.ink
+            ambient.best_ink(
+                &[colors.ink, colors.ink_inverse],
+                glass_opacity,
+                backdrop,
+                accent,
+                solid,
+            )
         };
         let text = TextInks {
             glass: glass_text,
@@ -758,13 +765,25 @@ impl Tokens {
             frost_2: if reads(&frost_material, colors.ink_2, frost_opacity) {
                 colors.ink_2
             } else {
-                colors.ink
+                frost_material.best_ink(
+                    &[colors.ink_2, colors.ink, colors.ink_inverse],
+                    frost_opacity,
+                    backdrop,
+                    accent,
+                    solid,
+                )
             },
         };
         let utility_text = if reads(&utility, colors.ink_glass, utility_opacity) {
             colors.ink_glass
         } else {
-            colors.ink
+            utility.best_ink(
+                &[colors.ink, colors.ink_inverse],
+                utility_opacity,
+                backdrop,
+                accent,
+                solid,
+            )
         };
         let frost_tint = frost_material.tint;
         let (alert_frost, _) = frost_material
@@ -783,7 +802,17 @@ impl Tokens {
                         accent.contrast_ratio(control) >= MIN_MARK_CONTRAST
                     })
             });
-        let accent_mark = if mark_stands_out { accent } else { colors.ink };
+        let accent_mark = if mark_stands_out {
+            accent
+        } else {
+            utility.best_ink(
+                &[colors.ink, colors.ink_inverse],
+                utility_opacity,
+                backdrop,
+                accent,
+                solid,
+            )
+        };
         let focus_color = if accent.contrast_ratio(colors.paper) >= MIN_MARK_CONTRAST {
             accent
         } else {
@@ -1049,6 +1078,43 @@ impl Translucent {
         surface.worst_ratio(opacity, behind) >= MIN_TEXT_CONTRAST
     }
 
+    /// The ink in `candidates` with the highest contrast at `opacity` over
+    /// `backdrop`, in every state.
+    ///
+    /// Callers pass the theme's own dark and light inks, so this only chooses
+    /// between colours the theme already provides; it never invents black or
+    /// white. A tie keeps the first candidate.
+    fn best_ink(
+        &self,
+        candidates: &[Color],
+        opacity: Opacity,
+        backdrop: Backdrop,
+        accent: Color,
+        solid: bool,
+    ) -> Color {
+        let behind = if solid {
+            Backdrop::solid(self.fallback)
+        } else {
+            backdrop
+        };
+        let mut best = candidates[0];
+        let mut best_ratio = f64::NEG_INFINITY;
+        for &ink in candidates {
+            let surface = Surface {
+                tint: self.tint,
+                inks: &[ink],
+                states: self.states,
+                accent,
+            };
+            let ratio = surface.worst_ratio(opacity, behind);
+            if ratio > best_ratio {
+                best = ink;
+                best_ratio = ratio;
+            }
+        }
+        best
+    }
+
     /// This material with one more ink for its tint to carry.
     fn carrying(mut self, ink: Color) -> Self {
         self.inks.push(ink);
@@ -1100,6 +1166,73 @@ mod tests {
 
     fn test_tokens() -> Tokens {
         Tokens::new(Meniscus::default(), supported())
+    }
+
+    fn dark_translucent() -> Translucent {
+        Translucent {
+            key: "test.dark",
+            tint: Color::from_rgb(24, 24, 28),
+            fallback: Color::black(),
+            floor: Opacity::from_percent(0),
+            inks: Inks::from_single(Color::from_rgb(0x2E, 0x34, 0x36)),
+            states: &ControlState::ENABLED,
+        }
+    }
+
+    #[test]
+    fn test_translucent_best_ink_picks_light_ink_on_a_dark_fill() -> Result<()> {
+        let ink = Color::from_rgb(0x2E, 0x34, 0x36);
+        let inverse = Color::white();
+        let chosen = dark_translucent().best_ink(
+            &[ink, inverse],
+            Opacity::from_percent(100),
+            Backdrop::solid(Color::black()),
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            false,
+        );
+        assert_eq!(chosen, inverse);
+        Ok(())
+    }
+
+    #[test]
+    fn test_translucent_best_ink_picks_dark_ink_on_a_light_fill() -> Result<()> {
+        let ink = Color::from_rgb(0x2E, 0x34, 0x36);
+        let inverse = Color::white();
+        let light = Translucent {
+            key: "test.light",
+            tint: Color::from_rgb(244, 244, 240),
+            fallback: Color::white(),
+            floor: Opacity::from_percent(0),
+            inks: Inks::from_single(ink),
+            states: &ControlState::ENABLED,
+        };
+        let chosen = light.best_ink(
+            &[ink, inverse],
+            Opacity::from_percent(100),
+            Backdrop::solid(Color::white()),
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            false,
+        );
+        assert_eq!(chosen, ink);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_tokens_dark_wallpaper_accent_picks_light_glass_ink() -> Result<()> {
+        let mut meniscus = Meniscus::default();
+        meniscus.glass.tint = Color::from_rgb(20, 20, 24);
+        let tokens = Tokens::new(
+            meniscus,
+            Preferences {
+                accent: Some(Color::black()),
+                dark: true,
+                ..supported()
+            },
+        )
+        .over(Backdrop::solid(Color::black()));
+        assert_eq!(tokens.text.glass, Color::white());
+        assert_eq!(tokens.text.glass_2, Color::white());
+        Ok(())
     }
 
     #[test]
