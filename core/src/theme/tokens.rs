@@ -684,6 +684,12 @@ impl Tokens {
     /// not take a chrome hint. Resolve the token set for the surface's backdrop
     /// (for example with [`Tokens::over`]) so the fill opacity matches the
     /// hint; this function only chooses the ink.
+    ///
+    /// This is the neutral chrome path. Selected and toggled elements use
+    /// [`Tokens::selection`] and its accent ink; route those through
+    /// [`Self::resolve_ink_for_fill`] with the selection fill,
+    /// [`ControlState::Selected`], and `[selection.text]` when they need a
+    /// hint, rather than letting this helper replace the selection ink.
     pub fn resolve_element_ink(
         &self,
         material: MaterialType,
@@ -1523,6 +1529,26 @@ mod tests {
                 "{material:?} ink {ink:?} failed with {worst}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_keeps_the_selection_ink_for_a_selected_state() -> Result<()> {
+        let tokens = test_tokens();
+        let hint = InkHint::Backdrop(Backdrop::new(
+            Color::from_rgb(245, 245, 245),
+            Color::from_rgb(252, 252, 252),
+        ));
+        let ink = Tokens::resolve_ink_for_fill(
+            tokens.selection.fill,
+            &[ControlState::Selected],
+            tokens.accent,
+            &[tokens.selection.text],
+            &hint,
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert_eq!(ink, tokens.selection.text);
+        assert_eq!(ink, tokens.accent_ink);
         Ok(())
     }
 
