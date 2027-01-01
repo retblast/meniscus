@@ -14,6 +14,7 @@ gpui_platform = { git = "https://github.com/retblast/gpui.git", branch = "menisc
 accesskit = "=0.24.1"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+env_logger = "=0.11.13"
 log = "=0.4.35"
 serde_json = "1"
 

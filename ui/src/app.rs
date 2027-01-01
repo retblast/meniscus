@@ -673,6 +673,9 @@ impl<A: MeniscusApp> AppHost<A> {
         cx: &mut Context<Self>,
         init: I,
     ) -> Self {
+        // Install the OOTB stderr logger before any app or framework code
+        // logs. Idempotent: an application-provided logger is kept untouched.
+        crate::logging::init_logging();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut ctx = AppContext::new(preferences, blur, focus);

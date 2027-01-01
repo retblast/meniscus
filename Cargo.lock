@@ -3267,6 +3267,7 @@ version = "0.3.0"
 dependencies = [
  "accesskit 0.24.1",
  "chrono",
+ "env_logger",
  "gpui",
  "gpui_platform",
  "gpui_renderer_wgpu",
