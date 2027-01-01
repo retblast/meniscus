@@ -30,40 +30,49 @@ use gpui::{
     Subscription, Window, canvas, compositor_layer, prelude::*,
 };
 
-/// Hashable identity key for deduplicating [`CompositorRegion`] entries in O(1).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+/// Hashable identity key for deduplicating pending regions in O(1).
+///
+/// The key is geometry and semantic tag only, matching the previous
+/// behavior: duplicate paint hints for the same surface collapse while
+/// distinct regions stay distinct. Clip rectangles are intentionally not
+/// part of the key.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct RegionKey {
     x: u32,
     y: u32,
     width: u32,
     height: u32,
     radius: u32,
-    tag: CompositorTag,
+    tag: SurfaceTag,
 }
 
 impl RegionKey {
-    fn from_region(region: &CompositorRegion) -> Self {
+    fn from_region(region: &SurfaceRegion) -> Self {
         Self {
             x: region.x.to_bits(),
             y: region.y.to_bits(),
             width: region.width.to_bits(),
             height: region.height.to_bits(),
             radius: region.radius.to_bits(),
-            tag: region.tag.clone(),
+            tag: region.tag,
         }
     }
 }
 
 /// Regions recorded while components paint, flushed once after the frame.
+///
+/// Regions stay as [`SurfaceRegion`] until the flush so the wire id can be
+/// assigned from the region's paint slot, which is stable across geometry
+/// changes. Converting earlier would require a geometry-derived id.
 #[derive(Default)]
 struct PendingRegions {
     scheduled: bool,
-    regions: Vec<CompositorRegion>,
+    regions: Vec<SurfaceRegion>,
     seen: HashSet<RegionKey>,
 }
 
 impl PendingRegions {
-    fn push_unique(&mut self, region: CompositorRegion) -> bool {
+    fn push_unique(&mut self, region: SurfaceRegion) -> bool {
         if self.regions.len() >= MAX_COMPOSITOR_REGIONS {
             return false;
         }
@@ -87,7 +96,7 @@ pub fn clear_window_regions(window: AnyWindowHandle) {
     });
 }
 
-fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
+fn record_compositor_region(window: &Window, region: Option<SurfaceRegion>) {
     let key = window.window_handle();
     let schedule = FRAME_REGIONS.with(|cell| {
         let mut map = cell.borrow_mut();
@@ -104,7 +113,25 @@ fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
             let regions = FRAME_REGIONS.with(|cell| {
                 cell.borrow_mut()
                     .remove(&key)
-                    .map_or_else(Vec::new, |pending| pending.regions)
+                    .map_or_else(Vec::new, |pending| {
+                        // The id is the region's slot in the paint list, not a
+                        // geometry hash, so scrolling or resizing keeps the
+                        // compositor's per-region state attached to the widget.
+                        pending
+                            .regions
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, region)| {
+                                convert_clipped(
+                                    region,
+                                    compositor_tag(region.tag),
+                                    region.clip_rect,
+                                    surface_size(window),
+                                    region_element_id(index),
+                                )
+                            })
+                            .collect()
+                    })
             });
             window.set_compositor_regions(&regions);
         });
@@ -125,16 +152,27 @@ fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
 /// never paints its backdrop or rim outside the panel.
 pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Preferences) {
     let effective = region.tag.effective(preferences);
-    let converted = if effective.wants_blur() {
+    let clipped = if effective.wants_blur() {
         let surface = surface_size(window);
         let clip_rect = combined_clip(region.clip_rect, current_clip());
-        region
-            .clipped(surface)
-            .map(|clipped| convert_clipped(clipped, compositor_tag(effective), clip_rect, surface))
+        region.clipped(surface).map(|clipped| {
+            // Store the effective tag so the flush forwards the resolved role,
+            // not the raw semantic tag.
+            let clipped = SurfaceRegion {
+                tag: effective,
+                ..clipped
+            };
+            match clip_rect {
+                Some(clip) => clipped.with_clip_rect(clip),
+                None => clipped,
+            }
+        })
     } else {
+        // Still schedule a flush so a frame that records only a fallback
+        // region clears stale hints from the previous frame.
         None
     };
-    record_compositor_region(window, converted);
+    record_compositor_region(window, clipped);
 }
 
 /// Record a surface region from window-local paint bounds.
@@ -345,7 +383,15 @@ pub fn compositor_tag(tag: SurfaceTag) -> CompositorTag {
 /// side. Preferences are not applied here; use [`regions`] for a
 /// preference-resolved list. A valid `clip_rect` is forwarded through the
 /// version 6 constructor; see `convert_clipped` for validation.
-pub fn region(region: SurfaceRegion, surface: [f32; 2]) -> Option<CompositorRegion> {
+///
+/// Pass a stable element id: the compositor derives the protocol region id
+/// from it, so it must stay constant across geometry changes. A geometry
+/// hash would recreate the region state on every layout change.
+pub fn region(
+    region: SurfaceRegion,
+    surface: [f32; 2],
+    element_id: impl Into<ElementId>,
+) -> Option<CompositorRegion> {
     let clip_rect = region.clip_rect;
     let clipped = region.clipped(surface)?;
     Some(convert_clipped(
@@ -353,7 +399,19 @@ pub fn region(region: SurfaceRegion, surface: [f32; 2]) -> Option<CompositorRegi
         compositor_tag(clipped.tag),
         clip_rect,
         surface,
+        element_id.into(),
     ))
+}
+
+/// Stable identity for a region's slot in the ordered paint list.
+///
+/// The id is constant across scroll and resize because it does not include
+/// geometry. Inserting, removing or reordering a region before it shifts the
+/// slots after it, which resets that region's transient compositor state;
+/// when components expose their own GPUI element id, pass that instead and
+/// drop the slot fallback.
+fn region_element_id(index: usize) -> ElementId {
+    ElementId::named_usize("meniscus-region", index)
 }
 
 /// Builds a compositor region from an already surface-clipped region.
@@ -372,6 +430,7 @@ fn convert_clipped(
     tag: CompositorTag,
     clip_rect: Option<[f32; 4]>,
     surface: [f32; 2],
+    element_id: ElementId,
 ) -> CompositorRegion {
     let Some(clip) = clip_rect.and_then(|clip| validated_clip(clip, clipped, surface)) else {
         return CompositorRegion::new(
@@ -381,6 +440,7 @@ fn convert_clipped(
             clipped.height,
             clipped.radius,
             tag,
+            element_id,
         );
     };
     CompositorRegion::new_v6(
@@ -392,6 +452,7 @@ fn convert_clipped(
         tag,
         Some(clip),
         0,
+        element_id,
     )
 }
 
@@ -434,7 +495,8 @@ pub fn regions(
 ) -> Vec<CompositorRegion> {
     surface_regions
         .iter()
-        .filter_map(|region| {
+        .enumerate()
+        .filter_map(|(index, region)| {
             let effective = region.tag.effective(preferences);
             if !effective.wants_blur() {
                 return None;
@@ -446,6 +508,7 @@ pub fn regions(
                 compositor_tag(effective),
                 clip_rect,
                 surface,
+                region_element_id(index),
             ))
         })
         .take(MAX_REGIONS)
@@ -767,19 +830,22 @@ mod tests {
     #[test]
     fn test_theme_compositor_region_converts_clips_and_clamps_radius() -> Result<()> {
         let surface = [64., 40.];
+        let id = || ElementId::named_usize("test-region", 7);
         let clipped = region(
             SurfaceRegion::pebble(-4., 6., 80., 30., SurfaceTag::Glass),
             surface,
+            id(),
         )
         .ok_or("region should survive clipping")?;
         assert_eq!(
             clipped,
-            CompositorRegion::new(0., 6., 64., 30., 15., "glass")
+            CompositorRegion::new(0., 6., 64., 30., 15., "glass", id())
         );
 
         let clamped = region(
             SurfaceRegion::new(0., 0., 20., 10., 99., SurfaceTag::Frost),
             surface,
+            id(),
         )
         .ok_or("square should survive clipping")?;
         assert_eq!(clamped.radius, 5.);
@@ -790,7 +856,7 @@ mod tests {
             SurfaceRegion::new(f32::NAN, 0., 10., 10., 0., SurfaceTag::Glass),
             SurfaceRegion::new(100., 0., 10., 10., 0., SurfaceTag::Glass),
         ] {
-            assert!(region(invalid, surface).is_none());
+            assert!(region(invalid, surface, id()).is_none());
         }
         Ok(())
     }
@@ -807,8 +873,24 @@ mod tests {
         assert_eq!(
             regions(&input, [100., 80.], normal),
             vec![
-                CompositorRegion::new(10., 10., 20., 20., 10., "glass"),
-                CompositorRegion::new(80., 60., 20., 20., 10., "dark-frost"),
+                CompositorRegion::new(
+                    10.,
+                    10.,
+                    20.,
+                    20.,
+                    10.,
+                    "glass",
+                    ElementId::named_usize("meniscus-region", 0),
+                ),
+                CompositorRegion::new(
+                    80.,
+                    60.,
+                    20.,
+                    20.,
+                    10.,
+                    "dark-frost",
+                    ElementId::named_usize("meniscus-region", 2),
+                ),
             ]
         );
 
@@ -819,6 +901,40 @@ mod tests {
         assert_eq!(bounded.len(), MAX_REGIONS);
         assert_eq!(bounded[0].x, 0.);
         assert_eq!(bounded[MAX_REGIONS - 1].x, (MAX_REGIONS - 1) as f32);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_region_ids_follow_paint_slots_not_geometry() -> Result<()> {
+        let normal = supported();
+        let first = regions(
+            &[
+                SurfaceRegion::new(0., 0., 10., 10., 0., SurfaceTag::Glass),
+                SurfaceRegion::new(20., 20., 10., 10., 0., SurfaceTag::Glass),
+            ],
+            [100., 100.],
+            normal,
+        );
+        assert_eq!(
+            first[0].element_id,
+            ElementId::named_usize("meniscus-region", 0)
+        );
+        assert_eq!(
+            first[1].element_id,
+            ElementId::named_usize("meniscus-region", 1)
+        );
+
+        // Same widgets moved to new geometry keep their slot ids.
+        let moved = regions(
+            &[
+                SurfaceRegion::new(40., 40., 10., 10., 0., SurfaceTag::Glass),
+                SurfaceRegion::new(60., 60., 10., 10., 0., SurfaceTag::Glass),
+            ],
+            [100., 100.],
+            normal,
+        );
+        assert_eq!(moved[0].element_id, first[0].element_id);
+        assert_eq!(moved[1].element_id, first[1].element_id);
         Ok(())
     }
 
@@ -849,6 +965,7 @@ mod tests {
             SurfaceRegion::new(10., 10., 60., 40., 8., SurfaceTag::Frost)
                 .with_clip_rect([2., 2., 20., 20.]),
             [100., 100.],
+            ElementId::named_usize("test-region", 3),
         )
         .ok_or("clipped region should survive")?;
         assert_eq!(converted.clip_rect, Some([10., 10., 12., 12.]));
@@ -863,6 +980,7 @@ mod tests {
             SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass)
                 .with_clip_rect([200., 200., 10., 10.]),
             [100., 100.],
+            ElementId::named_usize("test-region", 3),
         )
         .ok_or("region should survive without its clip")?;
         assert_eq!(outside.clip_rect, None);
@@ -871,6 +989,7 @@ mod tests {
             SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass)
                 .with_clip_rect([60., 60., 10., 10.]),
             [100., 100.],
+            ElementId::named_usize("test-region", 3),
         )
         .ok_or("region should survive without its clip")?;
         assert_eq!(beside.clip_rect, None);
@@ -888,6 +1007,7 @@ mod tests {
             let converted = region(
                 SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass).with_clip_rect(clip),
                 [100., 100.],
+                ElementId::named_usize("test-region", 3),
             )
             .ok_or("region should survive without its clip")?;
             assert_eq!(converted.clip_rect, None);
@@ -906,6 +1026,7 @@ mod tests {
             let converted = region(
                 SurfaceRegion::new(10., 10., 20., 20., 4., SurfaceTag::Glass).with_clip_rect(clip),
                 [100., 100.],
+                ElementId::named_usize("test-region", 3),
             )
             .ok_or("region should survive without its clip")?;
             assert_eq!(converted.clip_rect, None);
@@ -1049,8 +1170,24 @@ mod tests {
             assert_eq!(
                 window.compositor_regions(),
                 &[
-                    CompositorRegion::new(4., 6., 80., 30., 15., "frost"),
-                    CompositorRegion::new(10., 10., 40., 20., 8., "glass"),
+                    CompositorRegion::new(
+                        4.,
+                        6.,
+                        80.,
+                        30.,
+                        15.,
+                        "frost",
+                        ElementId::named_usize("meniscus-region", 0),
+                    ),
+                    CompositorRegion::new(
+                        10.,
+                        10.,
+                        40.,
+                        20.,
+                        8.,
+                        "glass",
+                        ElementId::named_usize("meniscus-region", 1),
+                    ),
                 ]
             );
 
@@ -1264,6 +1401,7 @@ mod tests {
             compositor_tag(SurfaceTag::Frost),
             Some([10., 10., 10., 10.]),
             [200., 200.],
+            ElementId::named_usize("test-region", 4),
         );
         // The region keeps its full bounds; the clip carries the intersection
         // with the enclosing clip_region panel.
@@ -1279,8 +1417,33 @@ mod tests {
             compositor_tag(SurfaceTag::Frost),
             Some([100., 100., 10., 10.]),
             [200., 200.],
+            ElementId::named_usize("test-region", 4),
         );
         assert_eq!(dropped.clip_rect, None);
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_record_region_uses_effective_tag(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let result = window.update(cx, |_, window, cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(40.), px(20.)));
+            record_bounds(
+                window,
+                bounds,
+                8.,
+                SurfaceTag::Frost,
+                Preferences {
+                    high_contrast: true,
+                    ..supported()
+                },
+            );
+            assert!(window.simulate_next_frame(cx) >= 1);
+            assert!(
+                window.compositor_regions().is_empty(),
+                "an opaque fallback must not forward a blur region"
+            );
+        });
+        assert!(result.is_ok(), "window update should succeed");
     }
 
     #[gpui::test]
@@ -1328,11 +1491,11 @@ mod tests {
     #[test]
     fn test_theme_compositor_pending_regions_dedupes_preserving_order() -> Result<()> {
         let mut pending = PendingRegions::default();
-        let first = CompositorRegion::new(4., 6., 80., 30., 15., "frost");
-        let second = CompositorRegion::new(10., 10., 40., 20., 8., "glass");
-        assert!(pending.push_unique(first.clone()));
-        assert!(!pending.push_unique(first.clone()));
-        assert!(pending.push_unique(second.clone()));
+        let first = SurfaceRegion::new(4., 6., 80., 30., 15., SurfaceTag::Frost);
+        let second = SurfaceRegion::new(10., 10., 40., 20., 8., SurfaceTag::Glass);
+        assert!(pending.push_unique(first));
+        assert!(!pending.push_unique(first));
+        assert!(pending.push_unique(second));
         assert_eq!(pending.regions, vec![first, second]);
         Ok(())
     }
