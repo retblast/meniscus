@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Check vendored meniscus-v1.xml copies against the canonical protocol.
+
+libwayland assigns wire opcodes in declaration order. Reordering or inserting
+a request or event shifts every later opcode and breaks existing peers even
+when the arguments are unchanged, so this script compares the semantic wire
+definition of every consumer copy with the canonical file:
+
+  * canonical: docs/design/meniscus-material-manager.xml
+  * retblast/gpui at the revision pinned by Cargo.lock
+    (crates/gpui_platform_linux/protocols/meniscus-v1.xml)
+  * retblast/rcomp at the revision pinned in protocol/pins.txt
+    (src/meniscus-v1.xml)
+
+Comments and prose are ignored: only declaration order, names, versions,
+argument signatures and enum entries matter. A text-only difference prints a
+note. The script exits 1 on a semantic difference, a missing copy, a fetch
+or parse error, or if the canonical header loses its CANONICAL COPY or
+APPEND-ONLY RULE markers.
+
+Usage: python3 scripts/check-protocol-sync
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CANONICAL = ROOT / "docs" / "design" / "meniscus-material-manager.xml"
+PINS = ROOT / "protocol" / "pins.txt"
+LOCK = ROOT / "Cargo.lock"
+
+GPUI_PATH = "crates/gpui_platform_linux/protocols/meniscus-v1.xml"
+RCOMP_PATH = "src/meniscus-v1.xml"
+DECLARATION_TAGS = {"request", "event", "enum", "bitmask"}
+MEMBER_TAGS = {"entry", "member"}
+MARKERS = ("CANONICAL COPY", "APPEND-ONLY RULE")
+
+
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def load_pins() -> dict[str, str]:
+    pins: dict[str, str] = {}
+    if not PINS.is_file():
+        fail(f"missing {PINS.relative_to(ROOT)}")
+    for line in PINS.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or not key.strip() or not value.strip():
+            fail(f"malformed pin line in {PINS.relative_to(ROOT)}: {line!r}")
+        pins[key.strip()] = value.strip()
+    return pins
+
+
+def gpui_rev() -> str:
+    lock = LOCK.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r'name = "gpui"\n'
+        r'version = "[^"]+"\n'
+        r'source = "git\+https://github\.com/retblast/gpui\.git'
+        r'\?branch=meniscus#([0-9a-f]{40})"'
+    )
+    match = pattern.search(lock)
+    if not match:
+        fail(f"could not read the gpui revision from {LOCK.name}")
+    return match.group(1)
+
+
+def fetch(url: str) -> str:
+    request = urllib.request.Request(url, headers={"User-Agent": "meniscus-protocol-check"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.read().decode("utf-8")
+    except (urllib.error.URLError, TimeoutError, UnicodeDecodeError) as error:
+        fail(f"could not fetch {url}: {error}")
+
+
+def interface_model(interface: ET.Element) -> tuple:
+    """Return the wire-relevant definition of one interface, in order."""
+    declarations = []
+    for child in interface:
+        if child.tag in DECLARATION_TAGS:
+            args = tuple(
+                (arg.get("name"), arg.get("type"), arg.get("interface"))
+                for arg in child.findall("arg")
+            )
+            declarations.append(
+                (child.tag, child.get("name"), child.get("since"), args)
+            )
+        elif child.tag in ("enum", "bitmask"):
+            members = tuple(
+                (member.get("name"), member.get("value"), member.get("type"))
+                for member in child
+                if member.tag in MEMBER_TAGS
+            )
+            declarations.append(
+                (child.tag, child.get("name"), child.get("since"), members)
+            )
+        # <description> and comments are documentation, not wire data.
+    return interface.get("name"), interface.get("version"), tuple(declarations)
+
+
+def model(text: str, label: str) -> tuple:
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as error:
+        fail(f"{label} is not well-formed XML: {error}")
+    interfaces = tuple(interface_model(interface) for interface in root.findall("interface"))
+    if not interfaces:
+        fail(f"{label} declares no interface")
+    return interfaces
+
+
+def describe_declaration(declaration: tuple) -> str:
+    kind, name, since, payload = declaration
+    detail = ""
+    if kind in DECLARATION_TAGS:
+        detail = " args=" + ", ".join(
+            f"{arg_name}:{arg_type}" + (f"({arg_interface})" if arg_interface else "")
+            for arg_name, arg_type, arg_interface in payload
+        )
+    else:
+        detail = " entries=" + ", ".join(
+            f"{entry_name}={entry_value}" for entry_name, entry_value, _ in payload
+        )
+    return f"{kind} {name} (since {since}){detail}"
+
+
+def compare(label: str, canonical: tuple, other: tuple) -> list[str]:
+    problems: list[str] = []
+    if len(canonical) != len(other):
+        problems.append(
+            f"{label}: expected {len(canonical)} interface(s), found {len(other)}"
+        )
+    for expected, actual in zip(canonical, other):
+        if expected == actual:
+            continue
+        name, version = expected[0], expected[1]
+        problems.append(f"{label}: interface {name} v{version} differs")
+        expected_declarations = expected[2]
+        actual_declarations = actual[2]
+        if len(expected_declarations) != len(actual_declarations):
+            problems.append(
+                f"  declaration count: canonical {len(expected_declarations)}, "
+                f"{label} {len(actual_declarations)}"
+            )
+        for decl_index in range(max(len(expected_declarations), len(actual_declarations))):
+            if decl_index >= len(expected_declarations):
+                problems.append(f"  declaration {decl_index}: only in {label}")
+                problems.append(f"    {describe_declaration(actual_declarations[decl_index])}")
+                continue
+            if decl_index >= len(actual_declarations):
+                problems.append(f"  declaration {decl_index}: only in canonical")
+                problems.append(f"    {describe_declaration(expected_declarations[decl_index])}")
+                continue
+            if expected_declarations[decl_index] == actual_declarations[decl_index]:
+                continue
+            problems.append(f"  declaration {decl_index}: canonical")
+            problems.append(f"    {describe_declaration(expected_declarations[decl_index])}")
+            problems.append(f"  declaration {decl_index}: {label}")
+            problems.append(f"    {describe_declaration(actual_declarations[decl_index])}")
+    return problems
+
+
+def main() -> None:
+    if not CANONICAL.is_file():
+        fail(f"missing canonical file {CANONICAL.relative_to(ROOT)}")
+    canonical_text = CANONICAL.read_text(encoding="utf-8")
+    for marker in MARKERS:
+        if marker not in canonical_text:
+            fail(f"canonical header is missing the {marker!r} marker")
+    canonical = model(canonical_text, "canonical")
+
+    pins = load_pins()
+    if "rcomp" not in pins:
+        fail("protocol/pins.txt does not pin an rcomp revision")
+    revs = {
+        "gpui": gpui_rev(),
+        "rcomp": pins["rcomp"],
+    }
+
+    urls = {
+        "gpui": (
+            f"https://raw.githubusercontent.com/retblast/gpui/{revs['gpui']}/{GPUI_PATH}"
+        ),
+        "rcomp": (
+            f"https://raw.githubusercontent.com/retblast/rcomp/{revs['rcomp']}/{RCOMP_PATH}"
+        ),
+    }
+
+    status = 0
+    for label, url in urls.items():
+        text = fetch(url)
+        other = model(text, label)
+        problems = compare(label, canonical, other)
+        if problems:
+            status = 1
+            print(f"FAIL: {label}@{revs[label][:12]} does not match the canonical protocol")
+            print("\n".join(problems))
+        else:
+            print(f"OK: {label}@{revs[label][:12]} wire definition matches canonical")
+        if text != canonical_text:
+            print(
+                f"note: {label} file text differs (comments/prose only); "
+                "the wire definition matches"
+            )
+
+    if status == 0:
+        print("Protocol copies in sync with the canonical meniscus-v1.xml.")
+    raise SystemExit(status)
+
+
+if __name__ == "__main__":
+    main()

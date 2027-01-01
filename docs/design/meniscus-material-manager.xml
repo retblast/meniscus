@@ -2,10 +2,22 @@
 <!--
   meniscus_material_manager_v1, version 7.
 
-  Single source of truth for the Meniscus materials protocol. GPUI and
-  rcomp generate bindings from this file. See materials-v5.md in this
-  directory for the design, and docs/design-guide.md for the optical
-  stacking contract.
+  CANONICAL COPY - This file is the canonical definition of the Meniscus
+  materials protocol. GPUI and rcomp vendor a copy and generate bindings
+  from it. See materials-v5.md in this directory for the design, and
+  docs/design-guide.md for the optical stacking contract.
+  scripts/check-protocol-sync compares the wire definitions of the vendored
+  copies (retblast/gpui at the revision pinned by Cargo.lock, retblast/rcomp
+  at the revision pinned by protocol/pins.txt) with this file. Do not edit a
+  consumer copy to change the protocol: edit this file and update both
+  consumers.
+
+  APPEND-ONLY RULE - Requests and events may only be appended at the end of
+  their interface. libwayland assigns opcodes by declaration order, so
+  reordering or inserting a declaration shifts every later opcode and breaks
+  existing peers even when the arguments are unchanged. Changing an existing
+  operation or its arguments requires a new interface version. Version 7
+  appends region_backdrop_tone without touching any v1-v6 opcode.
 
   Version history:
     1: set_material, one rectangle per surface, plain blur.

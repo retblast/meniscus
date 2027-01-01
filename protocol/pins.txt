@@ -1,0 +1,8 @@
+# Consumer revisions whose vendored meniscus-v1.xml is checked against the
+# canonical copy in docs/design/meniscus-material-manager.xml.
+#
+# The gpui revision is not repeated here: Cargo.lock is the single source for
+# the gpui pin. Update this file when rcomp lands a protocol change, then run
+# scripts/check-protocol-sync before merging.
+
+rcomp=863397caec2be3645753383073ac3fe305e50dbd

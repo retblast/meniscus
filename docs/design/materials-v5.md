@@ -41,7 +41,11 @@ whitelist, only if the primitive vocabulary proves insufficient.
 Meniscus, the GPUI fork, and rcomp are one stack for this protocol.
 The protocol XML is the single source of truth, hosted in this repo
 (`docs/design/meniscus-material-manager.xml`); GPUI and rcomp generate
-bindings from it. There is no separate "generic" consumer contract for
+bindings from it. The header marks the canonical copy and the append-only
+rule, and `scripts/check-protocol-sync` (run in CI) compares the wire
+definitions of the gpui and rcomp copies with it, so a reordered or inserted
+event fails the build instead of shifting opcodes silently. There is no
+separate "generic" consumer contract for
 materials: non-R-suite clients use v1 `set_material` or the standard
 `ext_background_effect` protocol and get plain blur only. Version
 negotiation is the advertised interface version (bind `1..=5`); no
