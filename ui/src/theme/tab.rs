@@ -2275,19 +2275,27 @@ impl Element for FolderTabsElement {
         self.sheet_focus.set(false);
 
         let mut paint_sheet = |window: &mut Window, cx: &mut App| {
-            super::compositor::record_bounds(
+            // The sheet and the ear are two distinct surfaces of this widget,
+            // so each gets its own stable id under the widget's id. Sharing one
+            // id would fail the flush in debug builds and tests.
+            let base = self.id.clone();
+            let sheet_id = ElementId::NamedChild(
+                std::sync::Arc::new(base.clone()),
+                SharedString::from("sheet"),
+            );
+            let ear_id =
+                ElementId::NamedChild(std::sync::Arc::new(base), SharedString::from("ear"));
+            super::compositor::record_region_with_id(
                 window,
-                panel_bounds,
-                self.panel_radius,
-                surface_tag,
+                super::compositor::region_from_bounds(panel_bounds, self.panel_radius, surface_tag),
+                sheet_id,
                 preferences,
             );
             if let Some(ear) = ear_bounds {
-                super::compositor::record_bounds(
+                super::compositor::record_region_with_id(
                     window,
-                    ear,
-                    self.ear_radius,
-                    surface_tag,
+                    super::compositor::region_from_bounds(ear, self.ear_radius, surface_tag),
+                    ear_id,
                     preferences,
                 );
             }

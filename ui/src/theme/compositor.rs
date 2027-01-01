@@ -20,14 +20,15 @@
 //! reads as optically thicker rather than see-through glass-on-glass.
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::materials::SurfaceLight;
 use super::{Preferences, SurfaceRegion, SurfaceTag, Tokens};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, CompositorLayer, CompositorLayerElement,
     CompositorLayerSplit, CompositorRegion, CompositorTag, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MAX_COMPOSITOR_REGIONS, Pixels, Point, Size,
-    Subscription, Window, canvas, compositor_layer, prelude::*,
+    InspectorElementId, IntoElement, LayoutId, MAX_COMPOSITOR_REGIONS, Pixels, Point, SharedString,
+    Size, Subscription, Window, canvas, compositor_layer, prelude::*,
 };
 
 /// Hashable identity key for deduplicating pending regions in O(1).
@@ -59,27 +60,41 @@ impl RegionKey {
     }
 }
 
+/// A region recorded during paint, paired with the element id that was active
+/// when it was recorded.
+///
+/// The id is captured during paint because GPUI's element id stack is only
+/// valid while element drawing runs; the flush replays it instead of deriving
+/// it from the slot, so the compositor region id follows the widget across
+/// geometry changes. A `None` id (no identified ancestor) falls back to the
+/// region's paint slot at flush.
+#[derive(Clone)]
+struct PendingRegion {
+    region: SurfaceRegion,
+    element_id: Option<ElementId>,
+}
+
 /// Regions recorded while components paint, flushed once after the frame.
 ///
-/// Regions stay as [`SurfaceRegion`] until the flush so the wire id can be
-/// assigned from the region's paint slot, which is stable across geometry
-/// changes. Converting earlier would require a geometry-derived id.
+/// Regions stay as [`SurfaceRegion`] until the flush so the element id captured
+/// during paint can be replayed and preferences resolved once. Converting
+/// earlier would require a geometry-derived id.
 #[derive(Default)]
 struct PendingRegions {
     scheduled: bool,
-    regions: Vec<SurfaceRegion>,
+    regions: Vec<PendingRegion>,
     seen: HashSet<RegionKey>,
 }
 
 impl PendingRegions {
-    fn push_unique(&mut self, region: SurfaceRegion) -> bool {
+    fn push_unique(&mut self, region: SurfaceRegion, element_id: Option<ElementId>) -> bool {
         if self.regions.len() >= MAX_COMPOSITOR_REGIONS {
             return false;
         }
         if !self.seen.insert(RegionKey::from_region(&region)) {
             return false;
         }
-        self.regions.push(region);
+        self.regions.push(PendingRegion { region, element_id });
         true
     }
 }
@@ -96,13 +111,17 @@ pub fn clear_window_regions(window: AnyWindowHandle) {
     });
 }
 
-fn record_compositor_region(window: &Window, region: Option<SurfaceRegion>) {
+fn record_compositor_region(
+    window: &Window,
+    region: Option<SurfaceRegion>,
+    element_id: Option<ElementId>,
+) {
     let key = window.window_handle();
     let schedule = FRAME_REGIONS.with(|cell| {
         let mut map = cell.borrow_mut();
         let pending = map.entry(key).or_default();
         if let Some(region) = region {
-            pending.push_unique(region);
+            pending.push_unique(region, element_id);
         }
         let schedule = !pending.scheduled;
         pending.scheduled = true;
@@ -114,20 +133,19 @@ fn record_compositor_region(window: &Window, region: Option<SurfaceRegion>) {
                 cell.borrow_mut()
                     .remove(&key)
                     .map_or_else(Vec::new, |pending| {
-                        // The id is the region's slot in the paint list, not a
-                        // geometry hash, so scrolling or resizing keeps the
-                        // compositor's per-region state attached to the widget.
-                        pending
-                            .regions
+                        // Replay the id captured during paint so the compositor's
+                        // per-region state follows the widget across geometry
+                        // changes. Regions recorded outside an identified
+                        // element fall back to their paint slot.
+                        resolve_element_ids(pending.regions)
                             .into_iter()
-                            .enumerate()
-                            .map(|(index, region)| {
+                            .map(|(region, element_id)| {
                                 convert_clipped(
                                     region,
                                     compositor_tag(region.tag),
                                     region.clip_rect,
                                     surface_size(window),
-                                    region_element_id(index),
+                                    element_id,
                                 )
                             })
                             .collect()
@@ -138,7 +156,58 @@ fn record_compositor_region(window: &Window, region: Option<SurfaceRegion>) {
     }
 }
 
-/// Record a component surface hint while it paints.
+/// Resolves each pending region to the element id forwarded to the compositor.
+///
+/// The id captured during paint is the widget's identity, stable across
+/// geometry changes. A region recorded without an identified ancestor falls
+/// back to its paint slot. A component must not paint two regions under one
+/// id: the duplicate check below fails such a component in debug builds and
+/// tests, and only falls back to a deterministic child id in release so a
+/// release build never emits a colliding id. Multi-region components should
+/// pass distinct ids via [`record_region_with_id`].
+fn resolve_element_ids(regions: Vec<PendingRegion>) -> Vec<(SurfaceRegion, ElementId)> {
+    let mut assigned: Vec<(ElementId, usize)> = Vec::new();
+    regions
+        .into_iter()
+        .enumerate()
+        .map(|(index, pending)| {
+            let base = pending
+                .element_id
+                .unwrap_or_else(|| region_element_id(index));
+            match assigned.iter().find(|(id, _)| id == &base) {
+                None => {
+                    assigned.push((base.clone(), 0));
+                    (pending.region, base)
+                }
+                Some((_, count)) => {
+                    // Two regions share one element id. A component painted
+                    // several regions but did not give each a distinct stable
+                    // id; that is a bug in the component. Fail in debug builds
+                    // and tests so it is caught, and fall back to a
+                    // deterministic child id in release so release never
+                    // emits a colliding id.
+                    debug_assert!(
+                        false,
+                        "two compositor regions share element id {base:?}; \
+                         a component painting multiple regions must give each \
+                         a distinct stable id via record_region_with_id"
+                    );
+                    let child = ElementId::NamedChild(
+                        Arc::new(base.clone()),
+                        SharedString::from(format!("region-{count}")),
+                    );
+                    if let Some((_, slot)) = assigned.iter_mut().find(|(id, _)| id == &base) {
+                        *slot += 1;
+                    }
+                    (pending.region, child)
+                }
+            }
+        })
+        .collect()
+}
+
+/// Record a component surface hint while it paints, using the identified
+/// ancestor's element id.
 ///
 /// Components call this through [`record_bounds`] or [`surface_hint`]. The
 /// collector deduplicates in paint order, applies preference and capability
@@ -150,7 +219,42 @@ fn record_compositor_region(window: &Window, region: Option<SurfaceRegion>) {
 /// When the region is recorded inside a [`clip_region`] scope (a clipping or
 /// scrolling panel), the region carries the intersected clip so the compositor
 /// never paints its backdrop or rim outside the panel.
+///
+/// The region inherits the nearest identified ancestor's element id. A
+/// component that paints more than one region must use
+/// [`record_region_with_id`] instead so each region gets a distinct stable id;
+/// sharing one id fails the flush in debug builds and tests.
 pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Preferences) {
+    // Capture the active element id while painting so the flush can reuse the
+    // widget's identity instead of a paint slot. Outside element drawing (for
+    // example a direct programmatic record) this is `None` and the region
+    // falls back to its slot at flush.
+    let element_id = window.current_element_id();
+    record_region_inner(window, region, element_id, preferences);
+}
+
+/// Record a region with an explicit element id, for components that paint more
+/// than one region and must give each a distinct stable identity.
+///
+/// Passing distinct ids here is what keeps a multi-region component from
+/// colliding in the compositor. The flush fails any duplicate id in debug
+/// builds and tests, so every multi-region painter must supply distinct ids
+/// rather than relying on one inherited id.
+pub fn record_region_with_id(
+    window: &Window,
+    region: SurfaceRegion,
+    element_id: ElementId,
+    preferences: Preferences,
+) {
+    record_region_inner(window, region, Some(element_id), preferences);
+}
+
+fn record_region_inner(
+    window: &Window,
+    region: SurfaceRegion,
+    element_id: Option<ElementId>,
+    preferences: Preferences,
+) {
     let effective = region.tag.effective(preferences);
     let clipped = if effective.wants_blur() {
         let surface = surface_size(window);
@@ -172,7 +276,7 @@ pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Prefer
         // region clears stale hints from the previous frame.
         None
     };
-    record_compositor_region(window, clipped);
+    record_compositor_region(window, clipped, element_id);
 }
 
 /// Record a surface region from window-local paint bounds.
@@ -403,13 +507,13 @@ pub fn region(
     ))
 }
 
-/// Stable identity for a region's slot in the ordered paint list.
+/// Fallback identity for a region's slot in the ordered paint list.
 ///
-/// The id is constant across scroll and resize because it does not include
-/// geometry. Inserting, removing or reordering a region before it shifts the
-/// slots after it, which resets that region's transient compositor state;
-/// when components expose their own GPUI element id, pass that instead and
-/// drop the slot fallback.
+/// Used when a region was recorded without an identified ancestor (for example
+/// a direct programmatic record), so no widget id was captured during paint.
+/// The slot is constant across scroll and resize because it does not include
+/// geometry, but inserting, removing or reordering a region before it shifts
+/// later slots and resets their transient compositor state.
 fn region_element_id(index: usize) -> ElementId {
     ElementId::named_usize("meniscus-region", index)
 }
@@ -488,6 +592,11 @@ fn validated_clip(clip: [f32; 4], clipped: SurfaceRegion, surface: [f32; 2]) -> 
 /// does not request compositor blur are skipped. Bottom-to-top paint order is
 /// preserved so overlapping panel, pebble and well regions compound blur and
 /// absorption in the compositor. At most [`MAX_REGIONS`] entries are returned.
+///
+/// This batch path has no window or paint context, so it cannot read an element
+/// id and assigns each region its paint slot. Components that record while
+/// painting should use [`record_region`] instead, which captures the widget id
+/// and keeps the region id stable across geometry changes.
 pub fn regions(
     surface_regions: &[SurfaceRegion],
     surface: [f32; 2],
@@ -905,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn test_theme_compositor_region_ids_follow_paint_slots_not_geometry() -> Result<()> {
+    fn test_theme_compositor_regions_batch_assigns_paint_slots() -> Result<()> {
         let normal = supported();
         let first = regions(
             &[
@@ -1205,6 +1314,143 @@ mod tests {
         assert!(result.is_ok(), "window update should succeed");
     }
 
+    /// A full-window identified panel with one surface hint, used to verify the
+    /// region id comes from the identified ancestor instead of the paint slot.
+    struct IdentifiedHintView;
+
+    impl Render for IdentifiedHintView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("panel")
+                .size_full()
+                .child(surface_hint(4., SurfaceTag::Frost, supported()))
+        }
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_region_id_comes_from_identified_ancestor(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(200.), px(200.)), |_, _| IdentifiedHintView);
+        let result = window.update(cx, |_, window, cx| {
+            assert!(window.simulate_next_frame(cx) >= 1);
+            let regions = window.compositor_regions();
+            assert_eq!(regions.len(), 1, "expected exactly one recorded region");
+            // The canvas declares no id, so the region inherits the panel's id
+            // instead of falling back to paint slot 0.
+            assert_eq!(regions[0].element_id, ElementId::from("panel"));
+            assert_eq!(regions[0].tag.as_str(), "frost");
+            assert_eq!(regions[0].width, 200.);
+            assert_eq!(regions[0].height, 200.);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    /// Builds a pending region for the id resolver.
+    fn pending_region(region: SurfaceRegion, element_id: Option<ElementId>) -> PendingRegion {
+        PendingRegion { region, element_id }
+    }
+
+    #[test]
+    fn test_theme_compositor_resolve_element_ids_keeps_distinct_ids() {
+        let base = ElementId::from("folder");
+        let sheet = ElementId::NamedChild(
+            std::sync::Arc::new(base.clone()),
+            SharedString::from("sheet"),
+        );
+        let ear = ElementId::NamedChild(std::sync::Arc::new(base), SharedString::from("ear"));
+        let resolved = resolve_element_ids(vec![
+            pending_region(
+                SurfaceRegion::new(0., 0., 10., 10., 0., SurfaceTag::Frost),
+                Some(sheet.clone()),
+            ),
+            pending_region(
+                SurfaceRegion::new(20., 20., 10., 10., 0., SurfaceTag::Frost),
+                Some(ear.clone()),
+            ),
+        ]);
+        assert_eq!(resolved[0].1, sheet);
+        assert_eq!(resolved[1].1, ear);
+        assert_ne!(resolved[0].1, resolved[1].1);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "share element id")]
+    fn test_theme_compositor_resolve_element_ids_duplicate_panics() {
+        let id = ElementId::from("folder");
+        // Two regions sharing one id is a component bug; the flush must fail
+        // in debug builds and tests rather than silently disambiguate.
+        let _ = resolve_element_ids(vec![
+            pending_region(
+                SurfaceRegion::new(0., 0., 10., 10., 0., SurfaceTag::Frost),
+                Some(id.clone()),
+            ),
+            pending_region(
+                SurfaceRegion::new(20., 20., 10., 10., 0., SurfaceTag::Frost),
+                Some(id),
+            ),
+        ]);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn test_theme_compositor_resolve_element_ids_duplicate_falls_back_in_release() {
+        let id = ElementId::from("folder");
+        let resolved = resolve_element_ids(vec![
+            pending_region(
+                SurfaceRegion::new(0., 0., 10., 10., 0., SurfaceTag::Frost),
+                Some(id.clone()),
+            ),
+            pending_region(
+                SurfaceRegion::new(20., 20., 10., 10., 0., SurfaceTag::Frost),
+                Some(id),
+            ),
+        ]);
+        // Release keeps a deterministic child id so it never emits a collision.
+        assert_ne!(resolved[0].1, resolved[1].1);
+        assert!(matches!(resolved[1].1, ElementId::NamedChild(_, _)));
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_record_region_with_id_uses_explicit_ids(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let result = window.update(cx, |_, window, cx| {
+            // The FolderTabsElement pattern: two regions, each with its own
+            // stable id under the widget id. Both must survive the flush.
+            let base = ElementId::from("folder");
+            let sheet = ElementId::NamedChild(
+                std::sync::Arc::new(base.clone()),
+                SharedString::from("sheet"),
+            );
+            let ear = ElementId::NamedChild(std::sync::Arc::new(base), SharedString::from("ear"));
+            record_region_with_id(
+                window,
+                SurfaceRegion::new(0., 0., 100., 100., 4., SurfaceTag::Frost),
+                sheet,
+                supported(),
+            );
+            record_region_with_id(
+                window,
+                SurfaceRegion::new(100., 100., 40., 40., 4., SurfaceTag::Frost),
+                ear,
+                supported(),
+            );
+            assert!(window.simulate_next_frame(cx) >= 1);
+            let regions = window.compositor_regions();
+            assert_eq!(regions.len(), 2, "expected both explicit regions");
+            let expected_sheet = ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::from("folder")),
+                SharedString::from("sheet"),
+            );
+            let expected_ear = ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::from("folder")),
+                SharedString::from("ear"),
+            );
+            assert_eq!(regions[0].element_id, expected_sheet);
+            assert_eq!(regions[1].element_id, expected_ear);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
     #[gpui::test]
     fn test_theme_compositor_configure_window_disables_split_without_blur(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| EmptyView);
@@ -1493,10 +1739,20 @@ mod tests {
         let mut pending = PendingRegions::default();
         let first = SurfaceRegion::new(4., 6., 80., 30., 15., SurfaceTag::Frost);
         let second = SurfaceRegion::new(10., 10., 40., 20., 8., SurfaceTag::Glass);
-        assert!(pending.push_unique(first));
-        assert!(!pending.push_unique(first));
-        assert!(pending.push_unique(second));
-        assert_eq!(pending.regions, vec![first, second]);
+        assert!(pending.push_unique(first, None));
+        assert!(!pending.push_unique(first, None));
+        assert!(pending.push_unique(second, None));
+        assert_eq!(pending.regions.len(), 2);
+        assert_eq!(pending.regions[0].region, first);
+        assert_eq!(pending.regions[1].region, second);
+        // A programmatic record carries no element id; the flush resolves it to
+        // the paint slot.
+        assert!(
+            pending
+                .regions
+                .iter()
+                .all(|region| region.element_id.is_none())
+        );
         Ok(())
     }
 
