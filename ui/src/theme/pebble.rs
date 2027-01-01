@@ -597,24 +597,26 @@ pub(crate) fn control_with_face(
         control
     };
     let control = attach_face(control, radius, tokens, enabled, move |layer| {
-        div()
-            .relative()
-            .w_full()
-            .min_h(px(tokens.controls.target))
-            .px(padding)
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(radius))
-            .font_weight(FontWeight::SEMIBOLD)
-            .when_some(ink, |face, ink| face.text_color(ink))
-            .when(selected == Some(true) && ink.is_none(), |face| {
-                face.text_color(to_rgba(tokens.accent_ink))
-            })
-            .child(face_layer(selected, enabled, style, radius, tokens))
-            .when_some(layer, |face, layer| face.child(layer))
-            .child(content)
-            .into_any_element()
+        crate::theme::compositor::chrome_layer(
+            div()
+                .relative()
+                .w_full()
+                .min_h(px(tokens.controls.target))
+                .px(padding)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when_some(ink, |face, ink| face.text_color(ink))
+                .when(selected == Some(true) && ink.is_none(), |face| {
+                    face.text_color(to_rgba(tokens.accent_ink))
+                })
+                .child(face_layer(selected, enabled, style, radius, tokens))
+                .when_some(layer, |face, layer| face.child(layer))
+                .child(content),
+        )
+        .into_any_element()
     });
     if enabled {
         focus_ring(control, radius, tokens)

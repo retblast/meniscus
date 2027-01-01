@@ -552,6 +552,77 @@ pub fn base_layer(child: impl IntoElement) -> CompositorLayerElement {
     compositor_layer(CompositorLayer::Base, child)
 }
 
+/// Wraps chrome so it paints on the window's active effect layer at paint time.
+///
+/// This is the paint-time counterpart of [`overlay_layer`]: the layer is
+/// resolved when the subtree paints, so a split toggled after the element
+/// tree is built still routes correctly. With the overlay split enabled the
+/// subtree paints on the overlay surface, beneath the compositor's backdrop
+/// pass for its `Frost` regions; without it the same subtree paints on the
+/// base surface. Use it for pebble faces and frost panel chrome so labels,
+/// icons and rims stay sharp while the backdrop blurs what is beneath them.
+pub fn chrome_layer(child: impl IntoElement) -> ChromeLayerElement {
+    ChromeLayerElement {
+        child: child.into_any_element(),
+    }
+}
+
+/// Element wrapper created by [`chrome_layer`].
+pub struct ChromeLayerElement {
+    child: AnyElement,
+}
+
+impl Element for ChromeLayerElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // The child shares this element's LayoutId, so prepaint uses the
+        // child's layout bounds directly.
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let layer = effect_layer(window);
+        window.paint_compositor_layer(layer, |window| self.child.paint(window, cx));
+    }
+}
+
 /// The compositor-owned cursor light in compositor logical coordinates.
 ///
 /// Returns `None` when no compositor supplies a cursor light; static rim and
@@ -1026,6 +1097,114 @@ mod tests {
         let split = cx.add_window(|_, _| LayerView { overlay: true });
         let result = split.update(cx, |_, window, _| {
             assert_eq!(window.painted_quads().len(), 1);
+            assert_eq!(window.painted_overlay_quads().len(), 1);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_chrome_layer_uses_active_effect_layer(cx: &mut TestAppContext) {
+        struct ChromeLayerView {
+            split: bool,
+        }
+
+        impl Render for ChromeLayerView {
+            fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                set_overlay_split(window, self.split);
+                div()
+                    .relative()
+                    .size_full()
+                    .child(chrome_layer(div().absolute().size_full().bg(gpui::red())))
+            }
+        }
+
+        let unsplit = cx.add_window(|_, _| ChromeLayerView { split: false });
+        let result = unsplit.update(cx, |_, window, _| {
+            assert_eq!(window.painted_quads().len(), 1);
+            assert!(window.painted_overlay_quads().is_empty());
+        });
+        assert!(result.is_ok(), "window update should succeed");
+
+        let split_build = cx.add_window(|_, _| ChromeLayerView { split: true });
+        let result = split_build.update(cx, |_, window, _| {
+            assert!(window.painted_quads().is_empty());
+            assert_eq!(window.painted_overlay_quads().len(), 1);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+
+        // Enable the split from a parent's paint, after the chrome element was
+        // built: paint-time routing must still send it to the overlay.
+        struct EnableSplitOnPaint {
+            child: AnyElement,
+        }
+
+        impl Element for EnableSplitOnPaint {
+            type RequestLayoutState = ();
+            type PrepaintState = ();
+
+            fn id(&self) -> Option<ElementId> {
+                None
+            }
+
+            fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+                None
+            }
+
+            fn request_layout(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                window: &mut Window,
+                cx: &mut App,
+            ) -> (LayoutId, ()) {
+                (self.child.request_layout(window, cx), ())
+            }
+
+            fn prepaint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                _: Bounds<Pixels>,
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                self.child.prepaint(window, cx);
+            }
+
+            fn paint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                _: Bounds<Pixels>,
+                _: &mut (),
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                set_overlay_split(window, true);
+                self.child.paint(window, cx);
+            }
+        }
+
+        struct LateSplitView;
+
+        impl Render for LateSplitView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().relative().size_full().child(EnableSplitOnPaint {
+                    child: chrome_layer(div().absolute().size_full().bg(gpui::red()))
+                        .into_any_element(),
+                })
+            }
+        }
+
+        let split_late = cx.add_window(|_, _| LateSplitView);
+        let result = split_late.update(cx, |_, window, _| {
+            assert!(window.painted_quads().is_empty());
             assert_eq!(window.painted_overlay_quads().len(), 1);
         });
         assert!(result.is_ok(), "window update should succeed");

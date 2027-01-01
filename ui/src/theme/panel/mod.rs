@@ -219,8 +219,10 @@ pub fn frost_panel(
         })
         .child(content);
     // Clip child regions to the panel's visible bounds so scrolling content
-    // never emits blur or rim past the panel edge (#120).
-    super::compositor::clip_region(panel)
+    // never emits blur or rim past the panel edge (#120). Paint the clipped
+    // panel on the active effect layer so the backdrop pass sits under the
+    // chrome instead of over it (#121).
+    super::compositor::chrome_layer(super::compositor::clip_region(panel))
 }
 
 /// Interactive frost panel with shallow projective press physics on empty space.
@@ -307,8 +309,9 @@ pub fn pressable_frost_panel(
         })
         .child(content);
     // Clip child regions to the panel's visible bounds; shadows and the press
-    // projection wrap outside the clip (#120).
-    let panel = super::compositor::clip_region(panel);
+    // projection wrap outside the clip (#120). Paint the clipped panel on the
+    // active effect layer so the backdrop pass sits under the chrome (#121).
+    let panel = super::compositor::chrome_layer(super::compositor::clip_region(panel));
     let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
         panel,
@@ -381,8 +384,14 @@ pub fn emerging_card(
         })
         .child(div().size_full().opacity(content_opacity).child(content));
     // Clip child regions to the card's visible bounds; the drop shadows stay
-    // outside the clip so they still fall past the edge (#120).
-    outer_drop_shadows(super::compositor::clip_region(card), radius_f32, shadows)
+    // outside the clip so they still fall past the edge (#120). Paint the
+    // clipped card on the active effect layer so the backdrop pass sits under
+    // the chrome (#121).
+    outer_drop_shadows(
+        super::compositor::chrome_layer(super::compositor::clip_region(card)),
+        radius_f32,
+        shadows,
+    )
 }
 
 /// Paint a resolved panel inside any GPUI surface.
