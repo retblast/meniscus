@@ -100,6 +100,13 @@ panel::window_shell("app-window", content, &tokens)
   - For a bar or persistent strip inside an already-rounded window, use `materials::ambient_chrome(content, radius, &tokens)`.
   - Pass `overlay_split: true` to `compositor::configure_window(window, &tokens, true)` for windows that use translucent sea-glass chrome, rounded corners, or overlay pebbles so compositor blur/refraction follows the root and child `SurfaceTag` hints. Pass `false` only for strictly opaque windows (when blur is unavailable or `force_opaque` is set, `configure_window` disables the split automatically). Visual effects are always compositor-owned; `pressable_frost_panel` has no client-side `RefractionPaint` fallback. With `overlay_split: true`, the compositor runs per-region backdrop passes for tagged regions on tiled overlay subsurfaces — see `agents/compositor-contract.md` (fixed in `retblast/rcomp@e91b730` and `retblast/rcomp@e18c474`; `rterm` visual verification pending under #113).
   - Never wrap `panel::frost_panel` or `panel::window_shell` inside a square backing `div().bg(...)`; that squares off the outer corners and breaks the rounded opaque/reduced-transparency fallback.
+  - Clipping or scrolling containers: wrap their content in
+    `compositor::clip_region(child)` so child `Frost`/`Glass` regions carry
+    the container's visible bounds as `clip_rect`. Without it, child
+    compositor regions can emit blur or rim past the container edge while
+    scrolling. Layout, hit testing and input are unchanged. Meniscus panels
+    (`frost_panel`, `pressable_frost_panel`, `emerging_card`) apply this
+    internally.
   - Under `reduced_transparency`, `high_contrast`, `power_saver`, or `force_opaque`, `panel::window_shell` switches to a solid opaque fill while preserving rounded corners and overflow clipping.
 
 - `Radii` fields: `chip` (`8.`), `button` (`10.`), `field` (`11.`), `group`, `container`, `minimum`.

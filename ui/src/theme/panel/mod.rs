@@ -195,7 +195,7 @@ pub fn frost_panel(
     };
     let translucent = !tokens.uses_solid_fallbacks() && !tokens.preferences().high_contrast;
 
-    div()
+    let panel = div()
         .id(ElementId::from(id.into()))
         .relative()
         .when(!translucent, |panel| panel.bg(fill))
@@ -217,7 +217,10 @@ pub fn frost_panel(
                 scale(dark),
             ))
         })
-        .child(content)
+        .child(content);
+    // Clip child regions to the panel's visible bounds so scrolling content
+    // never emits blur or rim past the panel edge (#120).
+    super::compositor::clip_region(panel)
 }
 
 /// Interactive frost panel with shallow projective press physics on empty space.
@@ -303,6 +306,9 @@ pub fn pressable_frost_panel(
             ))
         })
         .child(content);
+    // Clip child regions to the panel's visible bounds; shadows and the press
+    // projection wrap outside the clip (#120).
+    let panel = super::compositor::clip_region(panel);
     let panel = outer_drop_shadows(panel, radius_f32, shadows);
     projected_content(
         panel,
@@ -374,7 +380,9 @@ pub fn emerging_card(
             ))
         })
         .child(div().size_full().opacity(content_opacity).child(content));
-    outer_drop_shadows(card, radius_f32, shadows)
+    // Clip child regions to the card's visible bounds; the drop shadows stay
+    // outside the clip so they still fall past the edge (#120).
+    outer_drop_shadows(super::compositor::clip_region(card), radius_f32, shadows)
 }
 
 /// Paint a resolved panel inside any GPUI surface.
@@ -537,6 +545,48 @@ const _: Option<Size<gpui::Pixels>> = None;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Context, Render, TestAppContext};
+
+    #[gpui::test]
+    fn test_frost_panel_clips_regions_to_panel_bounds(cx: &mut TestAppContext) {
+        struct PanelView;
+
+        impl Render for PanelView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let mut tokens = Tokens::default();
+                let mut prefs = tokens.preferences();
+                prefs.compositor_blur = crate::theme::BlurCapability::Supported;
+                tokens.set_preferences(prefs);
+                div().size_full().child(frost_panel(
+                    "frost-clip-test",
+                    1.0,
+                    div().w(px(120.)).h(px(80.)),
+                    &tokens,
+                ))
+            }
+        }
+
+        let window = cx.add_window(|_, _| PanelView);
+        let result = window.update(cx, |_, window, cx| {
+            assert!(window.simulate_next_frame(cx) >= 1);
+            let regions = window.compositor_regions();
+            assert!(!regions.is_empty(), "expected at least one panel region");
+            // Every region belongs to the panel, so its clip must equal the
+            // panel's own visible bounds. Without the clip wrapper these
+            // regions would carry no clip_rect at all (#120).
+            assert!(
+                regions.iter().all(|region| {
+                    region.clip_rect == Some([region.x, region.y, region.width, region.height])
+                }),
+                "every panel region should be clipped to its own visible bounds"
+            );
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
 
     #[test]
     fn test_emerge_progress_clamps_and_respects_reduced_motion() {

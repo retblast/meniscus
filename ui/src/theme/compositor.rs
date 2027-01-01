@@ -24,8 +24,9 @@ use std::collections::{HashMap, HashSet};
 use super::materials::SurfaceLight;
 use super::{Preferences, SurfaceRegion, SurfaceTag, Tokens};
 use gpui::{
-    AnyWindowHandle, App, Bounds, CompositorLayer, CompositorLayerElement, CompositorLayerSplit,
-    CompositorRegion, CompositorTag, IntoElement, MAX_COMPOSITOR_REGIONS, Pixels, Point, Size,
+    AnyElement, AnyWindowHandle, App, Bounds, CompositorLayer, CompositorLayerElement,
+    CompositorLayerSplit, CompositorRegion, CompositorTag, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, MAX_COMPOSITOR_REGIONS, Pixels, Point, Size,
     Subscription, Window, canvas, compositor_layer, prelude::*,
 };
 
@@ -118,19 +119,18 @@ fn record_compositor_region(window: &Window, region: Option<CompositorRegion>) {
 /// after the frame. Repeated identical regions are ignored; overlapping
 /// distinct regions stay in bottom-to-top paint order so the compositor can
 /// compound their blur and absorption.
+///
+/// When the region is recorded inside a [`clip_region`] scope (a clipping or
+/// scrolling panel), the region carries the intersected clip so the compositor
+/// never paints its backdrop or rim outside the panel.
 pub fn record_region(window: &Window, region: SurfaceRegion, preferences: Preferences) {
     let effective = region.tag.effective(preferences);
     let converted = if effective.wants_blur() {
-        region.clipped(surface_size(window)).map(|clipped| {
-            CompositorRegion::new(
-                clipped.x,
-                clipped.y,
-                clipped.width,
-                clipped.height,
-                clipped.radius,
-                compositor_tag(effective),
-            )
-        })
+        let surface = surface_size(window);
+        let clip_rect = combined_clip(region.clip_rect, current_clip());
+        region
+            .clipped(surface)
+            .map(|clipped| convert_clipped(clipped, compositor_tag(effective), clip_rect, surface))
     } else {
         None
     };
@@ -165,6 +165,144 @@ pub fn surface_hint(
     .absolute()
     .inset_0()
     .size_full()
+}
+
+thread_local! {
+    /// Clip rectangles pushed by [`clip_region`] scopes, innermost last.
+    static CLIP_STACK: RefCell<Vec<[f32; 4]>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Intersects two `[x, y, width, height]` rectangles, or returns `None` when
+/// they are disjoint.
+fn intersect_clip_rects(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let left = a[0].max(b[0]);
+    let top = a[1].max(b[1]);
+    let right = (a[0] + a[2]).min(b[0] + b[2]);
+    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+    let width = right - left;
+    let height = bottom - top;
+    if width <= 0. || height <= 0. {
+        None
+    } else {
+        Some([left, top, width, height])
+    }
+}
+
+/// Combines a region's own clip with the enclosing clip stack.
+fn combined_clip(region_clip: Option<[f32; 4]>, stack_clip: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    match (region_clip, stack_clip) {
+        (Some(region), Some(stack)) => intersect_clip_rects(region, stack),
+        (Some(region), None) => Some(region),
+        (None, Some(stack)) => Some(stack),
+        (None, None) => None,
+    }
+}
+
+/// The intersection of every clip on the stack, or `None` when unclipped.
+fn current_clip() -> Option<[f32; 4]> {
+    CLIP_STACK.with(|cell| {
+        let mut result: Option<[f32; 4]> = None;
+        for &clip in cell.borrow().iter() {
+            result = Some(match result {
+                None => clip,
+                Some(previous) => intersect_clip_rects(previous, clip)?,
+            });
+        }
+        result
+    })
+}
+
+/// A paint guard that pops the innermost clip when dropped.
+///
+/// Dropped at the end of [`ClipRegionElement::paint`], including while
+/// unwinding, so the clip stack stays balanced even if a child panics.
+struct ClipPopGuard;
+
+impl Drop for ClipPopGuard {
+    fn drop(&mut self) {
+        CLIP_STACK.with(|cell| {
+            cell.borrow_mut().pop();
+        });
+    }
+}
+
+/// Wraps a subtree so compositor regions recorded inside it are clipped to the
+/// wrapper's bounds.
+///
+/// Clipping and scrolling panels wrap their content with [`clip_region`] so
+/// child pebble and panel regions carry the panel's visible bounds instead of
+/// emitting blur or rim past the panel edge while scrolling. Consumers building
+/// their own scroll containers can wrap them too. Layout, hit testing and input
+/// are unchanged; only the recorded `clip_rect` differs.
+pub fn clip_region(child: impl IntoElement) -> ClipRegionElement {
+    ClipRegionElement {
+        child: child.into_any_element(),
+    }
+}
+
+/// Element wrapper created by [`clip_region`].
+pub struct ClipRegionElement {
+    child: AnyElement,
+}
+
+impl Element for ClipRegionElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // The child shares this element's LayoutId, so prepaint uses the
+        // child's layout bounds directly; descendants register their own focus
+        // during this recursive prepaint.
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        CLIP_STACK.with(|cell| {
+            cell.borrow_mut().push([
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ]);
+        });
+        let _pop = ClipPopGuard;
+        self.child.paint(window, cx);
+    }
 }
 
 /// Configure Meniscus compositor integration for a window.
@@ -501,6 +639,24 @@ mod tests {
                     window,
                     div().absolute().size_full().bg(gpui::blue()),
                 ))
+        }
+    }
+
+    /// A clipping panel at `(0, 0, 16, 16)` recording a surface region, used to
+    /// verify [`clip_region`] forwards the panel bounds as the region clip.
+    struct ClipPanelView;
+
+    impl Render for ClipPanelView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().relative().size_full().child(clip_region(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .child(surface_hint(4., SurfaceTag::Frost, supported())),
+            ))
         }
     }
 
@@ -871,6 +1027,121 @@ mod tests {
         let result = split.update(cx, |_, window, _| {
             assert_eq!(window.painted_quads().len(), 1);
             assert_eq!(window.painted_overlay_quads().len(), 1);
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[test]
+    fn test_theme_compositor_clip_stack_intersects_and_combines() -> Result<()> {
+        // Overlapping and disjoint rectangle intersection.
+        assert_eq!(
+            intersect_clip_rects([0., 0., 100., 100.], [10., 10., 20., 20.]),
+            Some([10., 10., 20., 20.])
+        );
+        assert_eq!(
+            intersect_clip_rects([0., 0., 10., 10.], [50., 50., 10., 10.]),
+            None
+        );
+        // Touching edges enclose zero area, so they are disjoint.
+        assert_eq!(
+            intersect_clip_rects([0., 0., 10., 10.], [10., 0., 10., 10.]),
+            None
+        );
+
+        // combined_clip passes through whichever side is present and intersects
+        // when both are.
+        assert_eq!(combined_clip(None, None), None);
+        assert_eq!(
+            combined_clip(Some([1., 2., 3., 4.]), None),
+            Some([1., 2., 3., 4.])
+        );
+        assert_eq!(
+            combined_clip(None, Some([1., 2., 3., 4.])),
+            Some([1., 2., 3., 4.])
+        );
+        assert_eq!(
+            combined_clip(Some([0., 0., 100., 100.]), Some([10., 10., 20., 20.]),),
+            Some([10., 10., 20., 20.])
+        );
+
+        // current_clip intersects the whole stack; an empty stack is unclipped.
+        CLIP_STACK.with(|cell| cell.borrow_mut().clear());
+        assert_eq!(current_clip(), None);
+        CLIP_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            stack.push([0., 0., 100., 100.]);
+            stack.push([10., 10., 30., 30.]);
+        });
+        assert_eq!(current_clip(), Some([10., 10., 30., 30.]));
+        CLIP_STACK.with(|cell| cell.borrow_mut().clear());
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_compositor_convert_clipped_intersects_region_and_clip() {
+        let clipped = SurfaceRegion::new(10., 10., 20., 20., 8., SurfaceTag::Frost);
+        let converted = convert_clipped(
+            clipped,
+            compositor_tag(SurfaceTag::Frost),
+            Some([10., 10., 10., 10.]),
+            [200., 200.],
+        );
+        // The region keeps its full bounds; the clip carries the intersection
+        // with the enclosing clip_region panel.
+        assert_eq!(converted.x, 10.);
+        assert_eq!(converted.y, 10.);
+        assert_eq!(converted.width, 20.);
+        assert_eq!(converted.height, 20.);
+        assert_eq!(converted.clip_rect, Some([10., 10., 10., 10.]));
+
+        // A clip disjoint from the region is dropped rather than forwarded.
+        let dropped = convert_clipped(
+            SurfaceRegion::new(10., 10., 20., 20., 8., SurfaceTag::Frost),
+            compositor_tag(SurfaceTag::Frost),
+            Some([100., 100., 10., 10.]),
+            [200., 200.],
+        );
+        assert_eq!(dropped.clip_rect, None);
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_record_region_applies_enclosing_clip(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(200.), px(200.)), |_, _| EmptyView);
+        let result = window.update(cx, |_, window, cx| {
+            // Simulate recording inside a clip_region panel of (0, 0, 20, 20).
+            CLIP_STACK.with(|cell| cell.borrow_mut().push([0., 0., 20., 20.]));
+            let bounds = Bounds::new(point(px(10.), px(10.)), size(px(20.), px(20.)));
+            record_bounds(window, bounds, 8., SurfaceTag::Frost, supported());
+            CLIP_STACK.with(|cell| cell.borrow_mut().pop());
+            assert!(window.simulate_next_frame(cx) >= 1);
+            let regions = window.compositor_regions();
+            assert_eq!(regions.len(), 1, "expected exactly one recorded region");
+            // GPUI normalizes region lists by intersecting each region's geometry
+            // with its clip_rect, so the forwarded region is the visible
+            // intersection. The region keeps no part past the clip edge.
+            assert_eq!(regions[0].x, 10.);
+            assert_eq!(regions[0].y, 10.);
+            assert_eq!(regions[0].width, 10.);
+            assert_eq!(regions[0].height, 10.);
+            assert_eq!(regions[0].clip_rect, Some([10., 10., 10., 10.]));
+        });
+        assert!(result.is_ok(), "window update should succeed");
+    }
+
+    #[gpui::test]
+    fn test_theme_compositor_clip_region_clips_child_regions(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| ClipPanelView);
+        let result = window.update(cx, |_, window, cx| {
+            assert!(window.simulate_next_frame(cx) >= 1);
+            let regions = window.compositor_regions();
+            assert_eq!(regions.len(), 1, "expected exactly one recorded region");
+            // Without the fix the region carries no clip. With clip_region the
+            // panel's visible bounds (0, 0, 16, 16) are forwarded as the clip.
+            assert_eq!(regions[0].x, 0.);
+            assert_eq!(regions[0].y, 0.);
+            assert_eq!(regions[0].width, 16.);
+            assert_eq!(regions[0].height, 16.);
+            assert_eq!(regions[0].clip_rect, Some([0., 0., 16., 16.]));
         });
         assert!(result.is_ok(), "window update should succeed");
     }
