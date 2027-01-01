@@ -347,6 +347,85 @@ pub struct TextInks {
     pub frost_2: Color,
 }
 
+/// A compositor hint about what is behind one chrome element.
+///
+/// Meniscus owns the ink choice; the hint supplies the evidence. A
+/// [`InkHint::Backdrop`] is the effective range behind the element after blur
+/// and stacked layers, and Meniscus picks the candidate ink that reads on it.
+/// [`InkHint::SafeInk`] is the compositor's commitment that a particular ink
+/// meets a contrast ratio; Meniscus accepts it only when the guarantee meets
+/// the required ratio.
+#[derive(Clone, Copy, Debug)]
+pub enum InkHint {
+    /// The effective darkest and lightest colors behind the element.
+    Backdrop(Backdrop),
+
+    /// The compositor guarantees `ink` meets `min_ratio` on the element.
+    SafeInk {
+        /// The guaranteed ink.
+        ink: Color,
+
+        /// The guaranteed contrast ratio, e.g. `MIN_TEXT_CONTRAST`.
+        min_ratio: f32,
+    },
+}
+
+/// Why an element could not be given an ink from a hint.
+///
+/// This is not an opaque-material fallback. The caller should request a finer
+/// hint or a minimal local adjustment, or use a material that is already
+/// opaque by design.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InkInsufficient {
+    /// The contrast ratio that was required.
+    pub min_ratio: f32,
+
+    /// Why no ink was chosen.
+    pub reason: InkInsufficientReason,
+}
+
+/// The reason an element could not be given an ink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InkInsufficientReason {
+    /// No candidate met the required ratio on the hinted backdrop.
+    NoCandidate,
+
+    /// The material is opaque, so a chrome hint does not apply.
+    NotTranslucent,
+
+    /// The compositor's safe-ink guarantee is below the required ratio.
+    GuaranteeTooLow,
+}
+
+impl InkInsufficient {
+    fn new(min_ratio: f32, reason: InkInsufficientReason) -> Self {
+        Self { min_ratio, reason }
+    }
+}
+
+impl core::fmt::Display for InkInsufficient {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.reason {
+            InkInsufficientReason::NoCandidate => write!(
+                f,
+                "no chrome ink reaches {} on the hinted backdrop; request a finer hint",
+                self.min_ratio
+            ),
+            InkInsufficientReason::NotTranslucent => write!(
+                f,
+                "this material is opaque; a per-element chrome hint does not apply"
+            ),
+            InkInsufficientReason::GuaranteeTooLow => write!(
+                f,
+                "the compositor ink guarantee is below {}: request a finer hint",
+                self.min_ratio
+            ),
+        }
+    }
+}
+
+impl std::error::Error for InkInsufficient {}
+
 /// The complete resolved token set.
 ///
 /// The fields are the values views draw with. They are derived from the
@@ -533,6 +612,101 @@ impl Tokens {
             self.preferences,
             self.wallpaper_accent,
             backdrop,
+        )
+    }
+
+    /// Choose the ink for one chrome element from its fill and a compositor
+    /// hint.
+    ///
+    /// Meniscus owns the choice. Candidates are tried in the order given, so
+    /// the caller puts its designed ink first and the inverse second; the
+    /// first candidate that meets `min_ratio` in every state and over both
+    /// ends of the hint wins. With a safe-ink hint it accepts the compositor's
+    /// ink only when the guarantee meets `min_ratio`. It never falls back to
+    /// an opaque material; when no candidate qualifies it returns
+    /// [`InkInsufficient`] so the caller can request a finer hint or a minimal
+    /// local adjustment.
+    pub fn resolve_ink_for_fill(
+        fill: Color,
+        states: &[ControlState],
+        accent: Color,
+        candidates: &[Color],
+        hint: &InkHint,
+        min_ratio: f32,
+    ) -> Result<Color, InkInsufficient> {
+        if candidates.is_empty() {
+            return Err(InkInsufficient::new(
+                min_ratio,
+                InkInsufficientReason::NoCandidate,
+            ));
+        }
+        let backdrop = match hint {
+            InkHint::Backdrop(backdrop) => *backdrop,
+            InkHint::SafeInk {
+                ink,
+                min_ratio: guarantee,
+            } => {
+                if *guarantee < min_ratio {
+                    return Err(InkInsufficient::new(
+                        min_ratio,
+                        InkInsufficientReason::GuaranteeTooLow,
+                    ));
+                }
+                return Ok(*ink);
+            }
+        };
+
+        for &ink in candidates {
+            let mut worst = f64::INFINITY;
+            for state in states {
+                let filled = state.fill(fill, accent);
+                for behind in [backdrop.darkest, backdrop.lightest] {
+                    let shown = filled.over(behind);
+                    worst = worst.min(ink.contrast_ratio(shown));
+                }
+            }
+            if worst >= min_ratio as f64 {
+                return Ok(ink);
+            }
+        }
+        Err(InkInsufficient::new(
+            min_ratio,
+            InkInsufficientReason::NoCandidate,
+        ))
+    }
+
+    /// Resolve the ink for one chrome element from a compositor hint.
+    ///
+    /// This is the per-element path for glass and frost. It never returns an
+    /// opaque material; if no candidate meets the required contrast on the
+    /// hint, it returns [`InkInsufficient`] so the caller can request a finer
+    /// hint or a minimal local adjustment. Paper and droplet are opaque and do
+    /// not take a chrome hint. Resolve the token set for the surface's backdrop
+    /// (for example with [`Tokens::over`]) so the fill opacity matches the
+    /// hint; this function only chooses the ink.
+    pub fn resolve_element_ink(
+        &self,
+        material: MaterialType,
+        hint: &InkHint,
+    ) -> Result<Color, InkInsufficient> {
+        let fill = match material {
+            MaterialType::Ambient => self.ambient.background,
+            MaterialType::Utility => self.utility.background,
+            MaterialType::Frost => self.frost.background,
+            MaterialType::Paper | MaterialType::Droplet => {
+                return Err(InkInsufficient::new(
+                    MIN_TEXT_CONTRAST as f32,
+                    InkInsufficientReason::NotTranslucent,
+                ));
+            }
+        };
+        Self::resolve_ink_for_fill(
+            fill,
+            &ControlState::ENABLED,
+            self.accent,
+            &[self.colors.ink, self.colors.ink_inverse],
+            hint,
+            MIN_TEXT_CONTRAST as f32,
         )
     }
 
@@ -1214,6 +1388,158 @@ mod tests {
             false,
         );
         assert_eq!(chosen, ink);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_picks_dark_ink_over_a_light_backdrop() -> Result<()> {
+        let fill = Color::from_rgba(0.95, 0.95, 0.95, 0.75);
+        let ink = Tokens::resolve_ink_for_fill(
+            fill,
+            &ControlState::ENABLED,
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            &[Color::black(), Color::white()],
+            &InkHint::Backdrop(Backdrop::solid(Color::white())),
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert_eq!(ink, Color::black());
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_picks_light_ink_over_a_dark_backdrop() -> Result<()> {
+        let fill = Color::from_rgba(0.05, 0.05, 0.05, 0.9);
+        let ink = Tokens::resolve_ink_for_fill(
+            fill,
+            &ControlState::ENABLED,
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            &[Color::black(), Color::white()],
+            &InkHint::Backdrop(Backdrop::solid(Color::black())),
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert_eq!(ink, Color::white());
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_uses_the_worst_backdrop_end() -> Result<()> {
+        // A 50% grey fill over black reads with white ink (about 10:1) but
+        // over white it is light grey, where white ink fails; the reverse is
+        // true for black ink. Each ink passes one end and fails the other,
+        // so the pair must be rejected rather than returning either one.
+        let fill = Color::from_rgba(0.5, 0.5, 0.5, 0.5);
+        let err = Tokens::resolve_ink_for_fill(
+            fill,
+            &ControlState::ENABLED,
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            &[Color::black(), Color::white()],
+            &InkHint::Backdrop(Backdrop::new(Color::black(), Color::white())),
+            MIN_TEXT_CONTRAST as f32,
+        )
+        .unwrap_err();
+        assert_eq!(err.reason, InkInsufficientReason::NoCandidate);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_accepts_a_safe_ink_when_the_guarantee_holds() -> Result<()> {
+        let ink = Tokens::resolve_ink_for_fill(
+            Color::black(),
+            &ControlState::ENABLED,
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            &[Color::black(), Color::white()],
+            &InkHint::SafeInk {
+                ink: Color::white(),
+                min_ratio: MIN_TEXT_CONTRAST as f32,
+            },
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert_eq!(ink, Color::white());
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_ink_for_fill_rejects_a_safe_ink_below_the_required_ratio() -> Result<()> {
+        let err = Tokens::resolve_ink_for_fill(
+            Color::black(),
+            &ControlState::ENABLED,
+            Color::from_rgb(0x35, 0x84, 0xE4),
+            &[Color::black(), Color::white()],
+            &InkHint::SafeInk {
+                ink: Color::white(),
+                min_ratio: (MIN_TEXT_CONTRAST - 1.0) as f32,
+            },
+            MIN_TEXT_CONTRAST as f32,
+        )
+        .unwrap_err();
+        assert_eq!(err.reason, InkInsufficientReason::GuaranteeTooLow);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_rejects_opaque_materials() -> Result<()> {
+        let tokens = test_tokens();
+        for material in [MaterialType::Paper, MaterialType::Droplet] {
+            let err = tokens
+                .resolve_element_ink(
+                    material,
+                    &InkHint::Backdrop(Backdrop::solid(Color::white())),
+                )
+                .unwrap_err();
+            assert_eq!(err.reason, InkInsufficientReason::NotTranslucent);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_meets_minimum_over_the_hint() -> Result<()> {
+        let tokens = test_tokens();
+        let hint = InkHint::Backdrop(Backdrop::new(
+            Color::from_rgb(245, 245, 245),
+            Color::from_rgb(252, 252, 252),
+        ));
+        let (darkest, lightest) = match &hint {
+            InkHint::Backdrop(backdrop) => (backdrop.darkest, backdrop.lightest),
+            InkHint::SafeInk { .. } => unreachable!(),
+        };
+        let materials = [
+            (MaterialType::Ambient, tokens.ambient.background),
+            (MaterialType::Utility, tokens.utility.background),
+            (MaterialType::Frost, tokens.frost.background),
+        ];
+        for (material, fill) in materials {
+            let ink = tokens
+                .resolve_element_ink(material, &hint)
+                .unwrap_or_else(|err| panic!("{material:?} ink failed: {err}"));
+            let mut worst = f64::INFINITY;
+            for state in ControlState::ENABLED {
+                for behind in [darkest, lightest] {
+                    worst =
+                        worst.min(ink.contrast_ratio(state.fill(fill, tokens.accent).over(behind)));
+                }
+            }
+            assert!(
+                worst >= MIN_TEXT_CONTRAST,
+                "{material:?} ink {ink:?} failed with {worst}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_rejects_a_hint_that_cannot_hold_an_ink() -> Result<()> {
+        let tokens = test_tokens();
+        let hint = InkHint::Backdrop(Backdrop::new(
+            Color::from_rgb(20, 20, 24),
+            Color::from_rgb(240, 240, 240),
+        ));
+        // A wide range can leave no single ink that reads on every end and
+        // state. That must be an explicit error, not an opaque or guessed
+        // material; the caller requests a finer hint.
+        let err = tokens
+            .resolve_element_ink(MaterialType::Frost, &hint)
+            .unwrap_err();
+        assert_eq!(err.reason, InkInsufficientReason::NoCandidate);
         Ok(())
     }
 

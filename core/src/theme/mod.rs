@@ -25,4 +25,7 @@ pub use preferences::Preferences;
 pub use surface_tag::{
     BackdropRetention, BlurCapability, SurfaceOptics, SurfaceRegion, SurfaceTag,
 };
-pub use tokens::{ControlState, MaterialType, RiverSlate, SeaGlassMaterial, Tokens};
+pub use tokens::{
+    ControlState, InkHint, InkInsufficient, InkInsufficientReason, MaterialType, RiverSlate,
+    SeaGlassMaterial, Tokens,
+};
