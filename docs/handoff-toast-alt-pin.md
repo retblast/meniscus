@@ -2,10 +2,11 @@
 
 ## Status
 
-Deferred in this branch to avoid merge conflicts with active dirty edits to
-`ui/src/toast.rs` in the `list_open_issues` worktree (issues `#127` / `#128`).
+Ready to implement on top of `origin/main` (`e9fb52d`, `v0.5.0`). The earlier
+`list_open_issues` toast refactor (`#127` / `#128`) has now merged into `main`,
+so `ui/src/toast.rs` no longer has active branch conflicts.
 
-## Scope when `list_open_issues` lands
+## Scope
 
 Implement Alt-hover pin/unpin on the toast dismiss button in `ui/src/toast.rs`:
 

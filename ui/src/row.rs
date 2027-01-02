@@ -126,6 +126,7 @@ fn choice_lens_geometry(pos: f32) -> (f32, f32, f32) {
 fn sea_glass_lens_layer(
     id: SharedString,
     selected: bool,
+    enabled: bool,
     tokens: &Tokens,
 ) -> impl IntoElement + use<> {
     let target = if selected { 1. } else { 0. };
@@ -136,12 +137,20 @@ fn sea_glass_lens_layer(
         tokens.motion.durations.small
     };
     let ease = tokens.motion.ease_out;
-    let accent = materials::to_rgba(tokens.accent);
-    let accent_mark = materials::to_rgba(if high_contrast {
-        tokens.accent_ink
+    let accent = if enabled {
+        materials::to_rgba(tokens.accent)
     } else {
-        tokens.accent_mark
-    });
+        materials::to_rgba(tokens.colors.ink_3)
+    };
+    let accent_mark = if enabled {
+        materials::to_rgba(if high_contrast {
+            tokens.accent_ink
+        } else {
+            tokens.accent_mark
+        })
+    } else {
+        materials::to_rgba(tokens.colors.ink_3)
+    };
     let resting_bead = materials::to_rgba(
         tokens
             .colors
@@ -209,7 +218,7 @@ fn sea_glass_lens_layer(
                 ));
 
                 // Top inner glass chamfer highlight for sea-glass depth.
-                if !high_contrast {
+                if !high_contrast && enabled {
                     let bevel_bounds = Bounds::new(
                         point(
                             bounds.origin.x + px(total_w * wash_left + 4.),
@@ -697,8 +706,8 @@ impl Row {
                 .when_some(secondary, |row, text| row.child(text));
         }
         let is_lens_choice = self.choice_style == ChoiceStyle::SeaGlassLens;
-        let choice_tint =
-            is_lens_choice.then(|| sea_glass_lens_layer(self.id.clone(), selected, tokens));
+        let choice_tint = is_lens_choice
+            .then(|| sea_glass_lens_layer(self.id.clone(), selected, enabled, tokens));
         let face_selected = if is_lens_choice {
             None
         } else {
@@ -717,8 +726,9 @@ impl Row {
         let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
             div()
                 .relative()
-                .overflow_hidden()
-                .rounded(px(radius))
+                .when(is_lens_choice, |row| {
+                    row.overflow_hidden().rounded(px(radius))
+                })
                 .when(full_width, |row| row.w_full())
                 .min_h(px(tokens.controls.target))
                 .px_2()

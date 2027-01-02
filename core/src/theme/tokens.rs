@@ -900,6 +900,7 @@ impl Tokens {
     ) -> Color {
         if matches!(policy, TintPolicy::Untintable { .. })
             || self.preferences.high_contrast
+            || !share.is_finite()
             || share <= 0.0
         {
             return base;
@@ -1330,9 +1331,10 @@ fn max_readable_mix(
     inks: &[Color],
     states: &[ControlState],
 ) -> f32 {
-    if target <= 0.0 {
+    if !target.is_finite() || target <= 0.0 {
         return 0.0;
     }
+    let target = target.clamp(0.0, 1.0);
     if is_readable_mix(base, accent, target, inks, states) {
         return target;
     }
@@ -2752,6 +2754,10 @@ mod tests {
         assert_eq!(tokens.tint_surface(base, 0.08, untintable, &inks), base);
         assert_eq!(
             tokens.tint_surface(base, 0.0, TintPolicy::Inherit, &inks),
+            base
+        );
+        assert_eq!(
+            tokens.tint_surface(base, f32::NAN, TintPolicy::Inherit, &inks),
             base
         );
 

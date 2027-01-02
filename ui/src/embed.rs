@@ -347,6 +347,9 @@ impl EmbedSlotOptions {
 /// flex shrinking via `min_w_0` and `min_h_0`, applies `Role::Region` when an
 /// accessible label is supplied, and optionally clips nested compositor
 /// regions with [`compositor::clip_region`].
+///
+/// `_tokens` is kept on the signature so slot framing can adopt shared token
+/// styling without a breaking API change.
 pub fn embed_slot(
     id: impl Into<SharedString>,
     content: impl IntoElement,
