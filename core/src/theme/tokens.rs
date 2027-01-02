@@ -257,6 +257,16 @@ pub enum MaterialType {
     Frost,
 }
 
+/// Controls whether a surface inherits the active accent tint.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TintPolicy {
+    /// Apply the role's accent tint share, clamped for text contrast.
+    #[default]
+    Inherit,
+    /// Preserve the exact base color (for media, swatches, semantic alerts, or terminal content).
+    Untintable,
+}
+
 /// Interaction state of a control.
 ///
 /// Each state has its own signal (section 5.1: colour is never the only
@@ -861,6 +871,32 @@ impl Tokens {
         *self = Self::resolve(self.meniscus, self.preferences, accent, self.backdrop);
     }
 
+    /// Apply the active accent tint to `base` according to `policy`, clamped so
+    /// every ink in `inks` meets [`MIN_TEXT_CONTRAST`].
+    pub fn tint_surface(
+        &self,
+        base: Color,
+        share: f32,
+        policy: TintPolicy,
+        inks: &[Color],
+    ) -> Color {
+        if policy == TintPolicy::Untintable || self.preferences.high_contrast || share <= 0.0 {
+            return base;
+        }
+        let mix = max_readable_mix(
+            base,
+            self.accent,
+            share.clamp(0.0, 1.0),
+            inks,
+            &[ControlState::Resting],
+        );
+        if mix > 0.0 {
+            base.mix(self.accent, mix)
+        } else {
+            base
+        }
+    }
+
     pub fn material(&self, kind: MaterialType) -> MaterialToken {
         match kind {
             MaterialType::Ambient => self.ambient,
@@ -960,12 +996,27 @@ impl Tokens {
             mut hug,
             mut dark_frost_material,
         ] = translucents(&meniscus, preferences);
-        if !solid {
+        if !preferences.high_contrast {
             let mix = f32::from(glass.accent_mix.percent()) / 100.;
-            ambient.tint_with(accent, mix, &[colors.ink]);
-            utility.tint_with(accent, mix, &[colors.ink]);
-            frost_material.tint_with(accent, mix, &[colors.ink, colors.danger]);
-            dark_frost_material.tint_with(accent, (mix * 1.20).min(0.35), &[colors.ink_inverse]);
+            let active_mix = if solid { mix * 0.6 } else { mix };
+            ambient.tint_with(accent, active_mix, &[colors.ink]);
+            utility.tint_with(accent, active_mix, &[colors.ink]);
+            frost_material.tint_with(accent, active_mix, &[colors.ink, colors.danger]);
+            dark_frost_material.tint_with(
+                accent,
+                (active_mix * 1.20).min(0.35),
+                &[colors.ink_inverse],
+            );
+            if solid {
+                ambient.tint_fallback(accent, active_mix, &[colors.ink]);
+                utility.tint_fallback(accent, active_mix, &[colors.ink]);
+                frost_material.tint_fallback(accent, active_mix, &[colors.ink, colors.danger]);
+                dark_frost_material.tint_fallback(
+                    accent,
+                    (active_mix * 1.20).min(0.35),
+                    &[colors.ink_inverse],
+                );
+            }
         }
         let (ambient_fill, glass_opacity) = ambient.resolve(solid, backdrop, accent);
         let (utility_fill, utility_opacity) = utility.resolve(solid, backdrop, accent);
@@ -1053,8 +1104,9 @@ impl Tokens {
         // A selection hug is drawn on frost, so the frost over the backdrop
         // is what shows through it. Its tint rises until the accent ink in
         // use reads, and it turns solid with the frost under it.
-        if selected.is_some() && !solid {
-            hug.tint_with(accent, 0.06, &[accent_ink]);
+        if selected.is_some() && !preferences.high_contrast {
+            let hug_mix = if solid { 0.04 } else { 0.06 };
+            hug.tint_with(accent, hug_mix, &[accent_ink]);
         }
         hug.inks = Inks::from_single(accent_ink);
         let on_frost = Backdrop {
@@ -1235,17 +1287,66 @@ pub fn translucents(meniscus: &Meniscus, preferences: Preferences) -> [Transluce
     ]
 }
 
+fn is_readable_mix(
+    base: Color,
+    accent: Color,
+    mix: f32,
+    inks: &[Color],
+    states: &[ControlState],
+) -> bool {
+    let tint = base.mix(accent, mix);
+    states.iter().all(|state| {
+        let fill = state.fill(tint, accent);
+        inks.iter()
+            .all(|ink| ink.contrast_ratio(fill) >= MIN_TEXT_CONTRAST)
+    })
+}
+
+fn max_readable_mix(
+    base: Color,
+    accent: Color,
+    target: f32,
+    inks: &[Color],
+    states: &[ControlState],
+) -> f32 {
+    if target <= 0.0 {
+        return 0.0;
+    }
+    if is_readable_mix(base, accent, target, inks, states) {
+        return target;
+    }
+    if !is_readable_mix(base, accent, 0.0, inks, states) {
+        return 0.0;
+    }
+    let mut low = 0.0_f32;
+    let mut high = target;
+    for _ in 0..8 {
+        let mid = (low + high) * 0.5;
+        if is_readable_mix(base, accent, mid, inks, states) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
 impl Translucent {
-    // Keep the validated base if a custom accent would make even opaque
-    // material unreadable. Resolve the actual opacity against the backdrop next.
+    // Step down to the strongest readable tint when the requested mix would
+    // drop text contrast below MIN_TEXT_CONTRAST.
     fn tint_with(&mut self, accent: Color, amount: f32, inks: &[Color]) {
-        let tint = self.tint.mix(accent, amount);
-        if self.states.iter().all(|state| {
-            let fill = state.fill(tint, accent);
-            inks.iter()
-                .all(|ink| ink.contrast_ratio(fill) >= MIN_TEXT_CONTRAST)
-        }) {
-            self.tint = tint;
+        let mix = max_readable_mix(self.tint, accent, amount, inks, self.states);
+        if mix > 0.0 {
+            self.tint = self.tint.mix(accent, mix);
+        }
+    }
+
+    // Apply the same contrast-clamped accent mix to the opaque fallback face
+    // used in non-high-contrast solid mode.
+    fn tint_fallback(&mut self, accent: Color, amount: f32, inks: &[Color]) {
+        let mix = max_readable_mix(self.fallback, accent, amount, inks, self.states);
+        if mix > 0.0 {
+            self.fallback = self.fallback.mix(accent, mix);
         }
     }
 
@@ -2021,8 +2122,17 @@ mod tests {
                 .contrast_ratio(fill.over(Color::white()))
                 >= MIN_TEXT_CONTRAST
         );
-        // Without transparency the tint itself is the fill.
-        assert_eq!(solid.dark_frost.background, meniscus.dark_frost.tint);
+        // Without transparency (non-high-contrast), the tint carries a subtle
+        // accent mix while staying fully opaque and readable.
+        assert_eq!(solid.dark_frost.background.alpha, 255);
+        assert_ne!(solid.dark_frost.background, meniscus.dark_frost.tint);
+        assert!(
+            solid
+                .dark_frost
+                .text
+                .contrast_ratio(solid.dark_frost.background)
+                >= MIN_TEXT_CONTRAST
+        );
 
         Ok(())
     }
@@ -2258,11 +2368,15 @@ mod tests {
         });
 
         // -- Check
-        // The darkest ink reads on both solid fallbacks, so each is drawn
-        // plain. Solid glass reads #6E7274 at only 4.18:1, so secondary text
-        // on it takes the primary glass ink.
-        assert_eq!(tokens.frost.background, tokens.fallbacks.frost);
-        assert_eq!(tokens.ambient.background, tokens.fallbacks.glass);
+        // Non-high-contrast solid fallbacks stay opaque and keep a subtle
+        // accent tint while maintaining text contrast. Solid glass reads
+        // #6E7274 at only 4.18:1, so secondary text on it takes the primary
+        // glass ink.
+        assert_eq!(tokens.frost.background.alpha, 255);
+        assert_eq!(tokens.ambient.background.alpha, 255);
+        assert_ne!(tokens.frost.background, tokens.fallbacks.frost);
+        assert_ne!(tokens.ambient.background, tokens.fallbacks.glass);
+        assert!(tokens.colors.ink.contrast_ratio(tokens.frost.background) >= MIN_TEXT_CONTRAST);
         assert_eq!(tokens.text.glass, tokens.colors.ink_glass);
         assert_eq!(tokens.text.glass_2, tokens.colors.ink_glass);
         assert!(
@@ -2571,6 +2685,115 @@ mod tests {
         assert!(fill(ControlState::Focused).blue > fill(ControlState::Focused).red);
         assert!(shown(ControlState::Disabled) > shown(ControlState::Hovered));
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_tokens_tint_with_binary_search_keeps_partial_tint() -> Result<()> {
+        let base = Color::from_rgb(0xF5, 0xF5, 0xF5);
+        let accent = Color::from_rgb(0x10, 0x10, 0x10);
+        let ink = Color::from_rgb(0x20, 0x20, 0x20);
+        let mut material = Translucent {
+            key: "test.partial_tint",
+            tint: base,
+            fallback: base,
+            floor: Opacity::from_percent(100),
+            inks: Inks::from_single(ink),
+            states: &[ControlState::Resting],
+        };
+
+        material.tint_with(accent, 0.80, &[ink]);
+
+        assert_ne!(
+            material.tint, base,
+            "binary search should keep a partial readable tint"
+        );
+        assert_ne!(
+            material.tint,
+            base.mix(accent, 0.80),
+            "full 0.80 mix should be clamped for dark-on-dark contrast"
+        );
+        assert!(ink.contrast_ratio(material.tint) >= MIN_TEXT_CONTRAST);
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_tokens_tint_surface_policy_and_high_contrast() -> Result<()> {
+        let base = Color::from_rgb(0xEE, 0xF2, 0xF5);
+        let tokens = test_tokens();
+        let inks = [tokens.colors.ink];
+
+        let tinted = tokens.tint_surface(base, 0.08, TintPolicy::Inherit, &inks);
+        assert_ne!(tinted, base);
+        assert_eq!(
+            tokens.tint_surface(base, 0.08, TintPolicy::Untintable, &inks),
+            base
+        );
+        assert_eq!(
+            tokens.tint_surface(base, 0.0, TintPolicy::Inherit, &inks),
+            base
+        );
+
+        let hc_prefs = Preferences {
+            high_contrast: true,
+            ..supported()
+        };
+        let hc_tokens = Tokens::new(Meniscus::default(), hc_prefs);
+        assert_eq!(
+            hc_tokens.tint_surface(base, 0.08, TintPolicy::Inherit, &inks),
+            base
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_theme_tokens_solid_mode_tints_non_high_contrast_only() -> Result<()> {
+        let meniscus = Meniscus::default();
+        let red = Color::from_rgb(0xE0, 0x20, 0x20);
+        let blue = Color::from_rgb(0x20, 0x40, 0xE0);
+
+        let solid_prefs = Preferences {
+            compositor_blur: BlurCapability::Unsupported,
+            ..Preferences::default()
+        };
+        let mut solid_red = Tokens::new(meniscus, solid_prefs);
+        solid_red.set_wallpaper_accent(Some(red));
+        let mut solid_blue = Tokens::new(meniscus, solid_prefs);
+        solid_blue.set_wallpaper_accent(Some(blue));
+        assert_ne!(
+            solid_red.ambient.background, solid_blue.ambient.background,
+            "solid non-high-contrast ambient should tint with accent"
+        );
+        assert_ne!(
+            solid_red.frost.background, solid_blue.frost.background,
+            "solid non-high-contrast frost should tint with accent"
+        );
+        assert_ne!(
+            solid_red.dark_frost.background, solid_blue.dark_frost.background,
+            "solid non-high-contrast dark_frost should tint with accent"
+        );
+
+        let hc_prefs = Preferences {
+            high_contrast: true,
+            compositor_blur: BlurCapability::Unsupported,
+            ..Preferences::default()
+        };
+        let mut hc_red = Tokens::new(meniscus, hc_prefs);
+        hc_red.set_wallpaper_accent(Some(red));
+        let mut hc_blue = Tokens::new(meniscus, hc_prefs);
+        hc_blue.set_wallpaper_accent(Some(blue));
+        assert_eq!(
+            hc_red.ambient.background, hc_blue.ambient.background,
+            "high-contrast ambient should skip accent tinting"
+        );
+        assert_eq!(
+            hc_red.frost.background, hc_blue.frost.background,
+            "high-contrast frost should skip accent tinting"
+        );
+        assert_eq!(
+            hc_red.dark_frost.background, hc_blue.dark_frost.background,
+            "high-contrast dark_frost should skip accent tinting"
+        );
         Ok(())
     }
 }

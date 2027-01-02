@@ -2530,10 +2530,13 @@ mod tests {
         let (frost, _, _) = resolve_style(ControlState::Resting, MaterialType::Frost, &tokens);
 
         // -- Check
-        // Glass is lifted by its tint for #6E7274; the others read as they are.
+        // Solid non-high-contrast fills resolve from the subtly accent-tinted
+        // tokens and stay fully opaque and readable.
         assert_eq!(to_color(ambient), tokens.ambient.background);
-        assert_eq!(to_color(utility), tokens.fallbacks.utility);
-        assert_eq!(to_color(frost), tokens.fallbacks.frost);
+        assert_eq!(to_color(utility), tokens.utility.background);
+        assert_eq!(to_color(frost), tokens.frost.background);
+        assert_ne!(to_color(utility), tokens.fallbacks.utility);
+        assert_ne!(to_color(frost), tokens.fallbacks.frost);
         for fill in [ambient, utility, frost] {
             assert_eq!(fill.a, 1.0);
         }

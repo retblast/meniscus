@@ -574,7 +574,12 @@ pub fn field(id: ElementId, focused: bool, tokens: &Tokens) -> Stateful<Div> {
             field.bg(to_rgba(if high_contrast {
                 tokens.paper.background
             } else {
-                paper.field_fill
+                tokens.tint_surface(
+                    paper.field_fill,
+                    0.05,
+                    crate::core::theme::TintPolicy::Inherit,
+                    &[tokens.paper.text],
+                )
             }))
         })
         .when(!solid_fallback, |field| field.child(field_surface))

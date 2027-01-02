@@ -27,5 +27,5 @@ pub use surface_tag::{
 };
 pub use tokens::{
     ControlState, InkHint, InkInsufficient, InkInsufficientReason, MaterialType, RiverSlate,
-    SeaGlassMaterial, Tokens,
+    SeaGlassMaterial, TintPolicy, Tokens,
 };
