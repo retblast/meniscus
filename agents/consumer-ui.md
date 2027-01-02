@@ -398,22 +398,25 @@ let data = ToastData {
 };
 toast_card(
     &data,
+    coverage, // Option<f32> in 0.0..=1.0 (e.g. presenter.countdown_coverage(now))
     &tokens,
     cx,
     |_, _| {}, // on_open: Fn(&mut Window, &mut App)
     |_, _, _| {}, // on_action: Fn(&str, &mut Window, &mut App)
     move |_, cx| { /* on_dismiss: Fn(&mut Window, &mut App) */ },
+    move |hovered, _, cx| { /* on_hover: Fn(bool, &mut Window, &mut App) */ },
 )
 ```
 
-Note that `toast_card` callbacks take `(&mut Window, &mut App)`, not `cx.listener` directly; capture `cx.weak_entity()` inside the closure. For animated slide/fade lifecycles, use `toast::ToastRenderer`.
+Note that `toast_card` callbacks take `(&mut Window, &mut App)`, not `cx.listener` directly; capture `cx.weak_entity()` inside the closure. For animated slide/fade lifecycles, use `toast::ToastRenderer::render` (same `on_hover` callback, reading `ToastFrame::coverage`).
 
 For countdown accent washes and pointer hover-hold:
 
 - `ToastPresenter::set_hovered(hovered, now)` freezes timed deadlines without bumping `revision`. On pointer leave, it enforces at least `TOAST_RESUME_GRACE` (1500 ms, capped to the toast duration) while preserving longer remaining times. Persistent toasts (`duration: None`) are unaffected.
 - `ToastPresenter::remaining(now)` and `ToastPresenter::countdown_coverage(now)` expose the remaining duration and `0.0..=1.0` coverage.
-- `ToastFrame::coverage` (plus `ToastFrame::new(data, pose)` and `.with_coverage(coverage)`) passes countdown coverage to `ToastRenderer::render` or `ToastRenderer::render_interactive(..., on_hover)`.
-- `toast_card_with_countdown(data, coverage, tokens, cx, on_open, on_action, on_dismiss, on_hover)` paints a left-anchored translucent accent wash using `resolve_countdown_wash(tokens)` (keeping `>= 4.5:1` contrast over worst-case dark/light backdrops) and steps discretely in 10% increments under `reduced_motion`. `toast_card` remains a wrapper with `coverage: None` and a no-op hover hook.
+- `ToastFrame::coverage` (plus `ToastFrame::new(data, pose)` and `.with_coverage(coverage)`) passes countdown coverage to `ToastRenderer::render`.
+- `toast_card` paints a left-anchored translucent accent wash using `resolve_countdown_wash(tokens)` (keeping `>= 4.5:1` contrast over worst-case dark/light backdrops) and steps discretely in 10% increments under `reduced_motion`.
+- `AppHost` drives toast countdown repaints automatically via `AppContext::toast_countdown_interval()` / `set_toast_countdown_interval(Option<Duration>)` (default `DEFAULT_TOAST_COUNTDOWN_INTERVAL` = 100 ms; `None` or zero disables; pauses when empty, persistent, or hovered; matches the 10% step cadence under `reduced_motion`).
 
 ### 5.12 Smooth resizing (`meniscus_ui::smooth_resize`)
 

@@ -822,7 +822,7 @@ impl Gallery {
         let weak_action = cx.weak_entity();
         let weak_dismiss = cx.weak_entity();
         let weak_hover = cx.weak_entity();
-        let rendered_toast = self.toast_renderer.clone().borrow_mut().render_interactive(
+        let rendered_toast = self.toast_renderer.clone().borrow_mut().render(
             toast::ToastFrame {
                 data: &toast_data,
                 pose: toast_pose,

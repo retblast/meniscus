@@ -51,7 +51,42 @@ use crate::theme::materials_v5::{
 };
 use crate::theme::smooth_resize::SmoothResize;
 use crate::theme::{BlurCapability, Meniscus, Preferences, Tokens};
-use crate::toast::{ToastData, ToastPresenter, toast_size};
+use crate::toast::{ToastData, ToastEntry, ToastPresenter, toast_card, toast_size};
+
+/// Default interval between toast countdown redraw ticks in [`AppHost`].
+pub const DEFAULT_TOAST_COUNTDOWN_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Compute the delay until the next toast countdown redraw tick.
+///
+/// Returns `None` when ticking is disabled, when `interval` is zero, when no
+/// toast is active, when the toast is persistent or hover-suspended, or when
+/// the deadline has already been reached. Under `reduced_motion`, the tick
+/// snaps up to one tenth of the toast duration so wakeups match the discrete
+/// 10% wipe steps.
+fn next_toast_tick_delay(
+    entry: Option<&ToastEntry>,
+    interval: Option<Duration>,
+    reduced_motion: bool,
+    now: Instant,
+) -> Option<Duration> {
+    let interval = interval.filter(|d| !d.is_zero())?;
+    let entry = entry?;
+    let deadline = entry.until?;
+    let remaining = deadline.checked_duration_since(now)?;
+    if remaining.is_zero() {
+        return None;
+    }
+    let step = if reduced_motion {
+        entry
+            .data
+            .duration
+            .map(|total| (total / 10).max(interval))
+            .unwrap_or(interval)
+    } else {
+        interval
+    };
+    Some(step.min(remaining))
+}
 
 /// Static metadata declared by an application at startup.
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +244,7 @@ pub struct AppContext {
     last_settled_size: Option<Size<Pixels>>,
     focus: FocusHandle,
     toasts: ToastPresenter,
+    toast_countdown_interval: Option<Duration>,
     osd: OsdPresenter,
     intents: MaterialsV5Buffer,
     materials_bridge: MaterialsBridge,
@@ -229,6 +265,7 @@ impl AppContext {
             last_settled_size: None,
             focus,
             toasts: ToastPresenter::default(),
+            toast_countdown_interval: Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL),
             osd: OsdPresenter::default(),
             intents: MaterialsV5Buffer::default(),
             materials_bridge: MaterialsBridge::default(),
@@ -483,6 +520,16 @@ impl AppContext {
         self.toasts.current()
     }
 
+    /// Configured interval between toast countdown redraw ticks, or `None` when disabled.
+    pub fn toast_countdown_interval(&self) -> Option<Duration> {
+        self.toast_countdown_interval
+    }
+
+    /// Set the interval between toast countdown redraw ticks (`None` or zero disables ticking).
+    pub fn set_toast_countdown_interval(&mut self, interval: Option<Duration>) {
+        self.toast_countdown_interval = interval.filter(|d| !d.is_zero());
+    }
+
     /// Current OSD notice, if any.
     pub fn current_osd(&self) -> Option<&OsdNotice> {
         self.osd.notice()
@@ -644,6 +691,7 @@ pub struct AppHost<A: MeniscusApp> {
     snapshot_socket: Option<gpui::UiSnapshotIpcHandle>,
     window_handle: gpui::AnyWindowHandle,
     scheduled_expiry: Option<Instant>,
+    scheduled_toast_tick: Option<Instant>,
 }
 
 impl<A: MeniscusApp> Drop for AppHost<A> {
@@ -693,6 +741,7 @@ impl<A: MeniscusApp> AppHost<A> {
             snapshot_socket,
             window_handle,
             scheduled_expiry: None,
+            scheduled_toast_tick: None,
         }
     }
 
@@ -812,6 +861,40 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                 .detach();
             }
         }
+        let toast_tick = next_toast_tick_delay(
+            self.ctx.toasts.current(),
+            self.ctx.toast_countdown_interval,
+            self.ctx.preferences.reduced_motion,
+            now,
+        )
+        .map(|delay| now + delay);
+        if toast_tick.is_none() {
+            self.scheduled_toast_tick = None;
+        } else if self.scheduled_toast_tick.is_none()
+            && let Some(tick_at) = toast_tick
+        {
+            self.scheduled_toast_tick = Some(tick_at);
+            let delay = tick_at.saturating_duration_since(now);
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = weak.update(cx, |host, cx| {
+                    if host.scheduled_toast_tick != Some(tick_at) {
+                        return;
+                    }
+                    host.scheduled_toast_tick = None;
+                    if host
+                        .ctx
+                        .toasts
+                        .current()
+                        .is_some_and(|entry| entry.until.is_some())
+                    {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         let toast = self.ctx.toasts.current().cloned();
         let osd_notice = self.ctx.osd.notice().cloned();
         let tokens = self.ctx.tokens.clone();
@@ -879,7 +962,7 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                     .bottom(margin)
                     .w(toast_size(&data, &tokens).width)
                     .h(toast_size(&data, &tokens).height)
-                    .child(crate::toast::toast_card_with_countdown(
+                    .child(toast_card(
                         &data,
                         coverage,
                         &tokens,
@@ -891,6 +974,7 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                                 root.update(cx, |host, cx| {
                                     host.ctx.dismiss_toast();
                                     host.scheduled_expiry = None;
+                                    host.scheduled_toast_tick = None;
                                     cx.notify();
                                 });
                             }
@@ -902,6 +986,7 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                                         .toasts
                                         .set_hovered(hovered, std::time::Instant::now());
                                     host.scheduled_expiry = None;
+                                    host.scheduled_toast_tick = None;
                                     cx.notify();
                                 });
                             }
@@ -1636,6 +1721,81 @@ mod tests {
                 ctx.backdrop_polarity(2, InkPolarity::Light),
                 InkPolarity::Light
             );
+        });
+    }
+
+    #[gpui::test]
+    fn test_app_context_toast_countdown_interval_and_tick_delay(cx: &mut gpui::TestAppContext) {
+        let now = Instant::now();
+        let entry = ToastEntry {
+            data: ToastData::default(),
+            version: 1,
+            until: Some(now + Duration::from_secs(5)),
+        };
+        assert_eq!(
+            next_toast_tick_delay(
+                Some(&entry),
+                Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL),
+                false,
+                now
+            ),
+            Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL)
+        );
+        assert_eq!(
+            next_toast_tick_delay(
+                Some(&entry),
+                Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL),
+                true,
+                now
+            ),
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(next_toast_tick_delay(Some(&entry), None, false, now), None);
+        assert_eq!(
+            next_toast_tick_delay(Some(&entry), Some(Duration::ZERO), false, now),
+            None
+        );
+        let held = ToastEntry {
+            until: None,
+            ..entry.clone()
+        };
+        assert_eq!(
+            next_toast_tick_delay(
+                Some(&held),
+                Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL),
+                false,
+                now
+            ),
+            None
+        );
+        let near_end = ToastEntry {
+            until: Some(now + Duration::from_millis(40)),
+            ..entry
+        };
+        assert_eq!(
+            next_toast_tick_delay(
+                Some(&near_end),
+                Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL),
+                false,
+                now
+            ),
+            Some(Duration::from_millis(40))
+        );
+
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let mut ctx = AppContext::new(Preferences::default(), BlurCapability::Supported, focus);
+            assert_eq!(
+                ctx.toast_countdown_interval(),
+                Some(DEFAULT_TOAST_COUNTDOWN_INTERVAL)
+            );
+            ctx.set_toast_countdown_interval(Some(Duration::from_millis(250)));
+            assert_eq!(
+                ctx.toast_countdown_interval(),
+                Some(Duration::from_millis(250))
+            );
+            ctx.set_toast_countdown_interval(Some(Duration::ZERO));
+            assert_eq!(ctx.toast_countdown_interval(), None);
         });
     }
 }

@@ -500,36 +500,17 @@ pub fn resolve_countdown_wash(tokens: &Tokens) -> CountdownPalette {
     }
 }
 
-/// Render the notification card. `on_open` activates the body default
-/// action or opens the notification's target; `on_action` receives the
-/// action key; `on_dismiss` closes the card.
-pub fn toast_card(
-    data: &ToastData,
-    tokens: &Tokens,
-    cx: &App,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
-    on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
-    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    toast_card_with_countdown(
-        data,
-        None,
-        tokens,
-        cx,
-        on_open,
-        on_action,
-        on_dismiss,
-        |_, _, _| {},
-    )
-}
-
 /// Render the notification card with an optional countdown accent wash wipe
 /// (`coverage` in `0.0..=1.0`) and pointer hover callback.
+///
+/// `on_open` activates the body default action or opens the notification's
+/// target; `on_action` receives the action key; `on_dismiss` closes the card;
+/// `on_hover` reports pointer enter/leave for hover-hold.
 #[expect(
     clippy::too_many_arguments,
-    reason = "matches toast_card callbacks plus coverage and hover hook"
+    reason = "toast data, coverage, tokens, context and callbacks are explicit inputs"
 )]
-pub fn toast_card_with_countdown(
+pub fn toast_card(
     data: &ToastData,
     coverage: Option<f32>,
     tokens: &Tokens,
@@ -708,33 +689,13 @@ impl ToastRenderer {
         Self
     }
 
-    /// Render one toast frame. The element fills `ToastLayout::surface`.
-    pub fn render(
-        &mut self,
-        frame: ToastFrame<'_>,
-        tokens: &Tokens,
-        cx: &App,
-        on_open: impl Fn(&mut Window, &mut App) + 'static,
-        on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
-        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        self.render_interactive(
-            frame,
-            tokens,
-            cx,
-            on_open,
-            on_action,
-            on_dismiss,
-            |_, _, _| {},
-        )
-    }
-
-    /// Render one toast frame with pointer hover forwarding.
+    /// Render one toast frame with pointer hover forwarding. The element fills
+    /// `ToastLayout::surface`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "mirrors render() plus hover callback"
+        reason = "frame, tokens, context and callbacks are explicit inputs"
     )]
-    pub fn render_interactive(
+    pub fn render(
         &mut self,
         frame: ToastFrame<'_>,
         tokens: &Tokens,
@@ -751,7 +712,7 @@ impl ToastRenderer {
         } = frame;
         let layout = ToastLayout::new(data, tokens);
         let (frost, _, _) = materials::frost_palette(tokens);
-        let card = toast_card_with_countdown(
+        let card = toast_card(
             data, coverage, tokens, cx, on_open, on_action, on_dismiss, on_hover,
         );
         div()
@@ -1065,6 +1026,7 @@ mod tests {
                     |_, _| {},
                     |_, _, _| {},
                     |_, _| {},
+                    |_, _, _| {},
                 ))
             }
         }
