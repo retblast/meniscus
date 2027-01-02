@@ -199,6 +199,8 @@ button::button(
 
 For multi-line or tall tiles, use `button::styled(..., pebble::Style::rounded(), ...)` or `pebble::button_with_style`.
 
+Press tint: by default, a pressed pebble shows a light `0.14` tint of the active accent or provided tone. It uses `accent_ink` for content. It keeps a tighter shadow and projective recess. For a clear button that shows no color when pressed, use `pebble::Style::without_press_tint()` or `.with_press_tint(false)`.
+
 ### 5.2 Tabs (`meniscus_ui::tab`, `meniscus_ui::tab_group`)
 
 Use `tab::grouped_tabs` for app tabs (fixed-width groups, overflow, drag reorder, Alt-hover reveal, title scrolling) and `tab::tab_strip` when you need an isolated empty-space drag handle (`window.start_window_move()`).
