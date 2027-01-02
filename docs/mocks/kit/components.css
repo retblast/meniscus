@@ -584,29 +584,46 @@
 	pointer-events: none;
 }
 
-/* Radio-choice row variant: trailing accent wash and capsule mark (no bullseye dot). */
+/* Sliding-tint radio pebble row: tint slides smoothly right (selected) <-> left (unselected), keeping opposite side colorless even on hover. */
 .mn-row-choice {
 	position: relative;
 	overflow: hidden;
+	border-radius: var(--mn-radius-button, 10px);
 }
 
-.mn-row-choice--selected,
-.mn-row-choice[aria-checked="true"],
-.mn-row-choice[aria-selected="true"] {
-	background: linear-gradient(
-		90deg,
-		transparent 35%,
-		color-mix(in srgb, var(--mn-accent) 14%, transparent) 100%
-	);
-}
-
-.mn-row-choice-mark {
-	flex: 0 0 auto;
-	width: 3px;
-	height: calc(var(--mn-control-target, 30px) - 12px);
-	border-radius: 999px;
-	background: var(--mn-accent-mark, var(--mn-accent-ink));
+.mn-row-choice-pill {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 54%;
+	border-radius: inherit;
+	background: color-mix(in srgb, var(--mn-accent) 18%, transparent);
+	transform: translateX(0%);
+	transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	pointer-events: none;
+	z-index: 0;
+}
+
+.mn-row-choice--selected .mn-row-choice-pill,
+.mn-row-choice[aria-checked="true"] .mn-row-choice-pill,
+.mn-row-choice[aria-selected="true"] .mn-row-choice-pill {
+	transform: translateX(85.185%);
+}
+
+.mn-row-choice:hover,
+.mn-row-choice[data-state="hover"] {
+	background: transparent;
+}
+
+body.contrast .mn-row-choice-pill {
+	background: color-mix(in srgb, var(--mn-accent) 24%, transparent);
+	border: 1.5px solid var(--mn-accent-ink);
+}
+
+body.reduced .mn-row-choice-pill,
+body.reduced-motion .mn-row-choice-pill {
+	transition: none;
 }
 
 /* OSD pill, dark-frost tooltip, toast card and dock tile surfaces. */

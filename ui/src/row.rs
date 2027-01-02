@@ -23,26 +23,164 @@
 //! [`crate::button::button`] or [`crate::pebble::button`] for actions, and
 //! [`crate::toggle::row`] for switch rows.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, Role, SharedString, Toggled, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Corners, ElementId, FocusHandle, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, Pixels, Rgba, Role, SharedString, Toggled, Window, canvas, div,
+    point, prelude::*, px, quad, size, transparent_black,
 };
 
 use crate::icons::{IconName, icon as render_icon};
-use crate::theme::{ControlState, Tokens, controls, materials, pebble};
+use crate::theme::{ControlState, CubicBezier, Tokens, controls, materials, pebble};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
-/// Trailing selection indicator for mutually exclusive choice rows.
+/// Fraction of the pebble width occupied by the animated accent tint band.
+const SLIDING_TINT_WIDTH_RATIO: f32 = 0.54;
+
+/// Selection indicator style for mutually exclusive choice rows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ChoiceStyle {
-    /// Standard row hug selection without a trailing radio indicator.
+    /// Standard row hug selection without a radio tint indicator.
     #[default]
     None,
-    /// Right-side accent wash and trailing capsule mark for radio-style choices.
-    TrailingFill,
+
+    /// Pebble-style choice whose accent tint slides smoothly to the right
+    /// side when selected and back to the left side when unselected, keeping
+    /// the opposite side colorless even on hover.
+    SlidingTint,
+}
+
+/// Pure eased animation state for [`ChoiceStyle::SlidingTint`].
+///
+/// Position `0.0` places the accent tint on the left side (unselected) and
+/// `1.0` places it on the right side (selected). Reversing mid-flight starts
+/// smoothly from the current eased position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlidingTintState {
+    from: f32,
+    target: f32,
+    started: Instant,
+}
+
+impl SlidingTintState {
+    /// Create a state starting at `from` and easing toward `target`.
+    pub fn new(from: f32, target: f32, started: Instant) -> Self {
+        Self {
+            from: from.clamp(0., 1.),
+            target: target.clamp(0., 1.),
+            started,
+        }
+    }
+
+    /// Return the target position (`0.0` left, `1.0` right).
+    pub fn target(self) -> f32 {
+        self.target
+    }
+
+    /// Return the eased tint position in `0.0..=1.0` at `now`.
+    pub fn position(self, now: Instant, duration: Duration, ease: CubicBezier) -> f32 {
+        if self.from == self.target || duration.is_zero() {
+            return self.target;
+        }
+        let progress =
+            (now.duration_since(self.started).as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.);
+        self.from + (self.target - self.from) * ease.ease(progress)
+    }
+
+    /// Retarget the animation from its current eased position.
+    pub fn retarget(
+        self,
+        next_target: f32,
+        now: Instant,
+        duration: Duration,
+        ease: CubicBezier,
+    ) -> Self {
+        let clamped = next_target.clamp(0., 1.);
+        if (self.target - clamped).abs() < f32::EPSILON {
+            return self;
+        }
+        Self::new(self.position(now, duration, ease), clamped, now)
+    }
+}
+
+/// Compute the horizontal `(left_fraction, width_fraction)` of the sliding
+/// accent band inside the pebble bounds for normalized position `pos`.
+fn sliding_tint_span(pos: f32) -> (f32, f32) {
+    let clamped = pos.clamp(0., 1.);
+    let travel = 1. - SLIDING_TINT_WIDTH_RATIO;
+    (travel * clamped, SLIDING_TINT_WIDTH_RATIO)
+}
+
+fn sliding_tint_layer(
+    id: SharedString,
+    selected: bool,
+    tokens: &Tokens,
+) -> impl IntoElement + use<> {
+    let target = if selected { 1. } else { 0. };
+    let high_contrast = tokens.preferences().high_contrast;
+    let duration = if high_contrast || tokens.preferences().reduced_motion {
+        Duration::ZERO
+    } else {
+        tokens.motion.durations.small
+    };
+    let ease = tokens.motion.ease_out;
+    let accent = materials::to_rgba(tokens.accent);
+    let fill = Rgba {
+        a: if high_contrast { 0.24 } else { 0.18 },
+        ..accent
+    };
+    let border = if high_contrast {
+        materials::to_rgba(tokens.accent_ink)
+    } else {
+        transparent_black().into()
+    };
+    let radius = tokens.radii.button;
+    let element_key = ElementId::Name(SharedString::from(format!("{id}-sliding-tint")));
+    canvas(
+        move |_, window, _| {
+            window.with_global_id(element_key.clone(), |state_id, window| {
+                window.with_element_state(state_id, |state: Option<SlidingTintState>, window| {
+                    let now = Instant::now();
+                    let next = match state {
+                        Some(current) => current.retarget(target, now, duration, ease),
+                        None => SlidingTintState::new(target, target, now),
+                    };
+                    let pos = next.position(now, duration, ease);
+                    if (pos - target).abs() > 0.001 {
+                        window.request_animation_frame();
+                    }
+                    (pos, next)
+                })
+            })
+        },
+        move |bounds: Bounds<Pixels>, pos, window, _| {
+            let total_w = f32::from(bounds.size.width);
+            if total_w <= 0. {
+                return;
+            }
+            let (left_frac, width_frac) = sliding_tint_span(pos);
+            let band = Bounds::new(
+                point(bounds.origin.x + px(total_w * left_frac), bounds.origin.y),
+                size(px(total_w * width_frac), bounds.size.height),
+            );
+            let corner = px(radius).min(band.size.width.min(band.size.height) / 2.);
+            let border_width = if high_contrast { px(1.5) } else { px(0.) };
+            window.paint_quad(quad(
+                band,
+                Corners::all(corner),
+                fill,
+                border_width,
+                border,
+                gpui::BorderStyle::Solid,
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,14 +276,15 @@ impl Row {
         self
     }
 
-    /// Configure this row as a mutually exclusive radio choice with a trailing
-    /// accent wash and capsule mark instead of a circular bullseye dot.
+    /// Configure this row as a pebble-style mutually exclusive radio choice
+    /// whose accent tint slides smoothly to the right when selected and back
+    /// to the left when unselected.
     ///
     /// Explicit [`Row::aria_selected`] and [`Row::aria_toggled`] calls win
     /// regardless of builder order.
     pub fn radio_choice(mut self, selected: bool) -> Self {
         self.role = Some(Role::RadioButton);
-        self.choice_style = ChoiceStyle::TrailingFill;
+        self.choice_style = ChoiceStyle::SlidingTint;
         if self.aria_selected.is_none() && self.aria_toggled.is_none() {
             self.aria_toggled = Some(selected);
         }
@@ -464,46 +603,27 @@ impl Row {
                 .child(label)
                 .when_some(secondary, |row, text| row.child(text));
         }
-        let choice_selected = self.choice_style == ChoiceStyle::TrailingFill && selected;
-        let choice_wash = choice_selected.then(|| {
-            let mut right = materials::to_rgba(tokens.accent);
-            right.a = if tokens.preferences().high_contrast {
-                0.18
-            } else {
-                0.14
-            };
-            let mut left = right;
-            left.a = 0.;
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(left, 0.35),
-                    linear_color_stop(right, 1.),
-                ))
-        });
-        let choice_mark = choice_selected.then(|| {
-            let mark_color = if tokens.preferences().high_contrast {
-                materials::to_rgba(tokens.accent_ink)
-            } else {
-                materials::to_rgba(tokens.accent_mark)
-            };
-            div()
-                .flex_shrink_0()
-                .w(px(3.))
-                .h(px((tokens.controls.target - 12.).max(8.)))
-                .rounded_full()
-                .bg(mark_color)
-        });
+        let is_sliding_choice = self.choice_style == ChoiceStyle::SlidingTint;
+        let choice_tint =
+            is_sliding_choice.then(|| sliding_tint_layer(self.id.clone(), selected, tokens));
+        let face_selected = if is_sliding_choice {
+            None
+        } else {
+            Self::face_selected(interactive, selected)
+        };
+        let face_style = if is_sliding_choice {
+            pebble::Style::rounded().without_press_tint()
+        } else {
+            pebble::Style::rounded()
+        };
         let content = content
             .when_some(hint, |row, text| row.child(text))
-            .when_some(trailing, |row, text| row.child(text))
-            .when_some(choice_mark, |row, mark| row.child(mark));
+            .when_some(trailing, |row, text| row.child(text));
         let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
             div()
                 .relative()
+                .overflow_hidden()
+                .rounded(px(radius))
                 .when(full_width, |row| row.w_full())
                 .min_h(px(tokens.controls.target))
                 .px_2()
@@ -513,13 +633,13 @@ impl Row {
                 .gap_2()
                 .when(stacked, |row| row.gap(px(6.)))
                 .child(pebble::face_layer(
-                    Self::face_selected(interactive, selected),
+                    face_selected,
                     enabled,
-                    pebble::Style::rounded(),
+                    face_style,
                     radius,
                     tokens,
                 ))
-                .when_some(choice_wash, |row, wash| row.child(wash))
+                .when_some(choice_tint, |row, tint| row.child(tint))
                 .when_some(pressure_layer, |row, layer| row.child(layer))
                 .child(content)
                 .into_any_element()
@@ -644,7 +764,7 @@ mod tests {
 
         let selected = Row::new("opt-a", "Option A").radio_choice(true);
         assert_eq!(selected.role, Some(Role::RadioButton));
-        assert_eq!(selected.choice_style, ChoiceStyle::TrailingFill);
+        assert_eq!(selected.choice_style, ChoiceStyle::SlidingTint);
         assert_eq!(selected.selected, Some(true));
         assert_eq!(selected.state, ControlState::Selected);
         assert_eq!(selected.aria_toggled, Some(true));
@@ -658,11 +778,43 @@ mod tests {
 
         let unselected = Row::new("opt-b", "Option B").radio_choice(false);
         assert_eq!(unselected.role, Some(Role::RadioButton));
-        assert_eq!(unselected.choice_style, ChoiceStyle::TrailingFill);
+        assert_eq!(unselected.choice_style, ChoiceStyle::SlidingTint);
         assert_eq!(unselected.selected, Some(false));
         assert_eq!(unselected.state, ControlState::Resting);
         assert_eq!(unselected.aria_toggled, Some(false));
         let _ = unselected.build(&tokens);
+    }
+
+    #[test]
+    fn test_row_sliding_tint_motion_and_span() -> Result<(), meniscus_core::Error> {
+        let start = Instant::now();
+        let duration = Duration::from_millis(200);
+        let ease = CubicBezier::new(0.2, 0.8, 0.2, 1.0)?;
+
+        let state = SlidingTintState::new(0., 1., start);
+        assert_eq!(state.position(start, duration, ease), 0.);
+        let mid = state.position(start + Duration::from_millis(100), duration, ease);
+        assert!(mid > 0. && mid < 1.);
+        assert_eq!(
+            state.position(start + Duration::from_millis(250), duration, ease),
+            1.
+        );
+
+        // Reversing mid-flight starts from the current eased position.
+        let reversed = state.retarget(0., start + Duration::from_millis(100), duration, ease);
+        assert_eq!(reversed.target(), 0.);
+        assert!((reversed.from - mid).abs() < 1e-5);
+
+        // Reduced motion (Duration::ZERO) snaps immediately.
+        assert_eq!(state.position(start, Duration::ZERO, ease), 1.);
+
+        let (left_pos, left_w) = sliding_tint_span(0.);
+        let (right_pos, right_w) = sliding_tint_span(1.);
+        assert_eq!(left_pos, 0.);
+        assert!((left_pos + left_w - SLIDING_TINT_WIDTH_RATIO).abs() < 1e-5);
+        assert!((right_pos + right_w - 1.).abs() < 1e-5);
+        assert!(right_pos > 0.4, "selected tint leaves left side colorless");
+        Ok(())
     }
 
     #[test]

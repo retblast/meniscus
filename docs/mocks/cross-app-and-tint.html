@@ -354,19 +354,28 @@
 		width: 100%;
 		justify-content: space-between;
 		text-align: left;
-		padding-right: 10px;
-		min-height: 38px;
+		padding: 0 12px;
+		min-height: 40px;
+		border: 1px solid var(--mn-glass-hairline);
+		background: transparent;
+	}
+
+	.mn-row-choice > .choice-main,
+	.mn-row-choice > .choice-trailing {
+		position: relative;
+		z-index: 1;
 	}
 
 	.mn-row-choice--selected,
 	.mn-row-choice[aria-checked="true"] {
-		background: linear-gradient(
-			90deg,
-			transparent 35%,
-			color-mix(in srgb, var(--mn-accent) var(--choice-wash-alpha), transparent) 100%
-		);
+		background: transparent;
 		border-color: color-mix(in srgb, var(--mn-accent) 24%, transparent);
 		color: var(--mn-ink);
+	}
+
+	.mn-row-choice:hover {
+		background: transparent;
+		border-color: rgba(24, 50, 71, 0.16);
 	}
 
 	body.contrast .mn-row-choice--selected,
@@ -397,18 +406,6 @@
 		gap: 8px;
 		font-size: 11px;
 		color: var(--mn-ink-2);
-	}
-
-	.mn-row-choice-mark {
-		visibility: hidden;
-	}
-
-	.mn-row-choice[aria-checked="true"] .mn-row-choice-mark {
-		visibility: visible;
-	}
-
-	body.contrast .mn-row-choice-mark {
-		background: var(--mn-accent-ink);
 	}
 
 	.divider-label {
@@ -712,11 +709,11 @@
 			</div>
 			<div class="tile tile-untint-danger">
 				<strong>Danger alert</strong>
-				<span>Untintable &middot; 0%</span>
+				<span>Untintable ("semantic danger")</span>
 			</div>
 			<div class="tile tile-untint-term">
 				<strong>Terminal content</strong>
-				<span>Untintable &middot; 0%</span>
+				<span>Untintable ("terminal palette")</span>
 			</div>
 		</div>
 		<div class="clamp-readout" id="clamp-readout">
@@ -731,49 +728,48 @@
 		<!-- 2. Radio-choice rows vs segmented -->
 		<section class="panel" id="section-radio">
 			<div class="panel-head">
-				<h2>2. Radio-Choice Rows (<code>ChoiceStyle::TrailingFill</code>)</h2>
-				<span class="badge landed">91bbedb</span>
+				<h2>2. Animated Radio Pebbles (<code>ChoiceStyle::SlidingTint</code>)</h2>
+				<span class="badge landed">animated</span>
 			</div>
-			<p class="note">No circular radio bullseye dot. Selected rows get a right-side accent gradient wash (35% &rarr; 100%) and a 3&nbsp;px trailing capsule mark.</p>
+			<p class="note">Click any option to glide the accent tint smoothly right (selected) or back left (unselected). On hover, the opposite side stays colorless.</p>
 			<div class="row-list" role="radiogroup" aria-label="Default terminal profile" id="radio-list">
 				<button class="mn-row mn-row-choice mn-row-choice--selected" type="button" role="radio" aria-checked="true" data-choice="sea-glass">
+					<span class="mn-row-choice-pill" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">Sea Glass</span>
 						<span class="choice-sub">Translucent optical chrome</span>
 					</span>
 					<span class="choice-trailing">
 						<span>Default</span>
-						<span class="mn-row-choice-mark" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="river-slate">
+					<span class="mn-row-choice-pill" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">River Slate</span>
 						<span class="choice-sub">Opaque mineral companion</span>
 					</span>
 					<span class="choice-trailing">
 						<span>Ctrl+2</span>
-						<span class="mn-row-choice-mark" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="high-contrast">
+					<span class="mn-row-choice-pill" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">High Contrast</span>
 						<span class="choice-sub">Untinted solid surfaces</span>
 					</span>
 					<span class="choice-trailing">
 						<span></span>
-						<span class="mn-row-choice-mark" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" aria-disabled="true" disabled>
+					<span class="mn-row-choice-pill" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">Legacy Gloss (disabled)</span>
 						<span class="choice-sub">Removed; press blocked</span>
 					</span>
-					<span class="choice-trailing">
-						<span class="mn-row-choice-mark" aria-hidden="true"></span>
-					</span>
+					<span class="choice-trailing"></span>
 				</button>
 			</div>
 
