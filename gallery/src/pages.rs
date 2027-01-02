@@ -808,7 +808,9 @@ impl Gallery {
             let now = Instant::now();
             let presence = demo.presence.at(now, motion.duration);
             let pose = motion.pose(presence, demo.presence.leaving(), 12.);
-            if presence != demo.presence.target() {
+            let countdown_active =
+                demo.presenter.remaining(now).is_some() && !demo.presenter.is_hovered();
+            if presence != demo.presence.target() || countdown_active {
                 window.request_animation_frame();
             }
             (

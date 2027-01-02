@@ -679,8 +679,9 @@ impl<'a> ToastFrame<'a> {
 /// host-supplied surface.
 ///
 /// The host owns the window or layer surface, its lifecycle, timeout driving
-/// and input routing. Meniscus renders the card at the resolved pose and keeps
-/// the static [`toast_card`] API available for simple in-window consumers.
+/// and input routing. Meniscus renders the card at the resolved pose;
+/// [`toast_card`] is available directly for in-window hosts that pass countdown
+/// coverage and hover callbacks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ToastRenderer;
 
@@ -1043,6 +1044,65 @@ mod tests {
         assert!(result.is_ok(), "window update should succeed");
     }
 
+    #[gpui::test]
+    fn test_ui_toast_countdown_wash_quad_presence(cx: &mut gpui::TestAppContext) {
+        struct ToastView {
+            coverage: Option<f32>,
+        }
+        impl gpui::Render for ToastView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let tokens = Tokens::default();
+                let data = ToastData::default();
+                let mut renderer = ToastRenderer::new();
+                div().w(px(TOAST_WIDTH)).h(px(200.)).child(renderer.render(
+                    ToastFrame {
+                        data: &data,
+                        pose: ToastPose {
+                            offset_x: 0.,
+                            offset_y: 0.,
+                            opacity: 1.,
+                        },
+                        coverage: self.coverage,
+                    },
+                    &tokens,
+                    cx,
+                    |_, _| {},
+                    |_, _, _| {},
+                    |_, _| {},
+                    |_, _, _| {},
+                ))
+            }
+        }
+        let with_wash = cx.add_window(|_, _| ToastView {
+            coverage: Some(0.6),
+        });
+        let without_wash = cx.add_window(|_, _| ToastView { coverage: None });
+        let mut with_count = 0usize;
+        let mut without_count = 0usize;
+        assert!(
+            with_wash
+                .update(cx, |_, window, _| {
+                    with_count = window.painted_quads().len();
+                })
+                .is_ok()
+        );
+        assert!(
+            without_wash
+                .update(cx, |_, window, _| {
+                    without_count = window.painted_quads().len();
+                })
+                .is_ok()
+        );
+        assert!(
+            with_count > without_count,
+            "countdown wash should paint an extra quad (with={with_count}, without={without_count})"
+        );
+    }
+
     #[test]
     fn test_ui_toast_layout_and_action_sizes() -> Result<()> {
         let tokens = Tokens::default();
@@ -1258,7 +1318,28 @@ mod tests {
                 ),
             ),
             (
-                "dark_backdrop",
+                "dark_theme",
+                Tokens::new(
+                    crate::theme::Meniscus::default(),
+                    crate::theme::Preferences {
+                        dark: true,
+                        ..crate::theme::Preferences::default()
+                    },
+                ),
+            ),
+            (
+                "dark_high_contrast",
+                Tokens::new(
+                    crate::theme::Meniscus::default(),
+                    crate::theme::Preferences {
+                        dark: true,
+                        high_contrast: true,
+                        ..crate::theme::Preferences::default()
+                    },
+                ),
+            ),
+            (
+                "opaque_fallback",
                 Tokens::new(
                     crate::theme::Meniscus::default(),
                     crate::theme::Preferences {

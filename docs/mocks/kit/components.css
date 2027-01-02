@@ -640,7 +640,7 @@
 	bottom: 0;
 	left: 0;
 	width: calc(var(--mn-toast-coverage, 1) * 100%);
-	background: rgba(53, 132, 228, 0.24);
+	background: color-mix(in srgb, var(--mn-accent, #3584e4) 24%, transparent);
 	pointer-events: none;
 }
 

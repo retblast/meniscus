@@ -692,6 +692,7 @@ pub struct AppHost<A: MeniscusApp> {
     window_handle: gpui::AnyWindowHandle,
     scheduled_expiry: Option<Instant>,
     scheduled_toast_tick: Option<Instant>,
+    scheduled_toast_interval: Option<Duration>,
 }
 
 impl<A: MeniscusApp> Drop for AppHost<A> {
@@ -742,6 +743,7 @@ impl<A: MeniscusApp> AppHost<A> {
             window_handle,
             scheduled_expiry: None,
             scheduled_toast_tick: None,
+            scheduled_toast_interval: None,
         }
     }
 
@@ -861,9 +863,14 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                 .detach();
             }
         }
+        let interval = self.ctx.toast_countdown_interval;
+        if interval != self.scheduled_toast_interval {
+            self.scheduled_toast_interval = interval;
+            self.scheduled_toast_tick = None;
+        }
         let toast_tick = next_toast_tick_delay(
             self.ctx.toasts.current(),
-            self.ctx.toast_countdown_interval,
+            interval,
             self.ctx.preferences.reduced_motion,
             now,
         )
@@ -954,6 +961,7 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                 .ctx
                 .toasts
                 .countdown_coverage(std::time::Instant::now());
+            let (frost, _, _) = crate::theme::materials::frost_palette(&tokens);
             let margin = px(tokens.spacing.scale[3]);
             shell = shell.child(
                 div()
@@ -962,6 +970,12 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                     .bottom(margin)
                     .w(toast_size(&data, &tokens).width)
                     .h(toast_size(&data, &tokens).height)
+                    .rounded(px(tokens.radii.container))
+                    .child(crate::theme::materials::sea_glass_surface_layer(
+                        frost,
+                        tokens.radii.container,
+                        &tokens,
+                    ))
                     .child(toast_card(
                         &data,
                         coverage,

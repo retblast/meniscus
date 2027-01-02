@@ -60,9 +60,10 @@ because a workaround previously lived in `rshell` or `rterm`.
   `full_width(false)` and `stacked(true)` support fit-content stacked shortcut
   tiles; full-width single-line remains default.
 - **Toast host rendering:** `toast::ToastRenderer` renders `ToastFrame { data,
-  pose }` with `ToastLayout`, `ToastPresenter`, `ToastPresence` and
+  pose, coverage }` with `ToastLayout`, `ToastPresenter`, `ToastPresence` and
   `ToastMotion` on a host-owned surface. Meniscus never opens windows or layer
-  surfaces. Preserve static `toast_card` for simple consumers and gallery use.
+  surfaces. `toast::toast_card` takes explicit `coverage` and `on_hover` inputs
+  matching `ToastRenderer::render`.
 - **Projective control:** `materials::projective_control` returns a builder for
   the shared Pebble face with rounded bar/utility geometry (`radii.chip` on bar
   or selected controls, `radii.button` otherwise) and does not add press

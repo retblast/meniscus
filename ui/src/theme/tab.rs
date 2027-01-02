@@ -81,6 +81,14 @@ fn contrasting_close_ink(bg: Color, tab_face: Color, base_ink: Color, tokens: &T
     } else {
         bg
     };
+    // `Color::contrast_ratio` ignores alpha. If the composited surface is
+    // still mostly transparent (e.g. a faint hover tint over a transparent
+    // inactive ear), evaluating contrast against its raw RGB would assume an
+    // opaque fill and could invert the glyph ink incorrectly. Keep `base_ink`
+    // unless the surface is solid enough to meaningfully mask what is behind.
+    if surface.alpha < 128 {
+        return base_ink;
+    }
     for candidate in [base_ink, tokens.colors.ink, tokens.colors.ink_inverse] {
         if candidate.contrast_ratio(surface) >= crate::core::theme::MIN_TEXT_CONTRAST {
             return candidate;
@@ -98,12 +106,16 @@ fn contrasting_close_ink(bg: Color, tab_face: Color, base_ink: Color, tokens: &T
 fn resolve_close_button_colors(
     tab_face: Color,
     base_ink: Color,
+    rest_bg: Option<Color>,
     hover_bg: Color,
     focus_bg: Color,
     tokens: &Tokens,
 ) -> CloseButtonColors {
+    let rest_ink = rest_bg.map_or(base_ink, |bg| {
+        contrasting_close_ink(bg, tab_face, base_ink, tokens)
+    });
     CloseButtonColors {
-        rest_ink: base_ink,
+        rest_ink,
         hover_bg,
         hover_ink: contrasting_close_ink(hover_bg, tab_face, base_ink, tokens),
         focus_bg,
@@ -704,8 +716,14 @@ pub(super) fn tab_item_styled_inner(
         } else {
             tab_face.mix(tokens.focus.color, 0.16)
         };
-        let close_colors =
-            resolve_close_button_colors(tab_face, base_ink, style.close_hover, focus_bg, tokens);
+        let close_colors = resolve_close_button_colors(
+            tab_face,
+            base_ink,
+            None,
+            style.close_hover,
+            focus_bg,
+            tokens,
+        );
         let close_hover_bg = to_rgba(close_colors.hover_bg);
         let close_hover_ink = to_rgba(close_colors.hover_ink);
         let close_focus_bg = to_rgba(close_colors.focus_bg);
@@ -962,64 +980,68 @@ pub fn tab_folder_styled_with_scroll(
         active.min(entries.len() - 1)
     };
 
-    let build_close = |on_close: TabCloseHandler,
-                       close_id: SharedString,
-                       label: SharedString,
-                       selected: bool| {
-        let tab_face = if selected {
-            style.selected_face
-        } else {
-            style.inactive_face
+    let build_close =
+        |on_close: TabCloseHandler, close_id: SharedString, label: SharedString, selected: bool| {
+            let tab_face = if selected {
+                style.selected_face
+            } else {
+                style.inactive_face
+            };
+            let base_ink = if selected {
+                style.selected_ink
+            } else {
+                style.inactive_ink
+            };
+            let focus_bg = if prefs.high_contrast {
+                tokens.selection.fill
+            } else {
+                tab_face.mix(tokens.focus.color, 0.16)
+            };
+            let close_colors = resolve_close_button_colors(
+                tab_face,
+                base_ink,
+                None,
+                style.close_hover,
+                focus_bg,
+                tokens,
+            );
+            let close_hover_bg = to_rgba(close_colors.hover_bg);
+            let close_hover_ink = to_rgba(close_colors.hover_ink);
+            let close_focus_bg = to_rgba(close_colors.focus_bg);
+            let close_focus_ink = to_rgba(close_colors.focus_ink);
+            let close = block_panel_press(
+                div()
+                    .id(ElementId::from(close_id))
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(close_size))
+                    .min_h(px(close_size))
+                    .rounded(px(close_radius))
+                    .text_color(to_rgba(close_colors.rest_ink))
+                    .text_bg(gpui::transparent_black())
+                    .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_ink))
+                    .focusable()
+                    .tab_index(0)
+                    .child(close_glyph.clone())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.default_global::<ButtonLightFocus>().control_down = true;
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_close(event, window, cx);
+                    }),
+            );
+            focus_ring(close, ear_radius, tokens).focus_visible(move |style| {
+                style
+                    .bg(close_focus_bg)
+                    .text_color(close_focus_ink)
+                    .text_bg(FOCUS_MARK)
+            })
         };
-        let base_ink = if selected {
-            style.selected_ink
-        } else {
-            style.inactive_ink
-        };
-        let focus_bg = if prefs.high_contrast {
-            tokens.selection.fill
-        } else {
-            tab_face.mix(tokens.focus.color, 0.16)
-        };
-        let close_colors =
-            resolve_close_button_colors(tab_face, base_ink, style.close_hover, focus_bg, tokens);
-        let close_hover_bg = to_rgba(close_colors.hover_bg);
-        let close_hover_ink = to_rgba(close_colors.hover_ink);
-        let close_focus_bg = to_rgba(close_colors.focus_bg);
-        let close_focus_ink = to_rgba(close_colors.focus_ink);
-        let close = block_panel_press(
-            div()
-                .id(ElementId::from(close_id))
-                .role(Role::Button)
-                .aria_label(label)
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_w(px(close_size))
-                .min_h(px(close_size))
-                .rounded(px(close_radius))
-                .text_color(to_rgba(close_colors.rest_ink))
-                .text_bg(gpui::transparent_black())
-                .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_ink))
-                .focusable()
-                .tab_index(0)
-                .child(close_glyph.clone())
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.default_global::<ButtonLightFocus>().control_down = true;
-                    cx.stop_propagation();
-                })
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_close(event, window, cx);
-                }),
-        );
-        focus_ring(close, ear_radius, tokens).focus_visible(move |style| {
-            style
-                .bg(close_focus_bg)
-                .text_color(close_focus_ink)
-                .text_bg(FOCUS_MARK)
-        })
-    };
 
     let mut strip_tabs = Vec::with_capacity(entries.len());
     let active_ear_hover = Rc::new(Cell::new(false));
@@ -1491,30 +1513,37 @@ pub fn tab_folder_styled_with_scroll(
             } else {
                 style.inactive_face
             };
-            let (close_rest_bg, close_hover_color, close_focus_color, close_edge, close_base_ink) =
-                if prefs.high_contrast {
-                    (
-                        to_rgba(tokens.selection.fill),
-                        tokens.selection.fill,
-                        tokens.selection.fill,
-                        to_rgba(tokens.accent_ink),
-                        tokens.selection.text,
-                    )
-                } else {
-                    (
-                        to_rgba(Color::white().mix(tokens.accent, 0.16)),
-                        Color::white().mix(tokens.accent, 0.28),
-                        tab_face.mix(tokens.focus.color, 0.16),
-                        Rgba {
-                            a: accent.a * 0.30,
-                            ..accent
-                        },
-                        tokens.accent_ink,
-                    )
-                };
+            let (
+                close_rest_color,
+                close_hover_color,
+                close_focus_color,
+                close_edge,
+                close_base_ink,
+            ) = if prefs.high_contrast {
+                (
+                    tokens.selection.fill,
+                    tokens.selection.fill,
+                    tokens.selection.fill,
+                    to_rgba(tokens.accent_ink),
+                    tokens.selection.text,
+                )
+            } else {
+                (
+                    Color::white().mix(tokens.accent, 0.16),
+                    Color::white().mix(tokens.accent, 0.28),
+                    tab_face.mix(tokens.focus.color, 0.16),
+                    Rgba {
+                        a: accent.a * 0.30,
+                        ..accent
+                    },
+                    tokens.accent_ink,
+                )
+            };
+            let close_rest_bg = to_rgba(close_rest_color);
             let close_colors = resolve_close_button_colors(
                 tab_face,
                 close_base_ink,
+                Some(close_rest_color),
                 close_hover_color,
                 close_focus_color,
                 tokens,
@@ -3027,6 +3056,7 @@ mod tests {
             let colors = resolve_close_button_colors(
                 style.selected_face,
                 style.selected_ink,
+                None,
                 style.close_hover,
                 focus_bg,
                 tokens,
@@ -3066,7 +3096,7 @@ mod tests {
         let dark_face = Color::from_rgb(0x24, 0x24, 0x24);
         let light_ink = Color::from_rgb(0xE4, 0xE4, 0xE0);
         let white = Color::white();
-        let colors = resolve_close_button_colors(dark_face, light_ink, white, white, &tokens);
+        let colors = resolve_close_button_colors(dark_face, light_ink, None, white, white, &tokens);
         assert!(
             colors.hover_ink.contrast_ratio(white) >= crate::core::theme::MIN_TEXT_CONTRAST,
             "light hover fill on dark tab must flip glyph ink to dark contrasting color"
@@ -3074,6 +3104,47 @@ mod tests {
         assert!(
             colors.focus_ink.contrast_ratio(white) >= crate::core::theme::MIN_TEXT_CONTRAST,
             "light focus fill on dark tab must flip glyph ink to dark contrasting color"
+        );
+    }
+
+    #[test]
+    fn test_tab_close_transparent_face_keeps_base_ink_and_group_rest_contrast() {
+        let dark = Tokens::new(
+            crate::theme::Meniscus::default(),
+            Preferences {
+                dark: true,
+                ..Preferences::default()
+            },
+        );
+        let transparent_face = Color::new(0, 0, 0, 0);
+        let faint_light_tint = Color::new(255, 255, 255, 20);
+        let light_ink = Color::from_rgb(0xE4, 0xE4, 0xE0);
+        let colors = resolve_close_button_colors(
+            transparent_face,
+            light_ink,
+            None,
+            faint_light_tint,
+            faint_light_tint,
+            &dark,
+        );
+        assert_eq!(
+            colors.hover_ink, light_ink,
+            "faint tint over transparent face must not invert ink using raw RGB"
+        );
+        assert_eq!(colors.focus_ink, light_ink);
+
+        let bright_rest = Color::white().mix(dark.accent, 0.16);
+        let group = resolve_close_button_colors(
+            Color::from_rgb(0x20, 0x26, 0x2B),
+            light_ink,
+            Some(bright_rest),
+            bright_rest,
+            bright_rest,
+            &dark,
+        );
+        assert!(
+            group.rest_ink.contrast_ratio(bright_rest) >= crate::core::theme::MIN_TEXT_CONTRAST,
+            "group close rest ink must contrast with its light accent wash"
         );
     }
 
