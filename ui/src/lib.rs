@@ -3,6 +3,7 @@ pub mod app;
 pub mod calendar;
 pub mod dnd;
 pub mod dock;
+pub mod embed;
 pub mod fonts;
 pub mod grid;
 pub mod icons;
