@@ -1,0 +1,1107 @@
+<!doctype html>
+<!-- Meniscus mock: cross-app components, TintPolicy, radio-choice rows, and toast Alt-hover pin preview.
+     Target revision: meniscus_cross_app_components (based on 87897e2, commits df1133a..8d2b85e).
+     Links shared kit/tokens.css, kit/states.css, kit/components.css (no hand-edited tokens.css). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meniscus — TintPolicy, Choice Rows, Embed Contract &amp; Toast Pin</title>
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/states.css">
+<link rel="stylesheet" href="kit/components.css">
+<style>
+	* { box-sizing: border-box; }
+
+	body {
+		margin: 0;
+		min-height: 100vh;
+		padding: 28px 20px 64px;
+		background: #0c1622 url("kit/galaxy.png") center/cover no-repeat fixed;
+		color: var(--mn-ink);
+		font: 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif;
+		--accent-rgb: var(--mn-accent);
+		--solid-tint-share: 4.8%;
+		--glass-tint-share: 8%;
+		--dark-frost-share: 9.6%;
+		--hug-share: 6%;
+		--field-solid-share: 5%;
+		--choice-wash-alpha: 14%;
+	}
+
+	body.solid {
+		--glass-tint-share: var(--solid-tint-share);
+		--dark-frost-share: 5.76%;
+		--hug-share: 4%;
+		background-image: none;
+		background-color: #161c22;
+	}
+
+	body.contrast {
+		--glass-tint-share: 0%;
+		--dark-frost-share: 0%;
+		--hug-share: 0%;
+		--field-solid-share: 0%;
+		--choice-wash-alpha: 18%;
+	}
+
+	.shell {
+		max-width: 1080px;
+		margin: 0 auto;
+		display: flex;
+		flex-direction: column;
+		gap: 18px;
+	}
+
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px 16px;
+		border-radius: var(--mn-radius-container);
+		background: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--mn-glass-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share)) 62%,
+			transparent
+		);
+		border: 1px solid var(--mn-glass-hairline);
+		backdrop-filter: blur(18px) saturate(1.15);
+		box-shadow: var(--mn-shadow-frost);
+	}
+
+	body.solid .bar {
+		backdrop-filter: none;
+		background: color-mix(in srgb, var(--mn-fallback-glass) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	body.contrast .bar {
+		backdrop-filter: none;
+		background: var(--mn-fallback-glass);
+		border: 1px solid var(--mn-fallback-edge);
+	}
+
+	.title-group h1 {
+		margin: 0;
+		font-size: 18px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
+		color: var(--mn-ink);
+	}
+
+	.title-group p {
+		margin: 2px 0 0;
+		font-size: 12px;
+		color: var(--mn-ink-2);
+	}
+
+	.toolbar-controls {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.swatches {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.swatch {
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 2px solid transparent;
+		border-radius: 999px;
+		cursor: pointer;
+		background: var(--sw);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.22);
+	}
+
+	.swatch[aria-pressed="true"] {
+		border-color: var(--mn-ink);
+		box-shadow: 0 0 0 2px #fff;
+	}
+
+	.swatch:focus-visible {
+		outline: 2px solid var(--mn-accent);
+		outline-offset: 2px;
+	}
+
+	.mode-seg {
+		display: inline-flex;
+		align-items: center;
+		padding: 3px;
+		gap: 2px;
+		border-radius: 999px;
+		background: rgba(24, 42, 56, 0.12);
+	}
+
+	.mode-seg button {
+		min-height: 26px;
+		padding: 0 11px;
+		border: 0;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--mn-ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.mode-seg button[aria-pressed="true"] {
+		background: color-mix(in srgb, #f6f9fc 86%, var(--mn-accent) 14%);
+		color: var(--mn-accent-ink);
+		box-shadow: 0 1px 4px rgba(24, 42, 56, 0.14);
+	}
+
+	.grid-2 {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 18px;
+	}
+
+	@media (max-width: 820px) {
+		.grid-2 { grid-template-columns: 1fr; }
+	}
+
+	.panel {
+		padding: 18px;
+		border-radius: var(--mn-radius-container);
+		border: 1px solid var(--mn-paper-edge);
+		background: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--mn-frost-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share)) 78%,
+			transparent
+		);
+		backdrop-filter: blur(22px) saturate(1.1);
+		box-shadow: var(--mn-shadow-paper);
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	body.solid .panel {
+		backdrop-filter: none;
+		background: color-mix(in srgb, var(--mn-fallback-frost) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	body.contrast .panel {
+		backdrop-filter: none;
+		background: var(--mn-fallback-frost);
+		border: 1px solid var(--mn-fallback-edge);
+	}
+
+	.panel-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.panel-head h2 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 650;
+	}
+
+	.badge {
+		font-size: 11px;
+		font-weight: 600;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: rgba(24, 42, 56, 0.08);
+		color: var(--mn-ink-2);
+		white-space: nowrap;
+	}
+
+	.badge.deferred {
+		background: color-mix(in srgb, var(--mn-warning) 16%, transparent);
+		color: var(--mn-warning);
+	}
+
+	.badge.landed {
+		background: color-mix(in srgb, var(--mn-success) 16%, transparent);
+		color: var(--mn-success);
+	}
+
+	.note {
+		margin: 0;
+		font-size: 12px;
+		color: var(--mn-ink-2);
+	}
+
+	/* Section 1: TintPolicy matrix */
+	.tint-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 10px;
+	}
+
+	@media (max-width: 900px) {
+		.tint-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	}
+
+	.tile {
+		padding: 12px;
+		border-radius: var(--mn-radius-button);
+		border: 1px solid var(--mn-glass-hairline);
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-height: 82px;
+		justify-content: space-between;
+	}
+
+	.tile strong {
+		font-size: 12px;
+	}
+
+	.tile span {
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		opacity: 0.85;
+	}
+
+	.tile-ambient {
+		background: color-mix(in srgb, var(--mn-glass-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+		color: var(--mn-ink);
+	}
+
+	body.solid .tile-ambient {
+		background: color-mix(in srgb, var(--mn-fallback-glass) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	.tile-utility {
+		background: color-mix(in srgb, var(--mn-glass-utility-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+		color: var(--mn-ink);
+	}
+
+	body.solid .tile-utility {
+		background: color-mix(in srgb, var(--mn-fallback-utility) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	.tile-frost {
+		background: color-mix(in srgb, var(--mn-frost-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+		color: var(--mn-ink);
+	}
+
+	body.solid .tile-frost {
+		background: color-mix(in srgb, var(--mn-fallback-frost) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	.tile-dark-frost {
+		background: color-mix(in srgb, var(--mn-dark-frost-tint) calc(100% - var(--dark-frost-share)), var(--mn-accent) var(--dark-frost-share));
+		color: var(--mn-ink-inverse);
+		border-color: rgba(255, 255, 255, 0.14);
+	}
+
+	.tile-field {
+		background: color-mix(in srgb, var(--mn-paper-field-fill) calc(100% - var(--field-solid-share)), var(--mn-accent) var(--field-solid-share));
+		color: var(--mn-ink);
+		box-shadow: var(--mn-shadow-field-inset);
+	}
+
+	.tile-slate {
+		background: color-mix(in srgb, var(--mn-paper) 95%, var(--mn-accent) 5%);
+		color: var(--mn-ink);
+	}
+
+	.tile-untint-danger {
+		background: var(--mn-danger-wash);
+		color: var(--mn-danger);
+		border-color: color-mix(in srgb, var(--mn-danger) 30%, transparent);
+	}
+
+	.tile-untint-term {
+		background: var(--mn-terminal);
+		color: var(--mn-terminal-text);
+		border-color: rgba(255, 255, 255, 0.14);
+	}
+
+	.clamp-readout {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		padding: 10px 12px;
+		border-radius: var(--mn-radius-chip);
+		background: rgba(24, 42, 56, 0.06);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.clamp-chip {
+		display: inline-block;
+		width: 18px;
+		height: 18px;
+		border-radius: 5px;
+		border: 1px solid rgba(0, 0, 0, 0.18);
+		vertical-align: middle;
+	}
+
+	/* Section 2: Radio-choice rows vs segmented */
+	.row-list {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.mn-row-choice {
+		width: 100%;
+		justify-content: space-between;
+		text-align: left;
+		padding-right: 10px;
+		min-height: 38px;
+	}
+
+	.mn-row-choice--selected,
+	.mn-row-choice[aria-checked="true"] {
+		background: linear-gradient(
+			90deg,
+			transparent 35%,
+			color-mix(in srgb, var(--mn-accent) var(--choice-wash-alpha), transparent) 100%
+		);
+		border-color: color-mix(in srgb, var(--mn-accent) 24%, transparent);
+		color: var(--mn-ink);
+	}
+
+	body.contrast .mn-row-choice--selected,
+	body.contrast .mn-row-choice[aria-checked="true"] {
+		border-color: var(--mn-accent-ink);
+	}
+
+	.choice-main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		flex: 1;
+	}
+
+	.choice-title {
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.choice-sub {
+		font-size: 11px;
+		color: var(--mn-ink-2);
+	}
+
+	.choice-trailing {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11px;
+		color: var(--mn-ink-2);
+	}
+
+	.mn-row-choice-mark {
+		visibility: hidden;
+	}
+
+	.mn-row-choice[aria-checked="true"] .mn-row-choice-mark {
+		visibility: visible;
+	}
+
+	body.contrast .mn-row-choice-mark {
+		background: var(--mn-accent-ink);
+	}
+
+	.divider-label {
+		font-size: 11px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--mn-ink-2);
+		margin-top: 4px;
+	}
+
+	/* Section 3: Cross-app embed slots */
+	.embed-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+	}
+
+	@media (max-width: 720px) {
+		.embed-grid { grid-template-columns: 1fr; }
+	}
+
+	.embed-slot {
+		border-radius: var(--mn-radius-container);
+		overflow: hidden;
+		border: 1px solid var(--mn-paper-edge);
+		display: flex;
+		flex-direction: column;
+		min-height: 184px;
+		background: var(--mn-paper);
+		box-shadow: var(--mn-shadow-contact);
+	}
+
+	.embed-slot-term {
+		background: var(--mn-terminal);
+		color: var(--mn-terminal-text);
+		padding: 12px;
+		font: 12px/18px ui-monospace, "JetBrains Mono", monospace;
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+	}
+
+	.embed-caps {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		margin-top: 10px;
+	}
+
+	.cap-pill {
+		font-size: 10px;
+		font-family: system-ui, sans-serif;
+		padding: 2px 7px;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.12);
+		color: #d8dee4;
+	}
+
+	.cap-pill.on {
+		background: color-mix(in srgb, var(--mn-accent) 42%, transparent);
+		color: #fff;
+	}
+
+	.embed-files {
+		padding: 10px;
+		background: color-mix(in srgb, var(--mn-paper) 95%, var(--mn-accent) 5%);
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.file-item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 6px 8px;
+		border-radius: var(--mn-radius-chip);
+		font-size: 12px;
+		cursor: pointer;
+		border: 1px solid transparent;
+	}
+
+	.file-item:hover {
+		background: rgba(24, 42, 56, 0.06);
+	}
+
+	.file-item[aria-selected="true"] {
+		background: color-mix(in srgb, var(--mn-accent) 12%, transparent);
+		border-color: color-mix(in srgb, var(--mn-accent) 28%, transparent);
+	}
+
+	.embed-fallback {
+		flex: 1;
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		text-align: center;
+		gap: 8px;
+		background: linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--mn-paper) 95%, var(--mn-accent) 5%),
+			color-mix(in srgb, var(--mn-paper-empty) 95%, var(--mn-accent) 5%)
+		);
+	}
+
+	.embed-fallback h3 {
+		margin: 0;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--mn-ink);
+	}
+
+	.embed-fallback p {
+		margin: 0;
+		font-size: 12px;
+		color: var(--mn-ink-2);
+	}
+
+	/* Section 4: Deferred Toast Alt-hover Pin preview */
+	.toast-wrap {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 14px;
+	}
+
+	.mn-toast.preview-toast {
+		position: relative;
+		overflow: hidden;
+		width: 100%;
+		max-width: 390px;
+		background: color-mix(
+			in srgb,
+			color-mix(in srgb, var(--mn-frost-tint) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share)) 86%,
+			transparent
+		);
+		border: 1px solid var(--mn-glass-hairline);
+	}
+
+	body.solid .mn-toast.preview-toast {
+		background: color-mix(in srgb, var(--mn-fallback-frost) calc(100% - var(--glass-tint-share)), var(--mn-accent) var(--glass-tint-share));
+	}
+
+	.toast-wash {
+		position: absolute;
+		inset: 0;
+		width: 68%;
+		background: color-mix(in srgb, var(--mn-accent) 12%, transparent);
+		pointer-events: none;
+		transition: width 220ms linear;
+	}
+
+	.toast-inner {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		width: 100%;
+	}
+
+	.toast-copy {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.toast-app {
+		font-size: 11px;
+		color: var(--mn-ink-2);
+	}
+
+	.toast-summary {
+		font-size: 14px;
+		font-weight: 650;
+		color: var(--mn-ink);
+	}
+
+	.toast-action-btn {
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		flex-shrink: 0;
+		border: 0;
+		border-radius: 999px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		background: transparent;
+		color: var(--mn-ink);
+		cursor: pointer;
+	}
+
+	.toast-action-btn:hover {
+		background: rgba(24, 42, 56, 0.08);
+	}
+
+	.toast-action-btn.armed {
+		background: color-mix(in srgb, var(--mn-accent) 18%, transparent);
+		color: var(--mn-accent-ink);
+	}
+
+	.toast-controls {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		font-size: 12px;
+		color: var(--mn-ink-2);
+	}
+
+	.toast-controls label {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		cursor: pointer;
+		color: var(--mn-ink);
+	}
+
+	.preview-toast-state {
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.btn-flat {
+		min-height: 30px;
+		padding: 0 12px;
+		border-radius: 999px;
+		border: 1px solid var(--mn-glass-hairline);
+		background: color-mix(in srgb, var(--mn-frost-tint) 85%, var(--mn-accent) 15%);
+		color: var(--mn-accent-ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.btn-flat:hover {
+		background: color-mix(in srgb, var(--mn-frost-tint) 76%, var(--mn-accent) 24%);
+	}
+</style>
+</head>
+<body>
+<div class="shell">
+	<header class="bar" id="mock-topbar">
+		<div class="title-group">
+			<h1>Meniscus — Cross-App, TintPolicy &amp; Choice Row Mock</h1>
+			<p>Branch <code>meniscus_cross_app_components</code> (<code>df1133a..8d2b85e</code>) &middot; Interactive kit preview</p>
+		</div>
+		<div class="toolbar-controls">
+			<div class="swatches" role="group" aria-label="Accent color">
+				<button class="swatch" type="button" data-accent="#3584e4" data-accent-ink="#1a5fb4" style="--sw:#3584e4" aria-label="Ocean Blue accent" aria-pressed="true"></button>
+				<button class="swatch" type="button" data-accent="#d94862" data-accent-ink="#a0203a" style="--sw:#d94862" aria-label="Rose accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#2e9a62" data-accent-ink="#196940" style="--sw:#2e9a62" aria-label="Sage accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#c97a1f" data-accent-ink="#8a4e0b" style="--sw:#c97a1f" aria-label="Amber accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#7b52ab" data-accent-ink="#563083" style="--sw:#7b52ab" aria-label="Plum accent" aria-pressed="false"></button>
+				<button class="swatch" type="button" data-accent="#122030" data-accent-ink="#122030" style="--sw:#122030" aria-label="Dark stress-test accent" aria-pressed="false" title="Dark accent stress test (binary-search clamp)"></button>
+			</div>
+			<div class="mode-seg" role="group" aria-label="Surface mode">
+				<button type="button" id="mode-glass" data-mode="glass" aria-pressed="true">Translucent</button>
+				<button type="button" id="mode-solid" data-mode="solid" aria-pressed="false">Solid fallback</button>
+				<button type="button" id="mode-contrast" data-mode="contrast" aria-pressed="false">High contrast</button>
+			</div>
+		</div>
+	</header>
+
+	<!-- 1. TintPolicy & binary-search clamp -->
+	<section class="panel" id="section-tint">
+		<div class="panel-head">
+			<h2>1. Accent Tinting &amp; <code>TintPolicy</code></h2>
+			<span class="badge landed">df1133a</span>
+		</div>
+		<p class="note">Translucent surfaces mix <code>glass.accent_mix</code> (8% / 9.6% dark frost). Non-high-contrast solid fallbacks now keep <code>mix * 0.6</code> (4.8% / 5.76% dark frost / 5% field fallback). <code>high_contrast</code> and <code>TintPolicy::Untintable</code> preserve exact base colors.</p>
+		<div class="tint-grid">
+			<div class="tile tile-ambient">
+				<strong>Ambient glass</strong>
+				<span id="lbl-ambient">Inherit &middot; 8.0%</span>
+			</div>
+			<div class="tile tile-utility">
+				<strong>Utility glass</strong>
+				<span id="lbl-utility">Inherit &middot; 8.0%</span>
+			</div>
+			<div class="tile tile-frost">
+				<strong>Frost panel</strong>
+				<span id="lbl-frost">Inherit &middot; 8.0%</span>
+			</div>
+			<div class="tile tile-dark-frost">
+				<strong>Dark frost</strong>
+				<span id="lbl-dark-frost">Inherit &middot; 9.6%</span>
+			</div>
+			<div class="tile tile-field">
+				<strong>Field fallback</strong>
+				<span id="lbl-field">Inherit &middot; 5.0%</span>
+			</div>
+			<div class="tile tile-slate">
+				<strong>River Slate</strong>
+				<span>Inherit &middot; 5.0%</span>
+			</div>
+			<div class="tile tile-untint-danger">
+				<strong>Danger alert</strong>
+				<span>Untintable &middot; 0%</span>
+			</div>
+			<div class="tile tile-untint-term">
+				<strong>Terminal content</strong>
+				<span>Untintable &middot; 0%</span>
+			</div>
+		</div>
+		<div class="clamp-readout" id="clamp-readout">
+			<span>Binary-search clamp (<code>max_readable_mix</code>, target 80% on <code>#EEF2F5</code> for <code>#202020</code> ink):</span>
+			<span class="clamp-chip" id="clamp-chip"></span>
+			<strong id="clamp-pct">—</strong>
+			<span id="clamp-contrast">—</span>
+		</div>
+	</section>
+
+	<div class="grid-2">
+		<!-- 2. Radio-choice rows vs segmented -->
+		<section class="panel" id="section-radio">
+			<div class="panel-head">
+				<h2>2. Radio-Choice Rows (<code>ChoiceStyle::TrailingFill</code>)</h2>
+				<span class="badge landed">91bbedb</span>
+			</div>
+			<p class="note">No circular radio bullseye dot. Selected rows get a right-side accent gradient wash (35% &rarr; 100%) and a 3&nbsp;px trailing capsule mark.</p>
+			<div class="row-list" role="radiogroup" aria-label="Default terminal profile" id="radio-list">
+				<button class="mn-row mn-row-choice mn-row-choice--selected" type="button" role="radio" aria-checked="true" data-choice="sea-glass">
+					<span class="choice-main">
+						<span class="choice-title">Sea Glass</span>
+						<span class="choice-sub">Translucent optical chrome</span>
+					</span>
+					<span class="choice-trailing">
+						<span>Default</span>
+						<span class="mn-row-choice-mark" aria-hidden="true"></span>
+					</span>
+				</button>
+				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="river-slate">
+					<span class="choice-main">
+						<span class="choice-title">River Slate</span>
+						<span class="choice-sub">Opaque mineral companion</span>
+					</span>
+					<span class="choice-trailing">
+						<span>Ctrl+2</span>
+						<span class="mn-row-choice-mark" aria-hidden="true"></span>
+					</span>
+				</button>
+				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="high-contrast">
+					<span class="choice-main">
+						<span class="choice-title">High Contrast</span>
+						<span class="choice-sub">Untinted solid surfaces</span>
+					</span>
+					<span class="choice-trailing">
+						<span></span>
+						<span class="mn-row-choice-mark" aria-hidden="true"></span>
+					</span>
+				</button>
+				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" aria-disabled="true" disabled>
+					<span class="choice-main">
+						<span class="choice-title">Legacy Gloss (disabled)</span>
+						<span class="choice-sub">Removed; press blocked</span>
+					</span>
+					<span class="choice-trailing">
+						<span class="mn-row-choice-mark" aria-hidden="true"></span>
+					</span>
+				</button>
+			</div>
+
+			<div class="divider-label">Comparison: <code>controls::segmented</code> (2–4 horizontal choices)</div>
+			<div class="mode-seg" role="radiogroup" aria-label="View mode" id="seg-compare">
+				<button type="button" role="radio" aria-pressed="true" aria-checked="true">List</button>
+				<button type="button" role="radio" aria-pressed="false" aria-checked="false">Grid</button>
+				<button type="button" role="radio" aria-pressed="false" aria-checked="false">Preview</button>
+			</div>
+		</section>
+
+		<!-- 4. Toast Alt-hover Pin (deferred spec preview) -->
+		<section class="panel" id="section-toast">
+			<div class="panel-head">
+				<h2>4. Toast Alt-Hover Pin (Spec Preview)</h2>
+				<span class="badge deferred">deferred &rarr; #127/#128</span>
+			</div>
+			<p class="note">Not edited in <code>ui/src/toast.rs</code> yet to avoid colliding with dirty edits in <code>list_open_issues</code>. Hover the toast and hold <kbd>Alt</kbd> (or toggle below) to swap <code>X</code> &rarr; <code>Pin</code> / <code>PinOff</code>.</p>
+			<div class="toast-wrap">
+				<div class="mn-toast preview-toast" id="preview-toast" role="alert">
+					<div class="toast-wash" id="toast-wash"></div>
+					<div class="toast-inner">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-top:2px;flex-shrink:0;">
+							<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+							<path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+						</svg>
+						<div class="toast-copy">
+							<div class="toast-app">rcomp</div>
+							<div class="toast-summary">Build finished cleanly</div>
+							<div class="mn-toast-body">533 workspace tests passed in 0.46s.</div>
+						</div>
+						<button class="toast-action-btn" id="toast-close-btn" type="button" aria-label="Dismiss notification card">
+							<svg id="toast-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M18 6 6 18"></path>
+								<path d="m6 6 12 12"></path>
+							</svg>
+						</button>
+					</div>
+				</div>
+				<div class="toast-controls">
+					<label><input type="checkbox" id="simulate-alt"> Simulate Alt-hover</label>
+					<span class="preview-toast-state" id="toast-state-text">State: timed (68% left)</span>
+					<button class="btn-flat" type="button" id="toast-reset-btn">Reset toast</button>
+				</div>
+			</div>
+		</section>
+	</div>
+
+	<!-- 3. Cross-app embed slots -->
+	<section class="panel" id="section-embed">
+		<div class="panel-head">
+			<h2>3. Cross-App Component Slots (<code>meniscus_ui::embed</code>)</h2>
+			<span class="badge landed">8d2b85e</span>
+		</div>
+		<p class="note">Model 1 (in-process GPUI crate) clipped to <code>TabStyle::panel_radius</code> via <code>embed_slot</code> + <code>compositor::clip_region</code>. Failures render fail-closed <code>unavailable_card</code> on River Slate.</p>
+		<div class="embed-grid">
+			<div class="embed-slot" id="slot-rterm" role="region" aria-label="Embedded terminal">
+				<div class="embed-slot-term">
+					<div>
+						<div><span style="opacity:0.65;">~/meniscus $</span> cargo test --workspace --locked</div>
+						<div style="color:#9ad6a8;">test result: ok. 533 passed; 0 failed</div>
+						<div style="opacity:0.55;">_</div>
+					</div>
+					<div class="embed-caps" aria-label="Granted capabilities">
+						<span class="cap-pill on">clipboard</span>
+						<span class="cap-pill on">spawn_process</span>
+						<span class="cap-pill">filesystem</span>
+						<span class="cap-pill">open_external</span>
+					</div>
+				</div>
+			</div>
+
+			<div class="embed-slot" id="slot-rfiles" role="region" aria-label="Embedded file browser">
+				<div class="embed-files" id="embed-files-body">
+					<div class="file-item" role="option" aria-selected="true" data-file="gallery.png">
+						<span>gallery.png</span>
+						<span style="opacity:0.6;">Space to preview</span>
+					</div>
+					<div class="file-item" role="option" aria-selected="false" data-file="demo-clip.mp4">
+						<span>demo-clip.mp4</span>
+						<span style="opacity:0.6;">14.2 MB</span>
+					</div>
+					<div class="file-item" role="option" aria-selected="false" data-file="tokens.toml">
+						<span>tokens.toml</span>
+						<span style="opacity:0.6;">2.1 KB</span>
+					</div>
+					<div class="embed-caps" style="margin-top:auto;">
+						<span class="cap-pill on" style="color:var(--mn-accent-ink);background:color-mix(in srgb, var(--mn-accent) 16%, transparent);">filesystem</span>
+						<span class="cap-pill on" style="color:var(--mn-accent-ink);background:color-mix(in srgb, var(--mn-accent) 16%, transparent);">preview_overlay</span>
+						<span class="cap-pill" style="color:var(--mn-ink-2);background:rgba(24,42,56,0.08);">spawn_process</span>
+					</div>
+				</div>
+			</div>
+
+			<div class="embed-slot" id="slot-unavailable" style="grid-column: 1 / -1;" role="status" aria-label="Embedded preview unavailable">
+				<div class="embed-fallback" id="fallback-body">
+					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color:var(--mn-ink-2);">
+						<circle cx="12" cy="12" r="10"></circle>
+						<line x1="12" y1="8" x2="12" y2="12"></line>
+						<line x1="12" y1="16" x2="12.01" y2="16"></line>
+					</svg>
+					<h3 id="fallback-title">Embedded preview unavailable</h3>
+					<p id="fallback-summary"><code>EmbedStatus::Unavailable</code> — provider process is not running. Host stays healthy.</p>
+					<button class="btn-flat" type="button" id="fallback-retry-btn">Retry</button>
+				</div>
+			</div>
+		</div>
+	</section>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+
+const X_ICON = '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>';
+const PIN_ICON = '<path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>';
+const PIN_OFF_ICON = '<path d="M12 17v5"></path><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"></path><path d="m2 2 20 20"></path><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"></path>';
+
+let currentAccent = "#3584e4";
+let currentMode = "glass";
+let toastPinned = false;
+let toastHovered = false;
+let altDown = false;
+let toastDismissed = false;
+
+function hexToRgb(hex) {
+	const v = parseInt(hex.slice(1), 16);
+	return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+function mixRgb(a, b, t) {
+	return [
+		Math.round(a[0] + (b[0] - a[0]) * t),
+		Math.round(a[1] + (b[1] - a[1]) * t),
+		Math.round(a[2] + (b[2] - a[2]) * t),
+	];
+}
+
+function relLum([r, g, b]) {
+	const ch = [r, g, b].map((c) => {
+		const s = c / 255;
+		return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+	});
+	return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function contrast(a, b) {
+	const l1 = relLum(a);
+	const l2 = relLum(b);
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function maxReadableMix(base, accent, target, ink, minRatio = 4.5) {
+	if (contrast(ink, mixRgb(base, accent, target)) >= minRatio) return target;
+	if (contrast(ink, base) < minRatio) return 0;
+	let lo = 0;
+	let hi = target;
+	for (let i = 0; i < 8; i += 1) {
+		const mid = (lo + hi) * 0.5;
+		if (contrast(ink, mixRgb(base, accent, mid)) >= minRatio) {
+			lo = mid;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+function updateClampDemo() {
+	const base = hexToRgb("#eef2f5");
+	const accent = hexToRgb(currentAccent);
+	const ink = hexToRgb("#202020");
+	const mix = maxReadableMix(base, accent, 0.80, ink, 4.5);
+	const out = mixRgb(base, accent, mix);
+	const ratio = contrast(ink, out);
+	$("clamp-chip").style.background = `rgb(${out[0]}, ${out[1]}, ${out[2]})`;
+	$("clamp-pct").textContent = `${(mix * 100).toFixed(1)}% kept`;
+	$("clamp-contrast").textContent = `(contrast ${ratio.toFixed(2)}:1 vs 4.50:1 min)`;
+}
+
+function updateLabels() {
+	const labels = {
+		glass: ["8.0%", "9.6%", "5.0%"],
+		solid: ["4.8%", "5.8%", "5.0%"],
+		contrast: ["0.0%", "0.0%", "0.0%"],
+	}[currentMode];
+	$("lbl-ambient").textContent = `Inherit \u00b7 ${labels[0]}`;
+	$("lbl-utility").textContent = `Inherit \u00b7 ${labels[0]}`;
+	$("lbl-frost").textContent = `Inherit \u00b7 ${labels[0]}`;
+	$("lbl-dark-frost").textContent = `Inherit \u00b7 ${labels[1]}`;
+	$("lbl-field").textContent = `Inherit \u00b7 ${labels[2]}`;
+}
+
+function renderToast() {
+	const btn = $("toast-close-btn");
+	const icon = $("toast-btn-icon");
+	const wash = $("toast-wash");
+	const state = $("toast-state-text");
+	const toast = $("preview-toast");
+
+	toast.style.opacity = toastDismissed ? "0.35" : "1";
+	const armed = (altDown && toastHovered) || $("simulate-alt").checked;
+	btn.classList.toggle("armed", armed);
+	if (armed) {
+		icon.innerHTML = toastPinned ? PIN_OFF_ICON : PIN_ICON;
+		btn.setAttribute("aria-label", toastPinned ? "Unpin notification card" : "Pin notification card");
+	} else {
+		icon.innerHTML = X_ICON;
+		btn.setAttribute("aria-label", "Dismiss notification card");
+	}
+	wash.style.width = toastPinned ? "0%" : "68%";
+	if (toastDismissed) {
+		state.textContent = "State: dismissed";
+	} else if (toastPinned) {
+		state.textContent = "State: pinned (persistent)";
+	} else if (toastHovered || $("simulate-alt").checked) {
+		state.textContent = "State: timed (hover-hold frozen at 68%)";
+	} else {
+		state.textContent = "State: timed (68% left)";
+	}
+}
+
+document.querySelectorAll(".swatch").forEach((btn) => {
+	btn.addEventListener("click", () => {
+		document.querySelectorAll(".swatch").forEach((b) => b.setAttribute("aria-pressed", "false"));
+		btn.setAttribute("aria-pressed", "true");
+		currentAccent = btn.dataset.accent;
+		document.documentElement.style.setProperty("--mn-accent", currentAccent);
+		document.documentElement.style.setProperty("--mn-accent-ink", btn.dataset.accentInk);
+		document.documentElement.style.setProperty("--mn-accent-mark", currentAccent);
+		updateClampDemo();
+	});
+});
+
+document.querySelectorAll(".mode-seg [data-mode]").forEach((btn) => {
+	btn.addEventListener("click", () => {
+		currentMode = btn.dataset.mode;
+		document.querySelectorAll(".mode-seg [data-mode]").forEach((b) => {
+			b.setAttribute("aria-pressed", String(b === btn));
+		});
+		document.body.classList.toggle("solid", currentMode === "solid");
+		document.body.classList.toggle("contrast", currentMode === "contrast");
+		updateLabels();
+	});
+});
+
+document.querySelectorAll("#radio-list .mn-row-choice:not(:disabled)").forEach((row) => {
+	row.addEventListener("click", () => {
+		document.querySelectorAll("#radio-list .mn-row-choice").forEach((r) => {
+			const active = r === row;
+			r.setAttribute("aria-checked", String(active));
+			r.classList.toggle("mn-row-choice--selected", active);
+		});
+	});
+});
+
+document.querySelectorAll("#seg-compare button").forEach((btn) => {
+	btn.addEventListener("click", () => {
+		document.querySelectorAll("#seg-compare button").forEach((b) => {
+			const active = b === btn;
+			b.setAttribute("aria-pressed", String(active));
+			b.setAttribute("aria-checked", String(active));
+		});
+	});
+});
+
+document.querySelectorAll("#embed-files-body .file-item").forEach((item) => {
+	item.addEventListener("click", () => {
+		document.querySelectorAll("#embed-files-body .file-item").forEach((f) => {
+			f.setAttribute("aria-selected", String(f === item));
+		});
+	});
+});
+
+let fallbackState = "unavailable";
+
+$("fallback-retry-btn").addEventListener("click", () => {
+	const title = $("fallback-title");
+	const summary = $("fallback-summary");
+	const btn = $("fallback-retry-btn");
+	if (fallbackState === "ready") {
+		fallbackState = "unavailable";
+		title.textContent = "Embedded preview unavailable";
+		summary.innerHTML = "<code>EmbedStatus::Unavailable</code> — provider process is not running. Host stays healthy.";
+		btn.textContent = "Retry";
+		return;
+	}
+	if (fallbackState === "loading") return;
+	fallbackState = "loading";
+	title.textContent = "Connecting to provider...";
+	summary.textContent = "EmbedStatus::Loading — waiting for guest readiness.";
+	btn.disabled = true;
+	setTimeout(() => {
+		fallbackState = "ready";
+		title.textContent = "Embedded preview ready";
+		summary.textContent = "EmbedStatus::Ready — click below to simulate unavailable state again.";
+		btn.textContent = "Simulate failure";
+		btn.disabled = false;
+	}, 600);
+});
+
+$("preview-toast").addEventListener("pointerenter", () => { toastHovered = true; renderToast(); });
+$("preview-toast").addEventListener("pointerleave", () => { toastHovered = false; renderToast(); });
+window.addEventListener("keydown", (e) => { if (e.key === "Alt") { altDown = true; renderToast(); } });
+window.addEventListener("keyup", (e) => { if (e.key === "Alt") { altDown = false; renderToast(); } });
+window.addEventListener("blur", () => { altDown = false; renderToast(); });
+$("simulate-alt").addEventListener("change", renderToast);
+
+$("toast-close-btn").addEventListener("click", () => {
+	if (toastDismissed) return;
+	const armed = (altDown && toastHovered) || $("simulate-alt").checked;
+	if (armed) {
+		toastPinned = !toastPinned;
+	} else {
+		toastDismissed = true;
+	}
+	renderToast();
+});
+
+$("toast-reset-btn").addEventListener("click", () => {
+	toastPinned = false;
+	toastDismissed = false;
+	$("simulate-alt").checked = false;
+	renderToast();
+});
+
+updateClampDemo();
+updateLabels();
+renderToast();
+</script>
+</body>
+</html>
