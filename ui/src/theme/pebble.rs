@@ -68,7 +68,7 @@ impl Shape {
 /// All buttons use the same pebble interaction, focus ring and projective
 /// press physics. A style only changes the resting fill, ink and silhouette;
 /// hover, press and selection still use the shared pebble light and depth.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
     /// Opaque or translucent fill. `None` leaves the button optically clear.
     pub fill: Option<Color>,
@@ -78,6 +78,22 @@ pub struct Style {
 
     /// The silhouette used for the face, focus ring and press area.
     pub shape: Shape,
+
+    /// Tint the face and content with the accent (or provided tone) on press.
+    /// Set to `false` with [`Style::without_press_tint`] for a clear button
+    /// that should show no color when pressed.
+    pub press_tint: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            fill: None,
+            ink: None,
+            shape: Shape::default(),
+            press_tint: true,
+        }
+    }
 }
 
 impl Style {
@@ -106,6 +122,17 @@ impl Style {
     pub fn with_shape(mut self, shape: Shape) -> Self {
         self.shape = shape;
         self
+    }
+
+    /// Control whether pressing applies the light accent tint and ink.
+    pub fn with_press_tint(mut self, enabled: bool) -> Self {
+        self.press_tint = enabled;
+        self
+    }
+
+    /// Opt out of press color tinting so a clear button keeps no color on press.
+    pub fn without_press_tint(self) -> Self {
+        self.with_press_tint(false)
     }
 
     /// A clear Rounded-Rect Pebble for multi-line tiles.
@@ -145,21 +172,23 @@ pub(super) fn opaque_fallback_fill(
     selected: bool,
     hovered: bool,
     pressed: bool,
+    press_tint: bool,
 ) -> Option<Rgba> {
-    if fill.is_none() && !selected && !hovered && !pressed {
+    if fill.is_none() && !selected && !hovered && !(pressed && press_tint) {
         return None;
     }
     let base = fill
         .map(|color| Rgba { a: 1., ..color })
         .unwrap_or(solid_base);
     let accent = Rgba { a: 1., ..accent };
-    let resolved = if selected && pressed {
+    let resolved = if selected && pressed && press_tint {
         blend_toward(base, accent, 0.30)
     } else if selected && hovered {
         blend_toward(base, accent, 0.26)
     } else if selected {
+        // Keep selection without adding extra press tint when opted out.
         blend_toward(base, accent, 0.22)
-    } else if pressed {
+    } else if pressed && press_tint {
         blend_toward(base, accent, 0.14)
     } else if hovered {
         blend_toward(base, accent, 0.08)
@@ -373,10 +402,11 @@ pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
             vec![shadow(rgba(0x182a3818), 0., 2., 6., 0., false)],
             0.,
         ),
-        // A press must read as physical depth, not as a theme-coloured fill.
-        // The tighter shadow, sheen and projective recess carry the press.
+        // Pressing applies a light accent tint by default while keeping the
+        // tighter shadow, sheen and projective recess. Clear opt-out buttons
+        // use `clear_pressed_face` / `Style::without_press_tint`.
         Pressed => (
-            Rgba::default(),
+            tint(to_rgba(tokens.utility.background), accent, 0.14),
             vec![shadow(rgba(0x182a3824), 0., 1., 3., 0., false)],
             0.14,
         ),
@@ -389,6 +419,23 @@ pub(super) fn face(state: ControlState, tokens: &Tokens) -> Option<Face> {
         material,
         edge_tint,
     })
+}
+
+/// The optically clear pressed face for buttons that opt out of press tinting.
+/// It keeps the tighter shadow, sheen and projective recess of `Pressed`
+/// without the accent tint.
+pub(super) fn clear_pressed_face(tokens: &Tokens) -> Face {
+    let material = tokens.sea_glass;
+    let accent = to_rgba(tokens.accent);
+    let edge_tint = tint(to_rgba(tokens.utility.background), accent, 0.14);
+    Face {
+        top: sea_glass_fill(Rgba::default(), 0.0, &material),
+        bottom: sea_glass_fill(Rgba::default(), 1.0, &material),
+        shadows: vec![shadow(rgba(0x182a3824), 0., 1., 3., 0., false)],
+        highlight: 0.14,
+        material,
+        edge_tint,
+    }
 }
 
 impl Face {
@@ -588,11 +635,15 @@ pub(crate) fn control_with_face(
         })
         .min_h(px(tokens.controls.target))
         .min_w(px(tokens.controls.target));
+    let press_tint_ink = enabled && style.press_tint && ink.is_none();
     let control = if enabled {
         control
             .focusable()
             .tab_index(0)
             .hover(|s| s.text_bg(HOVER_MARK))
+            .when(press_tint_ink, |control| {
+                control.active(|s| s.text_color(to_rgba(tokens.accent_ink)))
+            })
     } else {
         control
     };
@@ -667,7 +718,11 @@ pub(crate) fn face_layer(
     };
     let selected_face = face(ControlState::Selected, tokens);
     let hover_face = face(ControlState::Hovered, tokens);
-    let press_face = face(ControlState::Pressed, tokens);
+    let press_face = if style.press_tint {
+        face(ControlState::Pressed, tokens)
+    } else {
+        Some(clear_pressed_face(tokens))
+    };
     let solid_fill = to_rgba(tokens.fallbacks.utility);
     let accent_color = to_rgba(tokens.accent);
     let edge_color = to_rgba(tokens.fallbacks.edge);
@@ -735,6 +790,7 @@ pub(crate) fn face_layer(
                     selected == Some(true),
                     hovered,
                     active > 0.,
+                    style.press_tint,
                 ) {
                     window.paint_quad(gpui::fill(bounds, resolved).corner_radii(corner));
                 }
@@ -872,9 +928,34 @@ mod tests {
         assert!(selected.shadows.iter().all(|s| !s.inset));
         assert!(pressed.shadows.iter().all(|s| !s.inset));
         assert_eq!(selected.highlight, 0.);
-        // Hover and press stay optically clear: no theme-coloured fill.
+        // Hover stays optically clear; pressed applies a light accent tint.
         assert_eq!((raised.top.a, raised.bottom.a), (0., 0.));
-        assert_eq!((pressed.top.a, pressed.bottom.a), (0., 0.));
+        assert!(pressed.top.a > 0.);
+        assert!(pressed.bottom.a > pressed.top.a);
+        assert_eq!(
+            pressed.top.a,
+            crate::theme::optics::sea_glass_alpha(
+                tint(
+                    to_rgba(tokens.utility.background),
+                    to_rgba(tokens.accent),
+                    0.14
+                )
+                .a,
+                0.0,
+                &material,
+            )
+        );
+        // The clear pressed face stays optically clear with the same tighter
+        // shadow as the tinted pressed face.
+        let pressed_clear = clear_pressed_face(&tokens);
+        assert_eq!((pressed_clear.top.a, pressed_clear.bottom.a), (0., 0.));
+        assert_eq!(pressed_clear.highlight, pressed.highlight);
+        assert_eq!(pressed_clear.shadows.len(), pressed.shadows.len());
+        assert_eq!(
+            pressed_clear.shadows[0].blur_radius,
+            pressed.shadows[0].blur_radius
+        );
+        assert!(pressed.shadows[0].blur_radius < raised.shadows[0].blur_radius);
         // The interior follows 1 - transmittance and the rim absorbs more.
         assert!(selected.bottom.a > selected.top.a);
         assert!(selected.top.a > 0.);
@@ -970,13 +1051,13 @@ mod tests {
         let accent = to_rgba(tokens.accent);
         // Idle backgroundless buttons stay transparent even in opaque fallback.
         assert_eq!(
-            opaque_fallback_fill(None, base, accent, false, false, false),
+            opaque_fallback_fill(None, base, accent, false, false, false, true),
             None
         );
-        let hovered = opaque_fallback_fill(None, base, accent, false, true, false);
-        let pressed = opaque_fallback_fill(None, base, accent, false, false, true);
-        let selected = opaque_fallback_fill(None, base, accent, true, false, false);
-        let selected_pressed = opaque_fallback_fill(None, base, accent, true, false, true);
+        let hovered = opaque_fallback_fill(None, base, accent, false, true, false, true);
+        let pressed = opaque_fallback_fill(None, base, accent, false, false, true, true);
+        let selected = opaque_fallback_fill(None, base, accent, true, false, false, true);
+        let selected_pressed = opaque_fallback_fill(None, base, accent, true, false, true, true);
         assert_eq!(
             hovered,
             Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.08))
@@ -996,12 +1077,33 @@ mod tests {
         // Raised buttons keep their opaque base fill at rest and tint on selection.
         let fill = raised.fill.map(to_rgba);
         assert_eq!(
-            opaque_fallback_fill(fill, base, accent, false, false, false).map(|c| c.a),
+            opaque_fallback_fill(fill, base, accent, false, false, false, true).map(|c| c.a),
             Some(1.)
         );
         assert_ne!(
-            opaque_fallback_fill(fill, base, accent, false, false, false),
-            opaque_fallback_fill(fill, base, accent, true, false, false)
+            opaque_fallback_fill(fill, base, accent, false, false, false, true),
+            opaque_fallback_fill(fill, base, accent, true, false, false, true)
+        );
+        assert!(Style::default().press_tint);
+        assert!(!Style::default().without_press_tint().press_tint);
+        assert!(!Style::default().with_press_tint(false).press_tint);
+        assert!(
+            Style::default()
+                .without_press_tint()
+                .with_press_tint(true)
+                .press_tint
+        );
+        assert_eq!(
+            opaque_fallback_fill(None, base, accent, false, false, true, false),
+            None
+        );
+        assert_eq!(
+            opaque_fallback_fill(None, base, accent, true, false, true, false),
+            Some(blend_toward(base, Rgba { a: 1., ..accent }, 0.22))
+        );
+        assert_eq!(
+            opaque_fallback_fill(fill, base, accent, false, false, true, false).map(|c| c.a),
+            Some(1.)
         );
     }
 }

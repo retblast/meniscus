@@ -489,6 +489,7 @@ impl ProjectiveControl {
             fill,
             ink: Some(to_color(ink)),
             shape,
+            press_tint: true,
         };
         let resolved_role = role.or_else(|| interactive.then_some(Role::Button));
         let mut base = div()
