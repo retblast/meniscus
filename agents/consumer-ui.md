@@ -97,7 +97,7 @@ panel::window_shell("app-window", content, &tokens)
 
 - **Top-level window rounding and `overlay_split`:**
   - Wrap persistent top-level windows in `panel::window_shell(id, content, &tokens)`. It applies `.rounded(px(tokens.radii.container)).overflow_hidden()`, picks the translucent sea-glass layer or solid opaque fallback fill, and emits the root `SurfaceTag::Glass` compositor hint automatically.
-  - For a bar or persistent strip inside an already-rounded window, use `materials::ambient_chrome(content, radius, &tokens)`.
+  - For a bar or persistent strip inside an already-rounded window, use `materials::ambient_chrome(content, radius, &tokens)`. For edge-flush bars that only need selected borders (such as a bottom hairline) or want to hide the sea-glass fill or glass hint, use `materials::ambient_chrome_bottom_edge(id, content, radius, &tokens)` or `materials::ambient_chrome_configured(id, content, radius, AmbientChromeOptions::default().with_edges(ChromeEdges::BOTTOM).with_fill(...).with_glass_hint(...), &tokens)`.
   - Pass `overlay_split: true` to `compositor::configure_window(window, &tokens, true)` for windows that use translucent sea-glass chrome, rounded corners, or overlay pebbles so compositor blur/refraction follows the root and child `SurfaceTag` hints. Pass `false` only for strictly opaque windows (when blur is unavailable or `force_opaque` is set, `configure_window` disables the split automatically). Visual effects are always compositor-owned; `pressable_frost_panel` has no client-side `RefractionPaint` fallback. With `overlay_split: true`, the compositor runs per-region backdrop passes for tagged regions on tiled overlay subsurfaces — see `agents/compositor-contract.md` (fixed in `retblast/rcomp@e91b730` and `retblast/rcomp@e18c474`; `rterm` visual verification pending under #113).
   - Never wrap `panel::frost_panel` or `panel::window_shell` inside a square backing `div().bg(...)`; that squares off the outer corners and breaks the rounded opaque/reduced-transparency fallback.
   - Clipping or scrolling containers: wrap their content in
@@ -407,6 +407,13 @@ toast_card(
 ```
 
 Note that `toast_card` callbacks take `(&mut Window, &mut App)`, not `cx.listener` directly; capture `cx.weak_entity()` inside the closure. For animated slide/fade lifecycles, use `toast::ToastRenderer`.
+
+For countdown accent washes and pointer hover-hold:
+
+- `ToastPresenter::set_hovered(hovered, now)` freezes timed deadlines without bumping `revision`. On pointer leave, it enforces at least `TOAST_RESUME_GRACE` (1500 ms, capped to the toast duration) while preserving longer remaining times. Persistent toasts (`duration: None`) are unaffected.
+- `ToastPresenter::remaining(now)` and `ToastPresenter::countdown_coverage(now)` expose the remaining duration and `0.0..=1.0` coverage.
+- `ToastFrame::coverage` (plus `ToastFrame::new(data, pose)` and `.with_coverage(coverage)`) passes countdown coverage to `ToastRenderer::render` or `ToastRenderer::render_interactive(..., on_hover)`.
+- `toast_card_with_countdown(data, coverage, tokens, cx, on_open, on_action, on_dismiss, on_hover)` paints a left-anchored translucent accent wash using `resolve_countdown_wash(tokens)` (keeping `>= 4.5:1` contrast over worst-case dark/light backdrops) and steps discretely in 10% increments under `reduced_motion`. `toast_card` remains a wrapper with `coverage: None` and a no-op hover hook.
 
 ### 5.12 Smooth resizing (`meniscus_ui::smooth_resize`)
 
