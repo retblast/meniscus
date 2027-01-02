@@ -47,7 +47,11 @@ surface composed by `rcomp` with explicit IPC for `EmbedHostEvent`.
 | --- | --- |
 | `ComponentId` | Stable identifier for an embedded component instance. |
 | `ComponentCapabilities` | Least-privilege capability flags (`clipboard`, `filesystem`, `spawn_process`, `preview_overlay`, `open_external`). Default is all `false`. |
-| `EmbedHostEvent` | Events emitted to the host: `CwdChanged`, `SelectionChanged`, `OpenPath`, `RequestPreview`, `DismissPreview`, `TitleChanged`, `Status`. |
+| `EmbedHostEvent` | Events emitted to the host: `CwdChanged`, `SelectionChanged`, `OpenPath`, `RequestPreview`, `DismissPreview`, `TitleChanged`, `Status`, `StatusItemsChanged`. |
+| `EmbeddedStatusItem` | Structured status bar entry (`id`, `label`, `tooltip`, `icon`, `alignment`, `tone`, `priority`, `interactive`) with `namespaced_id`. |
+| `StatusItemAlignment` | Preferred host status bar side: `Leading` or `Trailing` (default). |
+| `StatusItemTone` | Semantic tone mapped by the host to `Tokens`: `Neutral`, `Accent`, `Warning`, `Danger`. |
+| `resolve_status_items` | Namespaces guest item IDs, applies host interactivity policy, and sorts by descending `priority` then ascending `id`. |
 | `EmbedStatus` | Slot lifecycle state: `Ready`, `Loading`, `Unavailable { summary }`, `Failed { summary }`. |
 | `EmbedSlotOptions` | Corner radius, compositor clipping flag, and optional `aria_label`. Use `for_tokens` or `from_tab_radius`. |
 | `embed_slot` | Clips the child to `corner_radius`, sets `min_w_0` / `min_h_0`, applies `Role::Region` when labeled, and wraps in `compositor::clip_region` when enabled. |
@@ -62,6 +66,7 @@ surface composed by `rcomp` with explicit IPC for `EmbedHostEvent`.
 5. **Fail-closed recovery:** Render `unavailable_card` when the guest returns `EmbedStatus::Unavailable` or `EmbedStatus::Failed`. Never leave a blank area or panic.
 6. **Least-privilege capabilities:** Start from `ComponentCapabilities::none()` and grant only the flags the host explicitly approves.
 7. **Pin parity:** Run `scripts/check-pin-parity` across workspace crates so `meniscus`, `gpui`, and `wgpu` stay on matching revisions.
+8. **Status bar item inheritance:** Guests emit `EmbedHostEvent::StatusItemsChanged(Vec<EmbeddedStatusItem>)` instead of drawing a duplicate inner status bar inside the embedded slot. The host namespaces IDs with `EmbeddedStatusItem::namespaced_id` (or `resolve_status_items`), renders items using host `Tokens`, keeps higher-`priority` items when narrow, may disable guest `interactive` actions via host policy, and clears guest items on unmount, `EmbedStatus::Unavailable`, or `EmbedStatus::Failed`.
 
 ## Repo scaffolding checklist
 

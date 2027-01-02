@@ -91,6 +91,151 @@ impl ComponentCapabilities {
     }
 }
 
+/// Preferred side of the host status bar for an [`EmbeddedStatusItem`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StatusItemAlignment {
+    /// Place on the leading (left) side of the host status bar.
+    Leading,
+
+    /// Place on the trailing (right) side of the host status bar.
+    #[default]
+    Trailing,
+}
+
+/// Semantic tone for an [`EmbeddedStatusItem`], rendered using host `Tokens`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StatusItemTone {
+    /// Standard chrome ink.
+    #[default]
+    Neutral,
+
+    /// Active accent highlight.
+    Accent,
+
+    /// Caution or degraded state.
+    Warning,
+
+    /// Error or failed state.
+    Danger,
+}
+
+/// Status bar item declared by an embedded component for the host status bar.
+///
+/// Guests emit these items through [`EmbedHostEvent::StatusItemsChanged`] so
+/// the host renders them natively with host `Tokens` instead of duplicating a
+/// second status bar inside the embedded slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EmbeddedStatusItem {
+    /// Stable identifier scoped to the owning embedded component.
+    pub id: SharedString,
+
+    /// Short human-readable label.
+    pub label: SharedString,
+
+    /// Optional tooltip or expanded description.
+    pub tooltip: Option<SharedString>,
+
+    /// Optional bundled icon rendered beside `label`.
+    pub icon: Option<IconName>,
+
+    /// Preferred placement side in the host status bar.
+    pub alignment: StatusItemAlignment,
+
+    /// Semantic tone mapped by the host to its active `Tokens`.
+    pub tone: StatusItemTone,
+
+    /// Overflow priority; higher values stay visible longer when narrow.
+    pub priority: i16,
+
+    /// Whether clicking the item should invoke a host-routed guest action.
+    pub interactive: bool,
+}
+
+impl EmbeddedStatusItem {
+    /// Create a neutral trailing status item with `id` and `label`.
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            tooltip: None,
+            icon: None,
+            alignment: StatusItemAlignment::Trailing,
+            tone: StatusItemTone::Neutral,
+            priority: 0,
+            interactive: false,
+        }
+    }
+
+    /// Set an optional tooltip description.
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// Set an optional bundled icon.
+    pub fn with_icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Set the preferred host status bar alignment.
+    pub fn with_alignment(mut self, alignment: StatusItemAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    /// Set the semantic tone.
+    pub fn with_tone(mut self, tone: StatusItemTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// Set the overflow priority (higher stays visible when narrow).
+    pub fn with_priority(mut self, priority: i16) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Declare whether the item requests a host-routed click action.
+    pub fn with_interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
+    /// Return a host-safe identifier namespaced by `component`.
+    pub fn namespaced_id(&self, component: &ComponentId) -> SharedString {
+        SharedString::from(format!("{component}:{}", self.id))
+    }
+}
+
+/// Namespace, sort, and apply host interactivity policy to guest status items.
+///
+/// Items are sorted by descending `priority`, then ascending namespaced `id`,
+/// so narrow status bars keep higher-priority items deterministically.
+pub fn resolve_status_items(
+    component: &ComponentId,
+    items: &[EmbeddedStatusItem],
+    allow_interactive: bool,
+) -> Vec<EmbeddedStatusItem> {
+    let mut resolved: Vec<EmbeddedStatusItem> = items
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.id = item.namespaced_id(component);
+            if !allow_interactive {
+                item.interactive = false;
+            }
+            item
+        })
+        .collect();
+    resolved.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| a.id.as_ref().cmp(b.id.as_ref()))
+    });
+    resolved
+}
+
 /// Events emitted by an embedded component to its host application.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EmbedHostEvent {
@@ -114,6 +259,9 @@ pub enum EmbedHostEvent {
 
     /// The embedded component emitted a short status message for host chrome.
     Status(SharedString),
+
+    /// The embedded component replaced its contributed host status bar items.
+    StatusItemsChanged(Vec<EmbeddedStatusItem>),
 }
 
 /// Lifecycle status of an embedded component slot.
@@ -330,5 +478,55 @@ mod tests {
                 summary: SharedString::from("Service offline"),
             }
         );
+    }
+
+    #[test]
+    fn test_embed_status_item_builders_and_namespacing() {
+        let component = ComponentId::new("rfiles-main");
+        let item = EmbeddedStatusItem::new("selection", "3 selected")
+            .with_tooltip("3 files selected in ~/Videos")
+            .with_icon(IconName::CircleAlert)
+            .with_alignment(StatusItemAlignment::Leading)
+            .with_tone(StatusItemTone::Accent)
+            .with_priority(10)
+            .with_interactive(true);
+
+        assert_eq!(item.id.as_ref(), "selection");
+        assert_eq!(item.label.as_ref(), "3 selected");
+        assert_eq!(item.alignment, StatusItemAlignment::Leading);
+        assert_eq!(item.tone, StatusItemTone::Accent);
+        assert_eq!(item.priority, 10);
+        assert!(item.interactive);
+        assert_eq!(
+            item.namespaced_id(&component).as_ref(),
+            "rfiles-main:selection"
+        );
+    }
+
+    #[test]
+    fn test_embed_status_items_resolve_priority_and_policy() {
+        let component = ComponentId::new("rterm-1");
+        let items = vec![
+            EmbeddedStatusItem::new("cwd", "~/meniscus")
+                .with_priority(5)
+                .with_interactive(true),
+            EmbeddedStatusItem::new("exit", "exit 1")
+                .with_tone(StatusItemTone::Danger)
+                .with_priority(20)
+                .with_interactive(true),
+            EmbeddedStatusItem::new("cols", "120x36").with_priority(5),
+        ];
+
+        let locked = resolve_status_items(&component, &items, false);
+        assert_eq!(
+            locked.iter().map(|i| i.id.as_ref()).collect::<Vec<_>>(),
+            vec!["rterm-1:exit", "rterm-1:cols", "rterm-1:cwd"]
+        );
+        assert!(locked.iter().all(|i| !i.interactive));
+
+        let interactive = resolve_status_items(&component, &items, true);
+        assert!(interactive[0].interactive);
+        assert!(!interactive[1].interactive);
+        assert!(interactive[2].interactive);
     }
 }
