@@ -25,7 +25,8 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, Role, SharedString, Toggled, Window, div, prelude::*, px,
+    MouseDownEvent, Role, SharedString, Toggled, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 
 use crate::icons::{IconName, icon as render_icon};
@@ -33,6 +34,16 @@ use crate::theme::{ControlState, Tokens, controls, materials, pebble};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// Trailing selection indicator for mutually exclusive choice rows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ChoiceStyle {
+    /// Standard row hug selection without a trailing radio indicator.
+    #[default]
+    None,
+    /// Right-side accent wash and trailing capsule mark for radio-style choices.
+    TrailingFill,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RowPress {
@@ -53,6 +64,7 @@ pub struct Row {
     aria_selected: Option<bool>,
     aria_toggled: Option<bool>,
     selected: Option<bool>,
+    choice_style: ChoiceStyle,
     leading_icon: Option<IconName>,
     leading_icon_ink: Option<gpui::Rgba>,
     leading: Option<AnyElement>,
@@ -82,6 +94,7 @@ impl Row {
             aria_selected: None,
             aria_toggled: None,
             selected: None,
+            choice_style: ChoiceStyle::None,
             leading_icon: None,
             leading_icon_ink: None,
             leading: None,
@@ -117,6 +130,26 @@ impl Row {
             ControlState::Resting
         };
         self
+    }
+
+    /// Choose how mutually exclusive selection is indicated inside the row.
+    pub fn choice_style(mut self, style: ChoiceStyle) -> Self {
+        self.choice_style = style;
+        self
+    }
+
+    /// Configure this row as a mutually exclusive radio choice with a trailing
+    /// accent wash and capsule mark instead of a circular bullseye dot.
+    ///
+    /// Explicit [`Row::aria_selected`] and [`Row::aria_toggled`] calls win
+    /// regardless of builder order.
+    pub fn radio_choice(mut self, selected: bool) -> Self {
+        self.role = Some(Role::RadioButton);
+        self.choice_style = ChoiceStyle::TrailingFill;
+        if self.aria_selected.is_none() && self.aria_toggled.is_none() {
+            self.aria_toggled = Some(selected);
+        }
+        self.selected(selected)
     }
 
     /// Draw a full-width row (the default) or a fit-content tile.
@@ -431,9 +464,43 @@ impl Row {
                 .child(label)
                 .when_some(secondary, |row, text| row.child(text));
         }
+        let choice_selected = self.choice_style == ChoiceStyle::TrailingFill && selected;
+        let choice_wash = choice_selected.then(|| {
+            let mut right = materials::to_rgba(tokens.accent);
+            right.a = if tokens.preferences().high_contrast {
+                0.18
+            } else {
+                0.14
+            };
+            let mut left = right;
+            left.a = 0.;
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(left, 0.35),
+                    linear_color_stop(right, 1.),
+                ))
+        });
+        let choice_mark = choice_selected.then(|| {
+            let mark_color = if tokens.preferences().high_contrast {
+                materials::to_rgba(tokens.accent_ink)
+            } else {
+                materials::to_rgba(tokens.accent_mark)
+            };
+            div()
+                .flex_shrink_0()
+                .w(px(3.))
+                .h(px((tokens.controls.target - 12.).max(8.)))
+                .rounded_full()
+                .bg(mark_color)
+        });
         let content = content
             .when_some(hint, |row, text| row.child(text))
-            .when_some(trailing, |row, text| row.child(text));
+            .when_some(trailing, |row, text| row.child(text))
+            .when_some(choice_mark, |row, mark| row.child(mark));
         let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
             div()
                 .relative()
@@ -452,6 +519,7 @@ impl Row {
                     radius,
                     tokens,
                 ))
+                .when_some(choice_wash, |row, wash| row.child(wash))
                 .when_some(pressure_layer, |row, layer| row.child(layer))
                 .child(content)
                 .into_any_element()
@@ -566,5 +634,57 @@ mod tests {
         assert_eq!(Row::face_selected(false, true), Some(true));
         assert_eq!(Row::face_selected(true, false), Some(false));
         assert_eq!(Row::face_selected(true, true), Some(true));
+    }
+
+    #[test]
+    fn test_row_radio_choice_defaults_and_style() {
+        let tokens = Tokens::default();
+        let default = Row::new("plain", "Plain");
+        assert_eq!(default.choice_style, ChoiceStyle::None);
+
+        let selected = Row::new("opt-a", "Option A").radio_choice(true);
+        assert_eq!(selected.role, Some(Role::RadioButton));
+        assert_eq!(selected.choice_style, ChoiceStyle::TrailingFill);
+        assert_eq!(selected.selected, Some(true));
+        assert_eq!(selected.state, ControlState::Selected);
+        assert_eq!(selected.aria_toggled, Some(true));
+        assert_eq!(selected.resolved_aria_selected(), None);
+        assert_eq!(
+            selected.press_wrap(ControlState::Selected),
+            RowPress::None,
+            "passive selected radio choice must not install pressure tracking"
+        );
+        let _ = selected.build(&tokens);
+
+        let unselected = Row::new("opt-b", "Option B").radio_choice(false);
+        assert_eq!(unselected.role, Some(Role::RadioButton));
+        assert_eq!(unselected.choice_style, ChoiceStyle::TrailingFill);
+        assert_eq!(unselected.selected, Some(false));
+        assert_eq!(unselected.state, ControlState::Resting);
+        assert_eq!(unselected.aria_toggled, Some(false));
+        let _ = unselected.build(&tokens);
+    }
+
+    #[test]
+    fn test_row_radio_choice_aria_override_and_disabled() {
+        let tokens = Tokens::default();
+        let toggled_before = Row::new("a", "A").aria_toggled(false).radio_choice(true);
+        assert_eq!(toggled_before.aria_toggled, Some(false));
+        assert_eq!(toggled_before.resolved_aria_selected(), None);
+
+        let toggled_after = Row::new("b", "B").radio_choice(true).aria_toggled(false);
+        assert_eq!(toggled_after.aria_toggled, Some(false));
+        assert_eq!(toggled_after.resolved_aria_selected(), None);
+
+        let selected_before = Row::new("c", "C").aria_selected(false).radio_choice(true);
+        assert_eq!(selected_before.aria_toggled, None);
+        assert_eq!(selected_before.resolved_aria_selected(), Some(false));
+
+        let selected_after = Row::new("d", "D").radio_choice(true).aria_selected(false);
+        assert_eq!(selected_after.resolved_aria_selected(), Some(false));
+
+        let disabled = Row::new("e", "E").radio_choice(true).disabled(true);
+        assert_eq!(disabled.press_wrap(ControlState::Disabled), RowPress::Block);
+        let _ = disabled.build(&tokens);
     }
 }

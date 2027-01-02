@@ -584,6 +584,31 @@
 	pointer-events: none;
 }
 
+/* Radio-choice row variant: trailing accent wash and capsule mark (no bullseye dot). */
+.mn-row-choice {
+	position: relative;
+	overflow: hidden;
+}
+
+.mn-row-choice--selected,
+.mn-row-choice[aria-checked="true"],
+.mn-row-choice[aria-selected="true"] {
+	background: linear-gradient(
+		90deg,
+		transparent 35%,
+		color-mix(in srgb, var(--mn-accent) 14%, transparent) 100%
+	);
+}
+
+.mn-row-choice-mark {
+	flex: 0 0 auto;
+	width: 3px;
+	height: calc(var(--mn-control-target, 30px) - 12px);
+	border-radius: 999px;
+	background: var(--mn-accent-mark, var(--mn-accent-ink));
+	pointer-events: none;
+}
+
 /* OSD pill, dark-frost tooltip, toast card and dock tile surfaces. */
 .mn-osd {
 	display: inline-flex;
