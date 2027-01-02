@@ -355,8 +355,8 @@
 		justify-content: space-between;
 		text-align: left;
 		padding: 0 12px;
-		min-height: 40px;
-		border: 1px solid var(--mn-glass-hairline);
+		min-height: 44px;
+		border: 1px solid rgba(24, 50, 71, 0.08);
 		background: transparent;
 	}
 
@@ -369,18 +369,68 @@
 	.mn-row-choice--selected,
 	.mn-row-choice[aria-checked="true"] {
 		background: transparent;
-		border-color: color-mix(in srgb, var(--mn-accent) 24%, transparent);
+		border-color: color-mix(in srgb, var(--mn-accent) 22%, rgba(255, 255, 255, 0.35));
+		box-shadow:
+			0 2px 10px color-mix(in srgb, var(--mn-accent) 10%, rgba(24, 42, 56, 0.05)),
+			inset 0 1px 0 rgba(255, 255, 255, 0.38);
 		color: var(--mn-ink);
 	}
 
-	.mn-row-choice:hover {
+	.mn-row-choice:not(:disabled):hover {
 		background: transparent;
-		border-color: rgba(24, 50, 71, 0.16);
+		border-color: color-mix(in srgb, var(--mn-accent) 20%, rgba(24, 50, 71, 0.14));
+	}
+
+	.mn-row-choice:not(:disabled):hover .mn-row-choice-bead {
+		background: color-mix(in srgb, var(--mn-accent) 55%, var(--mn-ink-3));
 	}
 
 	body.contrast .mn-row-choice--selected,
 	body.contrast .mn-row-choice[aria-checked="true"] {
-		border-color: var(--mn-accent-ink);
+		border: 1.5px solid var(--mn-accent-ink);
+		box-shadow: none;
+	}
+
+	.host-statusbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 6px 10px;
+		border-radius: var(--mn-radius-chip);
+		border: 1px solid var(--mn-glass-hairline);
+		background: color-mix(in srgb, var(--mn-fallback-glass) 84%, var(--mn-accent) 6%);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.sb-group {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.sb-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 7px;
+		border-radius: 999px;
+		background: rgba(24, 42, 56, 0.07);
+		color: var(--mn-ink);
+	}
+
+	.sb-chip.accent {
+		background: color-mix(in srgb, var(--mn-accent) 16%, transparent);
+		color: var(--mn-accent-ink);
+		font-weight: 600;
+	}
+
+	.sb-chip.danger {
+		background: var(--mn-danger-wash);
+		color: var(--mn-danger);
+		font-weight: 600;
 	}
 
 	.choice-main {
@@ -728,48 +778,53 @@
 		<!-- 2. Radio-choice rows vs segmented -->
 		<section class="panel" id="section-radio">
 			<div class="panel-head">
-				<h2>2. Animated Radio Pebbles (<code>ChoiceStyle::SlidingTint</code>)</h2>
-				<span class="badge landed">animated</span>
+				<h2>2. Sea-Glass Lens Radio Pebbles (<code>ChoiceStyle::SeaGlassLens</code>)</h2>
+				<span class="badge landed">polished</span>
 			</div>
-			<p class="note">Click any option to glide the accent tint smoothly right (selected) or back left (unselected). On hover, the opposite side stays colorless.</p>
+			<p class="note">No bullseye dot, no hard slab. A feathered liquid wash sweeps softly in from the right edge with a top glass chamfer and a trailing dewdrop bead that elongates from 6&nbsp;px to 18&nbsp;px. Left side stays clear on hover.</p>
 			<div class="row-list" role="radiogroup" aria-label="Default terminal profile" id="radio-list">
 				<button class="mn-row mn-row-choice mn-row-choice--selected" type="button" role="radio" aria-checked="true" data-choice="sea-glass">
-					<span class="mn-row-choice-pill" aria-hidden="true"></span>
+					<span class="mn-row-choice-lens" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">Sea Glass</span>
 						<span class="choice-sub">Translucent optical chrome</span>
 					</span>
 					<span class="choice-trailing">
 						<span>Default</span>
+						<span class="mn-row-choice-bead" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="river-slate">
-					<span class="mn-row-choice-pill" aria-hidden="true"></span>
+					<span class="mn-row-choice-lens" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">River Slate</span>
 						<span class="choice-sub">Opaque mineral companion</span>
 					</span>
 					<span class="choice-trailing">
 						<span>Ctrl+2</span>
+						<span class="mn-row-choice-bead" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" data-choice="high-contrast">
-					<span class="mn-row-choice-pill" aria-hidden="true"></span>
+					<span class="mn-row-choice-lens" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">High Contrast</span>
 						<span class="choice-sub">Untinted solid surfaces</span>
 					</span>
 					<span class="choice-trailing">
 						<span></span>
+						<span class="mn-row-choice-bead" aria-hidden="true"></span>
 					</span>
 				</button>
 				<button class="mn-row mn-row-choice" type="button" role="radio" aria-checked="false" aria-disabled="true" disabled>
-					<span class="mn-row-choice-pill" aria-hidden="true"></span>
+					<span class="mn-row-choice-lens" aria-hidden="true"></span>
 					<span class="choice-main">
 						<span class="choice-title">Legacy Gloss (disabled)</span>
 						<span class="choice-sub">Removed; press blocked</span>
 					</span>
-					<span class="choice-trailing"></span>
+					<span class="choice-trailing">
+						<span class="mn-row-choice-bead" aria-hidden="true"></span>
+					</span>
 				</button>
 			</div>
 
@@ -875,6 +930,16 @@
 					<p id="fallback-summary"><code>EmbedStatus::Unavailable</code> — provider process is not running. Host stays healthy.</p>
 					<button class="btn-flat" type="button" id="fallback-retry-btn">Retry</button>
 				</div>
+			</div>
+		</div>
+		<div class="host-statusbar" id="host-statusbar" aria-label="Inherited host status bar">
+			<div class="sb-group">
+				<span class="sb-chip accent" title="rfiles-main:selection">rfiles-main: 1 selected</span>
+				<span class="sb-chip" title="rterm-1:cwd">rterm-1: ~/meniscus</span>
+			</div>
+			<div class="sb-group">
+				<span class="sb-chip danger" title="rterm-1:exit">rterm-1: exit 1</span>
+				<span class="sb-chip" title="rterm-1:cols">120&times;36</span>
 			</div>
 		</div>
 	</section>

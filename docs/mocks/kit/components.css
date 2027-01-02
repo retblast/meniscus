@@ -584,31 +584,85 @@
 	pointer-events: none;
 }
 
-/* Sliding-tint radio pebble row: tint slides smoothly right (selected) <-> left (unselected), keeping opposite side colorless even on hover. */
+/* Sea-glass lens radio pebble: feathered accent wash sweeps inward from the right
+ * with a top glass chamfer highlight and a trailing dewdrop bead that elongates
+ * from 6px to 18px on selection. The left side stays clear even on hover. */
 .mn-row-choice {
 	position: relative;
 	overflow: hidden;
 	border-radius: var(--mn-radius-button, 10px);
+	transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.mn-row-choice-pill {
+.mn-row-choice-lens {
 	position: absolute;
 	top: 0;
 	bottom: 0;
-	left: 0;
-	width: 54%;
+	right: 0;
+	width: 72%;
 	border-radius: inherit;
-	background: color-mix(in srgb, var(--mn-accent) 18%, transparent);
-	transform: translateX(0%);
-	transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		color-mix(in srgb, var(--mn-accent) 7%, transparent) 48%,
+		color-mix(in srgb, var(--mn-accent) 18%, transparent) 100%
+	);
+	opacity: 0;
+	transform: scaleX(0);
+	transform-origin: right center;
+	transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 	pointer-events: none;
 	z-index: 0;
 }
 
-.mn-row-choice--selected .mn-row-choice-pill,
-.mn-row-choice[aria-checked="true"] .mn-row-choice-pill,
-.mn-row-choice[aria-selected="true"] .mn-row-choice-pill {
-	transform: translateX(85.185%);
+.mn-row-choice-lens::before {
+	content: "";
+	position: absolute;
+	top: 1px;
+	left: 16%;
+	right: 4px;
+	height: 1px;
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		rgba(255, 255, 255, 0.55) 60%,
+		rgba(255, 255, 255, 0.28) 100%
+	);
+	pointer-events: none;
+}
+
+.mn-row-choice--selected .mn-row-choice-lens,
+.mn-row-choice[aria-checked="true"] .mn-row-choice-lens,
+.mn-row-choice[aria-selected="true"] .mn-row-choice-lens {
+	opacity: 1;
+	transform: scaleX(1);
+}
+
+.mn-row-choice-bead {
+	position: relative;
+	z-index: 1;
+	flex: 0 0 auto;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--mn-ink-3) 48%, transparent);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+	transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+		background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+	pointer-events: none;
+}
+
+.mn-row-choice--selected .mn-row-choice-bead,
+.mn-row-choice[aria-checked="true"] .mn-row-choice-bead,
+.mn-row-choice[aria-selected="true"] .mn-row-choice-bead {
+	width: 18px;
+	background: var(--mn-accent-mark, var(--mn-accent));
+	box-shadow:
+		0 0 10px color-mix(in srgb, var(--mn-accent) 42%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .mn-row-choice:hover,
@@ -616,13 +670,29 @@
 	background: transparent;
 }
 
-body.contrast .mn-row-choice-pill {
-	background: color-mix(in srgb, var(--mn-accent) 24%, transparent);
+body.contrast .mn-row-choice-lens::before {
+	display: none;
+}
+
+body.contrast .mn-row-choice--selected,
+body.contrast .mn-row-choice[aria-checked="true"],
+body.contrast .mn-row-choice[aria-selected="true"] {
 	border: 1.5px solid var(--mn-accent-ink);
 }
 
-body.reduced .mn-row-choice-pill,
-body.reduced-motion .mn-row-choice-pill {
+body.contrast .mn-row-choice--selected .mn-row-choice-bead,
+body.contrast .mn-row-choice[aria-checked="true"] .mn-row-choice-bead,
+body.contrast .mn-row-choice[aria-selected="true"] .mn-row-choice-bead {
+	background: var(--mn-accent-ink);
+	box-shadow: none;
+}
+
+body.reduced .mn-row-choice,
+body.reduced .mn-row-choice-lens,
+body.reduced .mn-row-choice-bead,
+body.reduced-motion .mn-row-choice,
+body.reduced-motion .mn-row-choice-lens,
+body.reduced-motion .mn-row-choice-bead {
 	transition: none;
 }
 

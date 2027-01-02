@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Corners, ElementId, FocusHandle, FontWeight, IntoElement,
     MouseButton, MouseDownEvent, Pixels, Rgba, Role, SharedString, Toggled, Window, canvas, div,
-    point, prelude::*, px, quad, size, transparent_black,
+    linear_color_stop, linear_gradient, point, prelude::*, px, quad, size, transparent_black,
 };
 
 use crate::icons::{IconName, icon as render_icon};
@@ -37,35 +37,42 @@ use crate::theme::{ControlState, CubicBezier, Tokens, controls, materials, pebbl
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
-/// Fraction of the pebble width occupied by the animated accent tint band.
-const SLIDING_TINT_WIDTH_RATIO: f32 = 0.54;
+/// Maximum horizontal reach of the feathered right-side sea-glass lens wash.
+const LENS_MAX_WIDTH_RATIO: f32 = 0.72;
+
+/// Width bounds (logical pixels) for the trailing sea-glass dewdrop bead.
+const BEAD_MIN_WIDTH: f32 = 6.0;
+const BEAD_MAX_WIDTH: f32 = 18.0;
+const BEAD_HEIGHT: f32 = 6.0;
+const BEAD_TRAILING_INSET: f32 = 12.0;
 
 /// Selection indicator style for mutually exclusive choice rows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ChoiceStyle {
-    /// Standard row hug selection without a radio tint indicator.
+    /// Standard row hug selection without a radio indicator.
     #[default]
     None,
 
-    /// Pebble-style choice whose accent tint slides smoothly to the right
-    /// side when selected and back to the left side when unselected, keeping
-    /// the opposite side colorless even on hover.
-    SlidingTint,
+    /// Sea-glass lens radio pebble: a feathered translucent accent wash glides
+    /// smoothly inward from the right edge with a top glass chamfer highlight
+    /// and a trailing sea-glass bead that elongates from a quiet `6px` dewdrop
+    /// into a luminous `18px` capsule. The left side stays clear even on hover.
+    SeaGlassLens,
 }
 
-/// Pure eased animation state for [`ChoiceStyle::SlidingTint`].
+/// Pure eased animation state for [`ChoiceStyle::SeaGlassLens`].
 ///
-/// Position `0.0` places the accent tint on the left side (unselected) and
-/// `1.0` places it on the right side (selected). Reversing mid-flight starts
-/// smoothly from the current eased position.
+/// Position `0.0` is fully retracted (unselected) and `1.0` is fully settled
+/// (selected). Reversing mid-flight starts smoothly from the current eased
+/// position.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SlidingTintState {
+pub struct ChoiceLensState {
     from: f32,
     target: f32,
     started: Instant,
 }
 
-impl SlidingTintState {
+impl ChoiceLensState {
     /// Create a state starting at `from` and easing toward `target`.
     pub fn new(from: f32, target: f32, started: Instant) -> Self {
         Self {
@@ -75,12 +82,12 @@ impl SlidingTintState {
         }
     }
 
-    /// Return the target position (`0.0` left, `1.0` right).
+    /// Return the target position (`0.0` unselected, `1.0` selected).
     pub fn target(self) -> f32 {
         self.target
     }
 
-    /// Return the eased tint position in `0.0..=1.0` at `now`.
+    /// Return the eased lens progress in `0.0..=1.0` at `now`.
     pub fn position(self, now: Instant, duration: Duration, ease: CubicBezier) -> f32 {
         if self.from == self.target || duration.is_zero() {
             return self.target;
@@ -106,15 +113,17 @@ impl SlidingTintState {
     }
 }
 
-/// Compute the horizontal `(left_fraction, width_fraction)` of the sliding
-/// accent band inside the pebble bounds for normalized position `pos`.
-fn sliding_tint_span(pos: f32) -> (f32, f32) {
+/// Compute `(wash_left_fraction, wash_width_fraction, bead_width_px)` for the
+/// sea-glass lens at normalized progress `pos`.
+fn choice_lens_geometry(pos: f32) -> (f32, f32, f32) {
     let clamped = pos.clamp(0., 1.);
-    let travel = 1. - SLIDING_TINT_WIDTH_RATIO;
-    (travel * clamped, SLIDING_TINT_WIDTH_RATIO)
+    let wash_w = LENS_MAX_WIDTH_RATIO * clamped;
+    let wash_left = 1. - wash_w;
+    let bead_w = BEAD_MIN_WIDTH + (BEAD_MAX_WIDTH - BEAD_MIN_WIDTH) * clamped;
+    (wash_left, wash_w, bead_w)
 }
 
-fn sliding_tint_layer(
+fn sea_glass_lens_layer(
     id: SharedString,
     selected: bool,
     tokens: &Tokens,
@@ -128,25 +137,34 @@ fn sliding_tint_layer(
     };
     let ease = tokens.motion.ease_out;
     let accent = materials::to_rgba(tokens.accent);
-    let fill = Rgba {
-        a: if high_contrast { 0.24 } else { 0.18 },
-        ..accent
-    };
-    let border = if high_contrast {
-        materials::to_rgba(tokens.accent_ink)
+    let accent_mark = materials::to_rgba(if high_contrast {
+        tokens.accent_ink
     } else {
-        transparent_black().into()
+        tokens.accent_mark
+    });
+    let resting_bead = materials::to_rgba(
+        tokens
+            .colors
+            .ink_3
+            .with_opacity(meniscus_core::theme::Opacity::from_percent(42)),
+    );
+    let chamfer = Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 0.42,
     };
+    let hc_border = materials::to_rgba(tokens.accent_ink);
     let radius = tokens.radii.button;
-    let element_key = ElementId::Name(SharedString::from(format!("{id}-sliding-tint")));
+    let element_key = ElementId::Name(SharedString::from(format!("{id}-sea-glass-lens")));
     canvas(
         move |_, window, _| {
             window.with_global_id(element_key.clone(), |state_id, window| {
-                window.with_element_state(state_id, |state: Option<SlidingTintState>, window| {
+                window.with_element_state(state_id, |state: Option<ChoiceLensState>, window| {
                     let now = Instant::now();
                     let next = match state {
                         Some(current) => current.retarget(target, now, duration, ease),
-                        None => SlidingTintState::new(target, target, now),
+                        None => ChoiceLensState::new(target, target, now),
                     };
                     let pos = next.position(now, duration, ease);
                     if (pos - target).abs() > 0.001 {
@@ -158,22 +176,97 @@ fn sliding_tint_layer(
         },
         move |bounds: Bounds<Pixels>, pos, window, _| {
             let total_w = f32::from(bounds.size.width);
-            if total_w <= 0. {
+            let total_h = f32::from(bounds.size.height);
+            if total_w <= 0. || total_h <= 0. {
                 return;
             }
-            let (left_frac, width_frac) = sliding_tint_span(pos);
-            let band = Bounds::new(
-                point(bounds.origin.x + px(total_w * left_frac), bounds.origin.y),
-                size(px(total_w * width_frac), bounds.size.height),
+            let (wash_left, wash_w, bead_w) = choice_lens_geometry(pos);
+            let clamped = pos.clamp(0., 1.);
+
+            // Feathered right-to-left liquid accent wash.
+            if wash_w > 0.001 {
+                let wash_bounds = Bounds::new(
+                    point(bounds.origin.x + px(total_w * wash_left), bounds.origin.y),
+                    size(px(total_w * wash_w), bounds.size.height),
+                );
+                let mut left_stop = accent;
+                left_stop.a = 0.;
+                let mut right_stop = accent;
+                right_stop.a = (if high_contrast { 0.24 } else { 0.16 }) * clamped;
+                window.paint_quad(quad(
+                    wash_bounds,
+                    Corners::all(
+                        px(radius).min(wash_bounds.size.width.min(wash_bounds.size.height) / 2.),
+                    ),
+                    linear_gradient(
+                        90.,
+                        linear_color_stop(left_stop, 0.0),
+                        linear_color_stop(right_stop, 1.0),
+                    ),
+                    px(0.),
+                    transparent_black(),
+                    gpui::BorderStyle::Solid,
+                ));
+
+                // Top inner glass chamfer highlight for sea-glass depth.
+                if !high_contrast {
+                    let bevel_bounds = Bounds::new(
+                        point(
+                            bounds.origin.x + px(total_w * wash_left + 4.),
+                            bounds.origin.y + px(1.),
+                        ),
+                        size(px((total_w * wash_w - 8.).max(0.)), px(1.)),
+                    );
+                    let mut bevel_left = chamfer;
+                    bevel_left.a = 0.;
+                    let mut bevel_right = chamfer;
+                    bevel_right.a = chamfer.a * clamped;
+                    window.paint_quad(quad(
+                        bevel_bounds,
+                        Corners::all(px(0.)),
+                        linear_gradient(
+                            90.,
+                            linear_color_stop(bevel_left, 0.0),
+                            linear_color_stop(bevel_right, 1.0),
+                        ),
+                        px(0.),
+                        transparent_black(),
+                        gpui::BorderStyle::Solid,
+                    ));
+                }
+            }
+
+            // High-contrast crisp border on selected choice.
+            if high_contrast && clamped > 0.5 {
+                window.paint_quad(quad(
+                    bounds,
+                    Corners::all(px(radius).min(bounds.size.height / 2.)),
+                    transparent_black(),
+                    px(1.5),
+                    hc_border,
+                    gpui::BorderStyle::Solid,
+                ));
+            }
+
+            // Trailing sea-glass dewdrop bead (6px quiet droplet -> 18px luminous capsule).
+            let bead_x = f32::from(bounds.origin.x) + total_w - BEAD_TRAILING_INSET - bead_w;
+            let bead_y = f32::from(bounds.origin.y) + (total_h - BEAD_HEIGHT) * 0.5;
+            let bead_bounds = Bounds::new(
+                point(px(bead_x), px(bead_y)),
+                size(px(bead_w), px(BEAD_HEIGHT)),
             );
-            let corner = px(radius).min(band.size.width.min(band.size.height) / 2.);
-            let border_width = if high_contrast { px(1.5) } else { px(0.) };
+            let bead_fill = Rgba {
+                r: resting_bead.r + (accent_mark.r - resting_bead.r) * clamped,
+                g: resting_bead.g + (accent_mark.g - resting_bead.g) * clamped,
+                b: resting_bead.b + (accent_mark.b - resting_bead.b) * clamped,
+                a: resting_bead.a + (accent_mark.a - resting_bead.a) * clamped,
+            };
             window.paint_quad(quad(
-                band,
-                Corners::all(corner),
-                fill,
-                border_width,
-                border,
+                bead_bounds,
+                Corners::all(px(BEAD_HEIGHT * 0.5)),
+                bead_fill,
+                px(0.),
+                transparent_black(),
                 gpui::BorderStyle::Solid,
             ));
         },
@@ -276,15 +369,15 @@ impl Row {
         self
     }
 
-    /// Configure this row as a pebble-style mutually exclusive radio choice
-    /// whose accent tint slides smoothly to the right when selected and back
-    /// to the left when unselected.
+    /// Configure this row as a sea-glass lens radio pebble: a feathered accent
+    /// wash glides inward from the right edge with a top glass chamfer and a
+    /// trailing dewdrop bead that elongates when selected.
     ///
     /// Explicit [`Row::aria_selected`] and [`Row::aria_toggled`] calls win
     /// regardless of builder order.
     pub fn radio_choice(mut self, selected: bool) -> Self {
         self.role = Some(Role::RadioButton);
-        self.choice_style = ChoiceStyle::SlidingTint;
+        self.choice_style = ChoiceStyle::SeaGlassLens;
         if self.aria_selected.is_none() && self.aria_toggled.is_none() {
             self.aria_toggled = Some(selected);
         }
@@ -603,22 +696,24 @@ impl Row {
                 .child(label)
                 .when_some(secondary, |row, text| row.child(text));
         }
-        let is_sliding_choice = self.choice_style == ChoiceStyle::SlidingTint;
+        let is_lens_choice = self.choice_style == ChoiceStyle::SeaGlassLens;
         let choice_tint =
-            is_sliding_choice.then(|| sliding_tint_layer(self.id.clone(), selected, tokens));
-        let face_selected = if is_sliding_choice {
+            is_lens_choice.then(|| sea_glass_lens_layer(self.id.clone(), selected, tokens));
+        let face_selected = if is_lens_choice {
             None
         } else {
             Self::face_selected(interactive, selected)
         };
-        let face_style = if is_sliding_choice {
+        let face_style = if is_lens_choice {
             pebble::Style::rounded().without_press_tint()
         } else {
             pebble::Style::rounded()
         };
         let content = content
             .when_some(hint, |row, text| row.child(text))
-            .when_some(trailing, |row, text| row.child(text));
+            .when_some(trailing, |row, text| row.child(text))
+            // Reserve clean breathing room for the trailing sea-glass dewdrop bead.
+            .when(is_lens_choice, |row| row.pr(px(30.)));
         let built = pebble::attach_face(base, radius, tokens, interactive, move |pressure_layer| {
             div()
                 .relative()
@@ -764,7 +859,7 @@ mod tests {
 
         let selected = Row::new("opt-a", "Option A").radio_choice(true);
         assert_eq!(selected.role, Some(Role::RadioButton));
-        assert_eq!(selected.choice_style, ChoiceStyle::SlidingTint);
+        assert_eq!(selected.choice_style, ChoiceStyle::SeaGlassLens);
         assert_eq!(selected.selected, Some(true));
         assert_eq!(selected.state, ControlState::Selected);
         assert_eq!(selected.aria_toggled, Some(true));
@@ -778,7 +873,7 @@ mod tests {
 
         let unselected = Row::new("opt-b", "Option B").radio_choice(false);
         assert_eq!(unselected.role, Some(Role::RadioButton));
-        assert_eq!(unselected.choice_style, ChoiceStyle::SlidingTint);
+        assert_eq!(unselected.choice_style, ChoiceStyle::SeaGlassLens);
         assert_eq!(unselected.selected, Some(false));
         assert_eq!(unselected.state, ControlState::Resting);
         assert_eq!(unselected.aria_toggled, Some(false));
@@ -786,12 +881,12 @@ mod tests {
     }
 
     #[test]
-    fn test_row_sliding_tint_motion_and_span() -> Result<(), meniscus_core::Error> {
+    fn test_row_choice_lens_motion_and_geometry() -> Result<(), meniscus_core::Error> {
         let start = Instant::now();
         let duration = Duration::from_millis(200);
-        let ease = CubicBezier::new(0.2, 0.8, 0.2, 1.0)?;
+        let ease = CubicBezier::new(0.22, 1.0, 0.36, 1.0)?;
 
-        let state = SlidingTintState::new(0., 1., start);
+        let state = ChoiceLensState::new(0., 1., start);
         assert_eq!(state.position(start, duration, ease), 0.);
         let mid = state.position(start + Duration::from_millis(100), duration, ease);
         assert!(mid > 0. && mid < 1.);
@@ -808,12 +903,15 @@ mod tests {
         // Reduced motion (Duration::ZERO) snaps immediately.
         assert_eq!(state.position(start, Duration::ZERO, ease), 1.);
 
-        let (left_pos, left_w) = sliding_tint_span(0.);
-        let (right_pos, right_w) = sliding_tint_span(1.);
-        assert_eq!(left_pos, 0.);
-        assert!((left_pos + left_w - SLIDING_TINT_WIDTH_RATIO).abs() < 1e-5);
-        assert!((right_pos + right_w - 1.).abs() < 1e-5);
-        assert!(right_pos > 0.4, "selected tint leaves left side colorless");
+        let (off_left, off_w, off_bead) = choice_lens_geometry(0.);
+        let (on_left, on_w, on_bead) = choice_lens_geometry(1.);
+        assert!((off_left - 1.).abs() < 1e-5);
+        assert_eq!(off_w, 0.);
+        assert_eq!(off_bead, BEAD_MIN_WIDTH);
+        assert!((on_left + on_w - 1.).abs() < 1e-5);
+        assert!((on_w - LENS_MAX_WIDTH_RATIO).abs() < 1e-5);
+        assert_eq!(on_bead, BEAD_MAX_WIDTH);
+        assert!(on_left > 0.25, "selected lens leaves left side colorless");
         Ok(())
     }
 
