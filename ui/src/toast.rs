@@ -8,15 +8,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, FontWeight, Pixels, Role, Size, Window, div, point, prelude::*, px,
-    size,
+    AnyElement, App, Bounds, FontWeight, Pixels, Rgba, Role, Size, Window, div, point, prelude::*,
+    px, relative, size,
 };
 
 use crate::icons::{IconName, icon as render_icon};
+use crate::theme::color::{Color, MIN_TEXT_CONTRAST};
 use crate::theme::{CubicBezier, Tokens, controls, materials, pebble};
 
 /// How long a toast stays on screen before timing out.
 pub const TOAST_DURATION: Duration = Duration::from_secs(5);
+
+/// Minimum time remaining after pointer leaves a hovered toast.
+pub const TOAST_RESUME_GRACE: Duration = Duration::from_millis(1500);
 
 /// Toast card width in logical pixels.
 pub const TOAST_WIDTH: f32 = 352.;
@@ -140,19 +144,82 @@ pub struct ToastEntry {
 pub struct ToastPresenter {
     current: Option<ToastEntry>,
     revision: u64,
+    hovered: bool,
+    suspended_remaining: Option<Duration>,
 }
 
 impl ToastPresenter {
     /// Replace the current toast with `data`. Each toast carries its own
     /// deadline so an earlier timeout cannot clear a later replacement.
+    ///
+    /// While hovered, a replacement timed toast starts held with its full
+    /// duration suspended so its countdown restarts at full coverage.
     pub fn present(&mut self, data: ToastData, version: u64, now: Instant) {
-        let until = data.duration.map(|duration| now + duration);
+        let (until, suspended) = if self.hovered {
+            (None, data.duration)
+        } else {
+            (data.duration.map(|duration| now + duration), None)
+        };
+        self.suspended_remaining = suspended;
         self.current = Some(ToastEntry {
             data,
             version,
             until,
         });
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Update pointer hover state for the current toast.
+    ///
+    /// Entering hover freezes the remaining timeout without bumping
+    /// [`Self::revision`]. Leaving hover resumes the deadline with at least
+    /// [`TOAST_RESUME_GRACE`] (capped to the toast's total duration).
+    /// Persistent toasts are unaffected.
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
+        if hovered == self.hovered {
+            return;
+        }
+        self.hovered = hovered;
+        if let Some(entry) = self.current.as_mut() {
+            if entry.data.duration.is_none() {
+                self.suspended_remaining = None;
+                return;
+            }
+            if hovered {
+                if let Some(deadline) = entry.until.take() {
+                    self.suspended_remaining = Some(deadline.saturating_duration_since(now));
+                }
+            } else if let Some(rem) = self.suspended_remaining.take() {
+                let grace = entry
+                    .data
+                    .duration
+                    .map_or(TOAST_RESUME_GRACE, |d| TOAST_RESUME_GRACE.min(d));
+                entry.until = Some(now + rem.max(grace));
+            }
+        }
+    }
+
+    /// Whether the pointer is currently hovering the toast.
+    pub fn is_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    /// Remaining timeout duration at `now`, or `None` when empty or persistent.
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        let entry = self.current.as_ref()?;
+        entry.data.duration?;
+        if let Some(rem) = self.suspended_remaining {
+            return Some(rem);
+        }
+        entry
+            .until
+            .map(|deadline| deadline.saturating_duration_since(now))
+    }
+
+    /// Fraction of timeout remaining in `0.0..=1.0`, or `None` when empty or persistent.
+    pub fn countdown_coverage(&self, now: Instant) -> Option<f32> {
+        let entry = self.current.as_ref()?;
+        countdown_coverage(self.remaining(now), entry.data.duration)
     }
 
     /// Drop the toast once its deadline has passed. Persistent toasts have
@@ -172,6 +239,8 @@ impl ToastPresenter {
 
     /// Clear the current toast immediately.
     pub fn clear(&mut self) {
+        self.hovered = false;
+        self.suspended_remaining = None;
         if self.current.take().is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
@@ -310,6 +379,127 @@ impl ToastMotion {
     }
 }
 
+/// Fraction of remaining toast duration in `0.0..=1.0`, or `None` for
+/// persistent or zero-duration toasts.
+pub fn countdown_coverage(remaining: Option<Duration>, total: Option<Duration>) -> Option<f32> {
+    let (rem, total) = (remaining?, total?);
+    if total.is_zero() {
+        return None;
+    }
+    Some((rem.as_secs_f32() / total.as_secs_f32()).clamp(0.0, 1.0))
+}
+
+/// Clamp `coverage` to `0.0..=1.0`; under reduced motion, snap upward in
+/// discrete 10% steps while preserving exact `0.0`.
+pub fn step_coverage(coverage: f32, reduced_motion: bool) -> f32 {
+    let clamped = coverage.clamp(0.0, 1.0);
+    if reduced_motion && clamped > 0.0 {
+        (clamped * 10.0).ceil() / 10.0
+    } else {
+        clamped
+    }
+}
+
+/// Contrast-resolved colors for the toast countdown accent wash.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CountdownPalette {
+    pub wash: Rgba,
+    pub ink: Rgba,
+    pub muted: Rgba,
+}
+
+fn color_with_alpha(color: Color, alpha: f32) -> Color {
+    Color::from_rgba(
+        color.red as f32 / 255.0,
+        color.green as f32 / 255.0,
+        color.blue as f32 / 255.0,
+        alpha.clamp(0.0, 1.0),
+    )
+}
+
+fn min_contrast_over(ink: Color, surfaces: &[Color]) -> f64 {
+    surfaces
+        .iter()
+        .map(|surface| ink.contrast_ratio(*surface))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Resolve the translucent accent wash and text colors for a toast countdown
+/// wipe so ink and muted text keep at least [`MIN_TEXT_CONTRAST`] (4.5:1) over
+/// worst-case dark/light backdrops.
+pub fn resolve_countdown_wash(tokens: &Tokens) -> CountdownPalette {
+    let (frost_rgba, ink_rgba, muted_rgba) = materials::frost_palette(tokens);
+    let frost = materials::to_color(frost_rgba);
+    let ink = materials::to_color(ink_rgba);
+    let muted = materials::to_color(muted_rgba);
+    let accent = tokens.accent;
+    let hc = tokens.preferences().high_contrast;
+
+    let bases: Vec<Color> = if tokens.uses_solid_fallbacks() {
+        vec![frost]
+    } else {
+        vec![
+            frost.over(Color::from_rgb(0x18, 0x1D, 0x21)),
+            frost.over(Color::from_rgb(0xF5, 0xF7, 0xF9)),
+        ]
+    };
+
+    let target_alpha = if hc { 0.36_f32 } else { 0.24_f32 };
+    let min_alpha = 0.06_f32;
+    let blended = |alpha: f32| -> Vec<Color> {
+        let wash = color_with_alpha(accent, alpha);
+        bases.iter().map(|base| wash.over(*base)).collect()
+    };
+
+    let chosen_alpha = if min_contrast_over(ink, &blended(target_alpha)) >= MIN_TEXT_CONTRAST {
+        target_alpha
+    } else if min_contrast_over(ink, &blended(min_alpha)) >= MIN_TEXT_CONTRAST {
+        let mut lo = min_alpha;
+        let mut hi = target_alpha;
+        for _ in 0..16 {
+            let mid = (lo + hi) * 0.5;
+            if min_contrast_over(ink, &blended(mid)) >= MIN_TEXT_CONTRAST {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    } else {
+        if hc { 0.28_f32 } else { 0.14_f32 }
+    };
+
+    let surfaces = blended(chosen_alpha);
+    let resolved_ink = if min_contrast_over(ink, &surfaces) >= MIN_TEXT_CONTRAST {
+        ink
+    } else {
+        [
+            tokens.colors.ink,
+            tokens.colors.ink_inverse,
+            tokens.accent_ink,
+            Color::black(),
+            Color::white(),
+        ]
+        .into_iter()
+        .max_by(|a, b| {
+            min_contrast_over(*a, &surfaces).total_cmp(&min_contrast_over(*b, &surfaces))
+        })
+        .unwrap_or(ink)
+    };
+
+    let resolved_muted = if min_contrast_over(muted, &surfaces) >= MIN_TEXT_CONTRAST {
+        muted
+    } else {
+        resolved_ink
+    };
+
+    CountdownPalette {
+        wash: materials::to_rgba(color_with_alpha(accent, chosen_alpha)),
+        ink: materials::to_rgba(resolved_ink),
+        muted: materials::to_rgba(resolved_muted),
+    }
+}
+
 /// Render the notification card. `on_open` activates the body default
 /// action or opens the notification's target; `on_action` receives the
 /// action key; `on_dismiss` closes the card.
@@ -321,20 +511,59 @@ pub fn toast_card(
     on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let (_, ink, muted) = materials::frost_palette(tokens);
+    toast_card_with_countdown(
+        data,
+        None,
+        tokens,
+        cx,
+        on_open,
+        on_action,
+        on_dismiss,
+        |_, _, _| {},
+    )
+}
+
+/// Render the notification card with an optional countdown accent wash wipe
+/// (`coverage` in `0.0..=1.0`) and pointer hover callback.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches toast_card callbacks plus coverage and hover hook"
+)]
+pub fn toast_card_with_countdown(
+    data: &ToastData,
+    coverage: Option<f32>,
+    tokens: &Tokens,
+    cx: &App,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    on_hover: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let prefs = tokens.preferences();
+    let (_, base_ink, base_muted) = materials::frost_palette(tokens);
+    let palette = coverage.map(|_| resolve_countdown_wash(tokens));
+    let (ink, muted) = palette
+        .map(|p| (p.ink, p.muted))
+        .unwrap_or((base_ink, base_muted));
     let on_open = Rc::new(on_open);
     let on_action = Rc::new(on_action);
     let on_dismiss = Rc::new(on_dismiss);
-    let card = div()
+    let stepped_cov = coverage
+        .map(|raw| step_coverage(raw, prefs.reduced_motion))
+        .filter(|cov| *cov > 0.0);
+    let mut card = div()
         .id("notification-toast")
         .role(Role::Alert)
         .aria_label(format!("{}: {}", data.app, data.summary))
         .relative()
         .size_full()
+        .rounded(px(tokens.radii.container))
+        .overflow_hidden()
+        .on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
         .child(crate::theme::compositor::surface_hint(
             tokens.radii.container,
             crate::theme::SurfaceTag::Frost,
-            tokens.preferences(),
+            prefs,
         ))
         .p_3()
         .flex()
@@ -343,6 +572,29 @@ pub fn toast_card(
         .text_color(ink)
         .text_size(px(materials::BODY_SIZE))
         .font(materials::ui_font(cx));
+    if let (Some(cov), Some(p)) = (stepped_cov, palette) {
+        card = card.child(
+            div()
+                .debug_selector(|| "notification-toast-countdown".to_owned())
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(relative(cov))
+                .bg(p.wash),
+        );
+        if prefs.high_contrast {
+            card = card.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .h(px(2.))
+                    .w(relative(cov))
+                    .bg(materials::to_rgba(tokens.accent)),
+            );
+        }
+    }
     let actions = div()
         .debug_selector(|| "notification-toast-actions".to_owned())
         .flex_none()
@@ -423,6 +675,23 @@ pub fn toast_card(
 pub struct ToastFrame<'a> {
     pub data: &'a ToastData,
     pub pose: ToastPose,
+    /// Remaining countdown coverage in `0.0..=1.0`, or `None` for no wipe.
+    pub coverage: Option<f32>,
+}
+
+impl<'a> ToastFrame<'a> {
+    pub fn new(data: &'a ToastData, pose: ToastPose) -> Self {
+        Self {
+            data,
+            pose,
+            coverage: None,
+        }
+    }
+
+    pub fn with_coverage(mut self, coverage: Option<f32>) -> Self {
+        self.coverage = coverage;
+        self
+    }
 }
 
 /// Renderer for the toast card with Meniscus slide/fade motion on a
@@ -449,10 +718,42 @@ impl ToastRenderer {
         on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
         on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let ToastFrame { data, pose } = frame;
+        self.render_interactive(
+            frame,
+            tokens,
+            cx,
+            on_open,
+            on_action,
+            on_dismiss,
+            |_, _, _| {},
+        )
+    }
+
+    /// Render one toast frame with pointer hover forwarding.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors render() plus hover callback"
+    )]
+    pub fn render_interactive(
+        &mut self,
+        frame: ToastFrame<'_>,
+        tokens: &Tokens,
+        cx: &App,
+        on_open: impl Fn(&mut Window, &mut App) + 'static,
+        on_action: impl Fn(&str, &mut Window, &mut App) + 'static,
+        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+        on_hover: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let ToastFrame {
+            data,
+            pose,
+            coverage,
+        } = frame;
         let layout = ToastLayout::new(data, tokens);
         let (frost, _, _) = materials::frost_palette(tokens);
-        let card = toast_card(data, tokens, cx, on_open, on_action, on_dismiss);
+        let card = toast_card_with_countdown(
+            data, coverage, tokens, cx, on_open, on_action, on_dismiss, on_hover,
+        );
         div()
             .relative()
             .w(layout.surface.width)
@@ -757,6 +1058,7 @@ mod tests {
                     ToastFrame {
                         data: &data,
                         pose: self.pose,
+                        coverage: Some(0.6),
                     },
                     &tokens,
                     cx,
@@ -813,6 +1115,225 @@ mod tests {
             with_actions.card.size.height,
             px(TOAST_HEIGHT + tokens.controls.target + tokens.spacing.scale[2])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_presenter_hover_suspend_and_resume_with_grace() -> Result<()> {
+        let start = Instant::now();
+        let mut presenter = ToastPresenter::default();
+        let data = ToastData {
+            app: "Editor".into(),
+            summary: "Saved".into(),
+            ..ToastData::default()
+        };
+        presenter.present(data, 1, start);
+        let initial_rev = presenter.revision();
+        let original_deadline = presenter
+            .current()
+            .and_then(|entry| entry.until)
+            .ok_or("deadline")?;
+
+        // Hover 4s in (1s remaining < TOAST_RESUME_GRACE).
+        let hover_at = start + Duration::from_secs(4);
+        presenter.set_hovered(true, hover_at);
+        assert!(presenter.is_hovered());
+        assert_eq!(presenter.revision(), initial_rev);
+        assert_eq!(presenter.current().and_then(|entry| entry.until), None);
+        assert!(!presenter.expire(original_deadline + Duration::from_secs(10)));
+        assert_eq!(
+            presenter.remaining(hover_at + Duration::from_secs(10)),
+            Some(Duration::from_secs(1))
+        );
+
+        // Leave hover: minimum 1.5s grace applies.
+        let leave_at = hover_at + Duration::from_secs(3);
+        presenter.set_hovered(false, leave_at);
+        assert!(!presenter.is_hovered());
+        let resumed_deadline = presenter
+            .current()
+            .and_then(|entry| entry.until)
+            .ok_or("resumed deadline")?;
+        assert_eq!(resumed_deadline, leave_at + TOAST_RESUME_GRACE);
+        assert!(!presenter.expire(resumed_deadline - Duration::from_millis(1)));
+        assert!(presenter.expire(resumed_deadline));
+        assert!(presenter.current().is_none());
+
+        // Hover early (4s remaining > TOAST_RESUME_GRACE): preserves longer remaining.
+        let timed = ToastData {
+            app: "Editor".into(),
+            summary: "Long".into(),
+            ..ToastData::default()
+        };
+        presenter.present(timed, 2, start);
+        presenter.set_hovered(true, start + Duration::from_secs(1));
+        let leave_early = start + Duration::from_secs(2);
+        presenter.set_hovered(false, leave_early);
+        assert_eq!(
+            presenter.current().and_then(|entry| entry.until),
+            Some(leave_early + Duration::from_secs(4))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_presenter_replace_while_hovered_and_persistent() -> Result<()> {
+        let start = Instant::now();
+        let mut presenter = ToastPresenter::default();
+        let first = ToastData {
+            app: "Editor".into(),
+            summary: "First".into(),
+            ..ToastData::default()
+        };
+        presenter.present(first, 1, start);
+        presenter.set_hovered(true, start + Duration::from_secs(3));
+        assert_eq!(
+            presenter.remaining(start + Duration::from_secs(3)),
+            Some(Duration::from_secs(2))
+        );
+
+        // Replacing while hovered stays held with full duration suspended.
+        let second = ToastData {
+            app: "Editor".into(),
+            summary: "Second".into(),
+            ..ToastData::default()
+        }
+        .with_duration(Some(Duration::from_secs(4)));
+        presenter.present(second, 2, start + Duration::from_secs(4));
+        assert!(presenter.is_hovered());
+        assert_eq!(presenter.current().and_then(|entry| entry.until), None);
+        assert_eq!(
+            presenter.remaining(start + Duration::from_secs(10)),
+            Some(Duration::from_secs(4))
+        );
+        assert_eq!(
+            presenter.countdown_coverage(start + Duration::from_secs(10)),
+            Some(1.0)
+        );
+
+        // Persistent toast is unaffected by hover.
+        let persistent = ToastData {
+            app: "Editor".into(),
+            summary: "Sticky".into(),
+            ..ToastData::default()
+        }
+        .persistent();
+        presenter.present(persistent, 3, start);
+        presenter.set_hovered(true, start + Duration::from_secs(1));
+        presenter.set_hovered(false, start + Duration::from_secs(2));
+        assert_eq!(presenter.current().and_then(|entry| entry.until), None);
+        assert_eq!(presenter.remaining(start + Duration::from_secs(2)), None);
+        assert_eq!(
+            presenter.countdown_coverage(start + Duration::from_secs(2)),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_countdown_coverage_freeze_resume_and_reduced_motion() -> Result<()> {
+        assert_eq!(countdown_coverage(None, Some(Duration::from_secs(5))), None);
+        assert_eq!(countdown_coverage(Some(Duration::from_secs(2)), None), None);
+        assert_eq!(
+            countdown_coverage(Some(Duration::from_secs(2)), Some(Duration::ZERO)),
+            None
+        );
+        assert_eq!(
+            countdown_coverage(Some(Duration::from_secs(10)), Some(Duration::from_secs(5))),
+            Some(1.0)
+        );
+        assert_eq!(
+            countdown_coverage(Some(Duration::ZERO), Some(Duration::from_secs(5))),
+            Some(0.0)
+        );
+        let half = countdown_coverage(
+            Some(Duration::from_millis(2500)),
+            Some(Duration::from_secs(5)),
+        )
+        .ok_or("half coverage")?;
+        assert!((half - 0.5).abs() < 1e-5);
+
+        // Discrete 10% steps under reduced motion, preserving exact 0.0.
+        assert_eq!(step_coverage(0.0, true), 0.0);
+        assert!((step_coverage(0.01, true) - 0.1).abs() < 1e-5);
+        assert!((step_coverage(0.43, true) - 0.5).abs() < 1e-5);
+        assert!((step_coverage(1.2, true) - 1.0).abs() < 1e-5);
+        assert!((step_coverage(0.43, false) - 0.43).abs() < 1e-5);
+
+        // Presenter coverage freezes while hovered and restarts on replacement.
+        let start = Instant::now();
+        let mut presenter = ToastPresenter::default();
+        presenter.present(ToastData::default(), 1, start);
+        presenter.set_hovered(true, start + Duration::from_millis(2500));
+        let frozen_a = presenter
+            .countdown_coverage(start + Duration::from_secs(3))
+            .ok_or("frozen coverage")?;
+        let frozen_b = presenter
+            .countdown_coverage(start + Duration::from_secs(8))
+            .ok_or("frozen coverage later")?;
+        assert!((frozen_a - 0.5).abs() < 1e-4);
+        assert_eq!(frozen_a, frozen_b);
+        presenter.present(ToastData::default(), 2, start + Duration::from_secs(9));
+        assert_eq!(
+            presenter.countdown_coverage(start + Duration::from_secs(9)),
+            Some(1.0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ui_toast_countdown_wash_keeps_contrast() -> Result<()> {
+        let cases = [
+            ("default", Tokens::default()),
+            (
+                "high_contrast",
+                Tokens::new(
+                    crate::theme::Meniscus::default(),
+                    crate::theme::Preferences {
+                        high_contrast: true,
+                        ..crate::theme::Preferences::default()
+                    },
+                ),
+            ),
+            (
+                "dark_backdrop",
+                Tokens::new(
+                    crate::theme::Meniscus::default(),
+                    crate::theme::Preferences {
+                        compositor_blur: crate::theme::BlurCapability::Unsupported,
+                        ..crate::theme::Preferences::default()
+                    },
+                ),
+            ),
+        ];
+        for (label, tokens) in cases {
+            let palette = resolve_countdown_wash(&tokens);
+            let (frost_rgba, _, _) = materials::frost_palette(&tokens);
+            let frost = materials::to_color(frost_rgba);
+            let wash = materials::to_color(palette.wash);
+            let ink = materials::to_color(palette.ink);
+            let muted = materials::to_color(palette.muted);
+            let surfaces = if tokens.uses_solid_fallbacks() {
+                vec![wash.over(frost)]
+            } else {
+                vec![
+                    wash.over(frost.over(Color::from_rgb(0x18, 0x1D, 0x21))),
+                    wash.over(frost.over(Color::from_rgb(0xF5, 0xF7, 0xF9))),
+                ]
+            };
+            for surface in surfaces {
+                assert!(
+                    ink.contrast_ratio(surface) >= MIN_TEXT_CONTRAST,
+                    "{label}: ink contrast {:.2}",
+                    ink.contrast_ratio(surface)
+                );
+                assert!(
+                    muted.contrast_ratio(surface) >= MIN_TEXT_CONTRAST,
+                    "{label}: muted contrast {:.2}",
+                    muted.contrast_ratio(surface)
+                );
+            }
+        }
         Ok(())
     }
 }

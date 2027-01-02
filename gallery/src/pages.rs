@@ -802,7 +802,7 @@ impl Gallery {
                 )),
         );
 
-        let (toast_data, toast_pose) = {
+        let (toast_data, toast_pose, toast_coverage) = {
             let demo = self.toast_demo.borrow();
             let motion = toast::ToastMotion::new(tokens);
             let now = Instant::now();
@@ -811,16 +811,22 @@ impl Gallery {
             if presence != demo.presence.target() {
                 window.request_animation_frame();
             }
-            (demo.data.clone(), pose)
+            (
+                demo.data.clone(),
+                pose,
+                demo.presenter.countdown_coverage(now),
+            )
         };
         let toast_height = toast::toast_height(&toast_data, tokens);
         let weak_open = cx.weak_entity();
         let weak_action = cx.weak_entity();
         let weak_dismiss = cx.weak_entity();
-        let rendered_toast = self.toast_renderer.clone().borrow_mut().render(
+        let weak_hover = cx.weak_entity();
+        let rendered_toast = self.toast_renderer.clone().borrow_mut().render_interactive(
             toast::ToastFrame {
                 data: &toast_data,
                 pose: toast_pose,
+                coverage: toast_coverage,
             },
             tokens,
             cx,
@@ -849,6 +855,15 @@ impl Gallery {
                         .presence
                         .turn(0., now, duration);
                     this.demo.overlay_note = "Toast dismissed";
+                    cx.notify();
+                });
+            },
+            move |hovered, _, cx| {
+                let _ = weak_hover.update(cx, |this, cx| {
+                    this.toast_demo
+                        .borrow_mut()
+                        .presenter
+                        .set_hovered(hovered, Instant::now());
                     cx.notify();
                 });
             },

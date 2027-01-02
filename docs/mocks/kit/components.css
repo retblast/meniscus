@@ -621,15 +621,27 @@
 }
 
 .mn-toast {
+	position: relative;
 	display: flex;
 	align-items: flex-start;
 	gap: var(--mn-space-3, 8px);
 	width: 352px;
 	padding: 12px;
+	overflow: hidden;
 	border-radius: var(--mn-radius-container, 16px);
 	background: rgba(224, 236, 242, 0.88);
 	box-shadow: var(--mn-shadow-frost);
 	font-size: 13px;
+}
+
+.mn-toast-countdown {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: calc(var(--mn-toast-coverage, 1) * 100%);
+	background: rgba(53, 132, 228, 0.24);
+	pointer-events: none;
 }
 
 .mn-toast-body {

@@ -51,7 +51,7 @@ use crate::theme::materials_v5::{
 };
 use crate::theme::smooth_resize::SmoothResize;
 use crate::theme::{BlurCapability, Meniscus, Preferences, Tokens};
-use crate::toast::{ToastData, ToastPresenter, toast_card, toast_size};
+use crate::toast::{ToastData, ToastPresenter, toast_size};
 
 /// Static metadata declared by an application at startup.
 #[derive(Clone, Debug, PartialEq)]
@@ -867,6 +867,10 @@ impl<A: MeniscusApp> Render for AppHost<A> {
         }
         if let Some(entry) = toast {
             let data = entry.data.clone();
+            let coverage = self
+                .ctx
+                .toasts
+                .countdown_coverage(std::time::Instant::now());
             let margin = px(tokens.spacing.scale[3]);
             shell = shell.child(
                 div()
@@ -875,8 +879,9 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                     .bottom(margin)
                     .w(toast_size(&data, &tokens).width)
                     .h(toast_size(&data, &tokens).height)
-                    .child(toast_card(
+                    .child(crate::toast::toast_card_with_countdown(
                         &data,
+                        coverage,
                         &tokens,
                         cx,
                         |_, _| {},
@@ -885,6 +890,17 @@ impl<A: MeniscusApp> Render for AppHost<A> {
                             if let Some(Some(root)) = window.root::<Self>() {
                                 root.update(cx, |host, cx| {
                                     host.ctx.dismiss_toast();
+                                    host.scheduled_expiry = None;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                        |hovered, window, cx| {
+                            if let Some(Some(root)) = window.root::<Self>() {
+                                root.update(cx, |host, cx| {
+                                    host.ctx
+                                        .toasts
+                                        .set_hovered(hovered, std::time::Instant::now());
                                     host.scheduled_expiry = None;
                                     cx.notify();
                                 });
