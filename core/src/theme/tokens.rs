@@ -561,15 +561,16 @@ impl ControlState {
 
     /// A control's fill in this state, from its resting fill. Hovering
     /// lightens it with a trace of the accent, focus washes it with the
-    /// accent, pressing darkens it, and disabling fades it toward white. A
-    /// selection keeps the resting fill here, because its fill is the hug in
-    /// [`Tokens::selection`], which does not depend on the material.
+    /// accent, pressing tints it lightly with the accent, and disabling
+    /// fades it toward white. A selection keeps the resting fill here,
+    /// because its fill is the hug in [`Tokens::selection`], which does not
+    /// depend on the material.
     pub fn fill(self, resting: Color, accent: Color) -> Color {
         match self {
             Self::Resting | Self::Selected => resting,
             Self::Hovered => resting.mix(Color::white(), 0.10).mix(accent, 0.04),
             Self::Focused => resting.mix(accent, 0.10),
-            Self::Pressed => resting.mix(Color::black(), 0.10),
+            Self::Pressed => resting.mix(accent, 0.14),
             Self::Disabled => resting.mix(Color::white(), 0.30),
         }
     }
@@ -618,28 +619,24 @@ impl Tokens {
     /// Choose the ink for one chrome element from its fill and a compositor
     /// hint.
     ///
-    /// Meniscus owns the choice. Candidates are tried in the order given, so
-    /// the caller puts its designed ink first and the inverse second; the
-    /// first candidate that meets `min_ratio` in every state and over both
-    /// ends of the hint wins. With a safe-ink hint it accepts the compositor's
-    /// ink only when the guarantee meets `min_ratio`. It never falls back to
-    /// an opaque material; when no candidate qualifies it returns
-    /// [`InkInsufficient`] so the caller can request a finer hint or a minimal
-    /// local adjustment.
-    pub fn resolve_ink_for_fill(
+    /// Candidates are tried in the order given. The first candidate that
+    /// meets `min_ratio` in every state and over both ends of the hint wins.
+    /// With a safe-ink hint it accepts the compositor's ink only when the
+    /// guarantee meets `min_ratio`. It never falls back to an opaque
+    /// material; when no candidate qualifies it returns [`InkInsufficient`].
+    ///
+    /// `selection_fill` replaces the state fill for
+    /// [`ControlState::Selected`] when given, so the selection hug is
+    /// checked as drawn instead of as the resting material fill.
+    fn resolve_ink_for_fill(
         fill: Color,
         states: &[ControlState],
         accent: Color,
         candidates: &[Color],
         hint: &InkHint,
         min_ratio: f32,
+        selection_fill: Option<Color>,
     ) -> Result<Color, InkInsufficient> {
-        if candidates.is_empty() {
-            return Err(InkInsufficient::new(
-                min_ratio,
-                InkInsufficientReason::NoCandidate,
-            ));
-        }
         let backdrop = match hint {
             InkHint::Backdrop(backdrop) => *backdrop,
             InkHint::SafeInk {
@@ -655,11 +652,20 @@ impl Tokens {
                 return Ok(*ink);
             }
         };
+        if candidates.is_empty() {
+            return Err(InkInsufficient::new(
+                min_ratio,
+                InkInsufficientReason::NoCandidate,
+            ));
+        }
 
         for &ink in candidates {
             let mut worst = f64::INFINITY;
             for state in states {
-                let filled = state.fill(fill, accent);
+                let filled = match (state, selection_fill) {
+                    (ControlState::Selected, Some(selection_fill)) => selection_fill,
+                    _ => state.fill(fill, accent),
+                };
                 for behind in [backdrop.darkest, backdrop.lightest] {
                     let shown = filled.over(behind);
                     worst = worst.min(ink.contrast_ratio(shown));
@@ -675,25 +681,37 @@ impl Tokens {
         ))
     }
 
-    /// Resolve the ink for one chrome element from a compositor hint.
+    /// The theme's two inks ordered by contrast against `tone`, best first.
+    fn inks_for_tone(&self, tone: Color) -> [Color; 2] {
+        let ink = self.colors.ink;
+        let inverse = self.colors.ink_inverse;
+        if inverse.contrast_ratio(tone) > ink.contrast_ratio(tone) {
+            [inverse, ink]
+        } else {
+            [ink, inverse]
+        }
+    }
+
+    /// Resolve the ink for one chrome element.
     ///
-    /// This is the per-element path for glass and frost. It never returns an
-    /// opaque material; if no candidate meets the required contrast on the
-    /// hint, it returns [`InkInsufficient`] so the caller can request a finer
-    /// hint or a minimal local adjustment. Paper and droplet are opaque and do
-    /// not take a chrome hint. Resolve the token set for the surface's backdrop
-    /// (for example with [`Tokens::over`]) so the fill opacity matches the
-    /// hint; this function only chooses the ink.
-    ///
-    /// This is the neutral chrome path. Selected and toggled elements use
-    /// [`Tokens::selection`] and its accent ink; route those through
-    /// [`Self::resolve_ink_for_fill`] with the selection fill,
-    /// [`ControlState::Selected`], and `[selection.text]` when they need a
-    /// hint, rather than letting this helper replace the selection ink.
+    /// The element is drawn from `material`'s fill in each of `states`.
+    /// A custom `tone` replaces the accent for state fills. A selected
+    /// state without a tone uses the selection hug fill; with a tone it
+    /// uses that tone at the hug's opacity. The chosen ink must meet
+    /// `min_ratio` in every state over both ends of the hint. Paper and
+    /// droplet are opaque and do not take a chrome hint, and an empty
+    /// state list has no candidate fill to check. It never falls back to
+    /// an opaque material; when no candidate qualifies it returns
+    /// [`InkInsufficient`]. Resolve the token set for the surface's
+    /// backdrop (for example with [`Tokens::over`]) so the fill opacity
+    /// matches the hint; this function only chooses the ink.
     pub fn resolve_element_ink(
         &self,
         material: MaterialType,
+        states: &[ControlState],
+        tone: Option<Color>,
         hint: &InkHint,
+        min_ratio: f32,
     ) -> Result<Color, InkInsufficient> {
         let fill = match material {
             MaterialType::Ambient => self.ambient.background,
@@ -701,18 +719,52 @@ impl Tokens {
             MaterialType::Frost => self.frost.background,
             MaterialType::Paper | MaterialType::Droplet => {
                 return Err(InkInsufficient::new(
-                    MIN_TEXT_CONTRAST as f32,
+                    min_ratio,
                     InkInsufficientReason::NotTranslucent,
                 ));
             }
         };
+        if states.is_empty() {
+            return Err(InkInsufficient::new(
+                min_ratio,
+                InkInsufficientReason::NoCandidate,
+            ));
+        }
+        let accent = tone.unwrap_or(self.accent);
+        let selection_fill = if tone.is_none() && states.contains(&ControlState::Selected) {
+            Some(self.selection.fill)
+        } else if let Some(tone) = tone {
+            if states.contains(&ControlState::Selected) {
+                Some(self.selection.fill.mix(tone, 0.20))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let candidates: Vec<Color> = if let Some(tone) = tone {
+            self.inks_for_tone(tone).to_vec()
+        } else if states == [ControlState::Selected] {
+            vec![
+                self.selection.text,
+                self.colors.ink,
+                self.colors.ink_inverse,
+            ]
+        } else if states.contains(&ControlState::Selected)
+            || states.contains(&ControlState::Pressed)
+        {
+            vec![self.accent_ink, self.colors.ink, self.colors.ink_inverse]
+        } else {
+            vec![self.colors.ink, self.colors.ink_inverse]
+        };
         Self::resolve_ink_for_fill(
             fill,
-            &ControlState::ENABLED,
-            self.accent,
-            &[self.colors.ink, self.colors.ink_inverse],
+            states,
+            accent,
+            &candidates,
             hint,
-            MIN_TEXT_CONTRAST as f32,
+            min_ratio,
+            selection_fill,
         )
     }
 
@@ -1397,63 +1449,75 @@ mod tests {
         Ok(())
     }
 
+    fn light_hint() -> InkHint {
+        InkHint::Backdrop(Backdrop::new(
+            Color::from_rgb(245, 245, 245),
+            Color::from_rgb(252, 252, 252),
+        ))
+    }
+
+    fn err_reason(
+        result: std::result::Result<Color, InkInsufficient>,
+    ) -> Result<InkInsufficientReason> {
+        match result {
+            Ok(_) => Err("expected an InkInsufficient error".into()),
+            Err(err) => Ok(err.reason),
+        }
+    }
+
     #[test]
-    fn test_resolve_ink_for_fill_picks_dark_ink_over_a_light_backdrop() -> Result<()> {
-        let fill = Color::from_rgba(0.95, 0.95, 0.95, 0.75);
-        let ink = Tokens::resolve_ink_for_fill(
-            fill,
-            &ControlState::ENABLED,
-            Color::from_rgb(0x35, 0x84, 0xE4),
-            &[Color::black(), Color::white()],
-            &InkHint::Backdrop(Backdrop::solid(Color::white())),
+    fn test_resolve_element_ink_picks_dark_ink_over_a_light_backdrop() -> Result<()> {
+        let tokens = test_tokens();
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting, ControlState::Hovered],
+            None,
+            &light_hint(),
             MIN_TEXT_CONTRAST as f32,
         )?;
-        assert_eq!(ink, Color::black());
+        assert_eq!(ink, tokens.colors.ink);
         Ok(())
     }
 
     #[test]
-    fn test_resolve_ink_for_fill_picks_light_ink_over_a_dark_backdrop() -> Result<()> {
-        let fill = Color::from_rgba(0.05, 0.05, 0.05, 0.9);
-        let ink = Tokens::resolve_ink_for_fill(
-            fill,
-            &ControlState::ENABLED,
-            Color::from_rgb(0x35, 0x84, 0xE4),
-            &[Color::black(), Color::white()],
+    fn test_resolve_element_ink_picks_light_ink_over_a_dark_backdrop() -> Result<()> {
+        let mut tokens = test_tokens();
+        tokens.frost.background =
+            Color::from_rgb(24, 28, 34).with_opacity(Opacity::from_percent(65));
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting, ControlState::Hovered],
+            None,
             &InkHint::Backdrop(Backdrop::solid(Color::black())),
             MIN_TEXT_CONTRAST as f32,
         )?;
-        assert_eq!(ink, Color::white());
+        assert_eq!(ink, tokens.colors.ink_inverse);
         Ok(())
     }
 
     #[test]
-    fn test_resolve_ink_for_fill_uses_the_worst_backdrop_end() -> Result<()> {
-        // A 50% grey fill over black reads with white ink (about 10:1) but
-        // over white it is light grey, where white ink fails; the reverse is
-        // true for black ink. Each ink passes one end and fails the other,
-        // so the pair must be rejected rather than returning either one.
-        let fill = Color::from_rgba(0.5, 0.5, 0.5, 0.5);
-        let err = Tokens::resolve_ink_for_fill(
-            fill,
-            &ControlState::ENABLED,
-            Color::from_rgb(0x35, 0x84, 0xE4),
-            &[Color::black(), Color::white()],
+    fn test_resolve_element_ink_uses_the_worst_backdrop_end() -> Result<()> {
+        let mut tokens = test_tokens();
+        tokens.frost.background =
+            Color::from_rgb(128, 128, 128).with_opacity(Opacity::from_percent(50));
+        let reason = err_reason(tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting],
+            None,
             &InkHint::Backdrop(Backdrop::new(Color::black(), Color::white())),
             MIN_TEXT_CONTRAST as f32,
-        )
-        .unwrap_err();
-        assert_eq!(err.reason, InkInsufficientReason::NoCandidate);
+        ))?;
+        assert_eq!(reason, InkInsufficientReason::NoCandidate);
         Ok(())
     }
 
     #[test]
-    fn test_resolve_ink_for_fill_accepts_a_safe_ink_when_the_guarantee_holds() -> Result<()> {
-        let ink = Tokens::resolve_ink_for_fill(
-            Color::black(),
-            &ControlState::ENABLED,
-            Color::from_rgb(0x35, 0x84, 0xE4),
-            &[Color::black(), Color::white()],
+    fn test_resolve_element_ink_accepts_a_safe_ink_when_the_guarantee_holds() -> Result<()> {
+        let tokens = test_tokens();
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting],
+            None,
             &InkHint::SafeInk {
                 ink: Color::white(),
                 min_ratio: MIN_TEXT_CONTRAST as f32,
@@ -1465,20 +1529,36 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_ink_for_fill_rejects_a_safe_ink_below_the_required_ratio() -> Result<()> {
-        let err = Tokens::resolve_ink_for_fill(
-            Color::black(),
-            &ControlState::ENABLED,
-            Color::from_rgb(0x35, 0x84, 0xE4),
-            &[Color::black(), Color::white()],
+    fn test_resolve_element_ink_rejects_a_safe_ink_below_the_required_ratio() -> Result<()> {
+        let tokens = test_tokens();
+        let reason = err_reason(tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting],
+            None,
             &InkHint::SafeInk {
                 ink: Color::white(),
                 min_ratio: (MIN_TEXT_CONTRAST - 1.0) as f32,
             },
             MIN_TEXT_CONTRAST as f32,
-        )
-        .unwrap_err();
-        assert_eq!(err.reason, InkInsufficientReason::GuaranteeTooLow);
+        ))?;
+        assert_eq!(reason, InkInsufficientReason::GuaranteeTooLow);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_rejects_empty_states() -> Result<()> {
+        let tokens = test_tokens();
+        let reason = err_reason(tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[],
+            None,
+            &InkHint::SafeInk {
+                ink: Color::white(),
+                min_ratio: MIN_TEXT_CONTRAST as f32,
+            },
+            MIN_TEXT_CONTRAST as f32,
+        ))?;
+        assert_eq!(reason, InkInsufficientReason::NoCandidate);
         Ok(())
     }
 
@@ -1486,13 +1566,14 @@ mod tests {
     fn test_resolve_element_ink_rejects_opaque_materials() -> Result<()> {
         let tokens = test_tokens();
         for material in [MaterialType::Paper, MaterialType::Droplet] {
-            let err = tokens
-                .resolve_element_ink(
-                    material,
-                    &InkHint::Backdrop(Backdrop::solid(Color::white())),
-                )
-                .unwrap_err();
-            assert_eq!(err.reason, InkInsufficientReason::NotTranslucent);
+            let reason = err_reason(tokens.resolve_element_ink(
+                material,
+                &ControlState::ENABLED,
+                None,
+                &InkHint::Backdrop(Backdrop::solid(Color::white())),
+                MIN_TEXT_CONTRAST as f32,
+            ))?;
+            assert_eq!(reason, InkInsufficientReason::NotTranslucent);
         }
         Ok(())
     }
@@ -1500,13 +1581,12 @@ mod tests {
     #[test]
     fn test_resolve_element_ink_meets_minimum_over_the_hint() -> Result<()> {
         let tokens = test_tokens();
-        let hint = InkHint::Backdrop(Backdrop::new(
-            Color::from_rgb(245, 245, 245),
-            Color::from_rgb(252, 252, 252),
-        ));
+        let hint = light_hint();
         let (darkest, lightest) = match &hint {
             InkHint::Backdrop(backdrop) => (backdrop.darkest, backdrop.lightest),
-            InkHint::SafeInk { .. } => unreachable!(),
+            InkHint::SafeInk { .. } => {
+                return Err("light_hint is a backdrop hint".into());
+            }
         };
         let materials = [
             (MaterialType::Ambient, tokens.ambient.background),
@@ -1514,9 +1594,13 @@ mod tests {
             (MaterialType::Frost, tokens.frost.background),
         ];
         for (material, fill) in materials {
-            let ink = tokens
-                .resolve_element_ink(material, &hint)
-                .unwrap_or_else(|err| panic!("{material:?} ink failed: {err}"));
+            let ink = tokens.resolve_element_ink(
+                material,
+                &ControlState::ENABLED,
+                None,
+                &hint,
+                MIN_TEXT_CONTRAST as f32,
+            )?;
             let mut worst = f64::INFINITY;
             for state in ControlState::ENABLED {
                 for behind in [darkest, lightest] {
@@ -1533,18 +1617,13 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_ink_for_fill_keeps_the_selection_ink_for_a_selected_state() -> Result<()> {
+    fn test_resolve_element_ink_keeps_the_selection_ink_for_a_selected_state() -> Result<()> {
         let tokens = test_tokens();
-        let hint = InkHint::Backdrop(Backdrop::new(
-            Color::from_rgb(245, 245, 245),
-            Color::from_rgb(252, 252, 252),
-        ));
-        let ink = Tokens::resolve_ink_for_fill(
-            tokens.selection.fill,
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
             &[ControlState::Selected],
-            tokens.accent,
-            &[tokens.selection.text],
-            &hint,
+            None,
+            &light_hint(),
             MIN_TEXT_CONTRAST as f32,
         )?;
         assert_eq!(ink, tokens.selection.text);
@@ -1553,19 +1632,103 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_element_ink_rejects_a_hint_that_cannot_hold_an_ink() -> Result<()> {
+    fn test_resolve_element_ink_pressed_prefers_accent_ink() -> Result<()> {
         let tokens = test_tokens();
+        let pressed = ControlState::Pressed.fill(tokens.frost.background, tokens.accent);
+        assert_ne!(pressed, tokens.frost.background);
+        assert!(pressed.blue > pressed.red);
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Pressed],
+            None,
+            &light_hint(),
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert_eq!(ink, tokens.accent_ink);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_custom_tone_tints_pressed_and_picks_safe_ink() -> Result<()> {
+        let tokens = test_tokens();
+        let tone = Color::from_rgb(0x35, 0x84, 0xE4);
+        let resting = tokens.frost.background;
+        let pressed = ControlState::Pressed.fill(resting, tone);
+        assert!(
+            i16::from(pressed.blue) - i16::from(pressed.red)
+                > i16::from(resting.blue) - i16::from(resting.red)
+        );
+        assert!(pressed.red < resting.red);
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Pressed],
+            Some(tone),
+            &light_hint(),
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert!(
+            ink == tokens.colors.ink || ink == tokens.colors.ink_inverse,
+            "custom tone ink {ink:?} is not a theme ink"
+        );
+        let worst = [
+            Color::from_rgb(245, 245, 245),
+            Color::from_rgb(252, 252, 252),
+        ]
+        .into_iter()
+        .map(|behind| ink.contrast_ratio(pressed.over(behind)))
+        .fold(f64::INFINITY, f64::min);
+        assert!(worst >= MIN_TEXT_CONTRAST, "{worst}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_custom_tone_selected_uses_tone_fill() -> Result<()> {
+        let tokens = test_tokens();
+        let tone = Color::from_rgb(0x35, 0x84, 0xE4);
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Selected],
+            Some(tone),
+            &light_hint(),
+            MIN_TEXT_CONTRAST as f32,
+        )?;
+        assert!(ink == tokens.colors.ink || ink == tokens.colors.ink_inverse);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_mark_contrast_uses_the_same_api() -> Result<()> {
+        let tokens = test_tokens();
+        let ink = tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &[ControlState::Resting, ControlState::Hovered],
+            None,
+            &light_hint(),
+            MIN_MARK_CONTRAST as f32,
+        )?;
+        assert!(ink == tokens.colors.ink || ink == tokens.colors.ink_inverse);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_element_ink_rejects_a_hint_that_cannot_hold_an_ink() -> Result<()> {
+        let mut tokens = test_tokens();
+        tokens.frost.background = tokens
+            .frost
+            .background
+            .with_opacity(Opacity::from_percent(35));
         let hint = InkHint::Backdrop(Backdrop::new(
             Color::from_rgb(20, 20, 24),
             Color::from_rgb(240, 240, 240),
         ));
-        // A wide range can leave no single ink that reads on every end and
-        // state. That must be an explicit error, not an opaque or guessed
-        // material; the caller requests a finer hint.
-        let err = tokens
-            .resolve_element_ink(MaterialType::Frost, &hint)
-            .unwrap_err();
-        assert_eq!(err.reason, InkInsufficientReason::NoCandidate);
+        let reason = err_reason(tokens.resolve_element_ink(
+            MaterialType::Frost,
+            &ControlState::ENABLED,
+            None,
+            &hint,
+            MIN_TEXT_CONTRAST as f32,
+        ))?;
+        assert_eq!(reason, InkInsufficientReason::NoCandidate);
         Ok(())
     }
 
@@ -2397,10 +2560,14 @@ mod tests {
 
         // -- Exec & Check
         // Each state is judged as drawn over a dark backdrop: hovering mixes
-        // in white and adds opacity, so the drawn fill is lighter.
+        // in white and adds opacity, so the drawn fill is lighter. Pressing
+        // tints the fill toward the accent, so blue rises relative to red
+        // and the fill differs from the resting and hovered fills.
         assert_eq!(fill(ControlState::Resting), resting);
         assert!(shown(ControlState::Hovered) > shown(ControlState::Resting));
-        assert!(shown(ControlState::Pressed) < shown(ControlState::Resting));
+        assert!(fill(ControlState::Pressed).blue > fill(ControlState::Pressed).red);
+        assert_ne!(fill(ControlState::Pressed), fill(ControlState::Resting));
+        assert_ne!(fill(ControlState::Pressed), fill(ControlState::Hovered));
         assert!(fill(ControlState::Focused).blue > fill(ControlState::Focused).red);
         assert!(shown(ControlState::Disabled) > shown(ControlState::Hovered));
 
