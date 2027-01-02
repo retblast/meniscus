@@ -263,8 +263,26 @@ pub enum TintPolicy {
     /// Apply the role's accent tint share, clamped for text contrast.
     #[default]
     Inherit,
-    /// Preserve the exact base color (for media, swatches, semantic alerts, or terminal content).
-    Untintable,
+
+    /// Preserve the exact base color for an explicit reason (for example
+    /// `"semantic danger"`, `"media viewport"`, `"color swatch"`, or
+    /// `"terminal palette"`).
+    Untintable { reason: &'static str },
+}
+
+impl TintPolicy {
+    /// Construct an untintable policy with a short technical reason.
+    pub const fn untintable(reason: &'static str) -> Self {
+        Self::Untintable { reason }
+    }
+
+    /// Return the opt-out reason when untintable.
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Inherit => None,
+            Self::Untintable { reason } => Some(reason),
+        }
+    }
 }
 
 /// Interaction state of a control.
@@ -880,7 +898,10 @@ impl Tokens {
         policy: TintPolicy,
         inks: &[Color],
     ) -> Color {
-        if policy == TintPolicy::Untintable || self.preferences.high_contrast || share <= 0.0 {
+        if matches!(policy, TintPolicy::Untintable { .. })
+            || self.preferences.high_contrast
+            || share <= 0.0
+        {
             return base;
         }
         let mix = max_readable_mix(
@@ -2725,10 +2746,10 @@ mod tests {
 
         let tinted = tokens.tint_surface(base, 0.08, TintPolicy::Inherit, &inks);
         assert_ne!(tinted, base);
-        assert_eq!(
-            tokens.tint_surface(base, 0.08, TintPolicy::Untintable, &inks),
-            base
-        );
+        let untintable = TintPolicy::untintable("semantic danger");
+        assert_eq!(untintable.reason(), Some("semantic danger"));
+        assert_eq!(TintPolicy::Inherit.reason(), None);
+        assert_eq!(tokens.tint_surface(base, 0.08, untintable, &inks), base);
         assert_eq!(
             tokens.tint_surface(base, 0.0, TintPolicy::Inherit, &inks),
             base
