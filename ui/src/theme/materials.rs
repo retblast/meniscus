@@ -580,6 +580,102 @@ pub fn projective_control_pressed(
         .into_any_element()
 }
 
+/// Which border edges `ambient_chrome_configured` draws.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ChromeEdges {
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+impl ChromeEdges {
+    pub const ALL: Self = Self {
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+    };
+
+    pub const NONE: Self = Self {
+        top: false,
+        right: false,
+        bottom: false,
+        left: false,
+    };
+
+    pub const BOTTOM: Self = Self {
+        top: false,
+        right: false,
+        bottom: true,
+        left: false,
+    };
+
+    pub const TOP: Self = Self {
+        top: true,
+        right: false,
+        bottom: false,
+        left: false,
+    };
+
+    /// Returns `true` when at least one border edge is enabled.
+    pub const fn any(self) -> bool {
+        self.top || self.right || self.bottom || self.left
+    }
+
+    /// Returns `true` when all four border edges are enabled.
+    pub const fn is_all(self) -> bool {
+        self.top && self.right && self.bottom && self.left
+    }
+}
+
+/// Configuration for [`ambient_chrome_configured`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AmbientChromeOptions {
+    pub edges: ChromeEdges,
+    pub paint_fill: bool,
+    pub emit_glass_hint: bool,
+}
+
+impl Default for AmbientChromeOptions {
+    fn default() -> Self {
+        Self {
+            edges: ChromeEdges::ALL,
+            paint_fill: true,
+            emit_glass_hint: true,
+        }
+    }
+}
+
+impl AmbientChromeOptions {
+    /// Bottom hairline only, with fill and compositor glass hint enabled.
+    pub const fn bottom_edge() -> Self {
+        Self {
+            edges: ChromeEdges::BOTTOM,
+            paint_fill: true,
+            emit_glass_hint: true,
+        }
+    }
+
+    /// Override which border edges are drawn.
+    pub const fn with_edges(mut self, edges: ChromeEdges) -> Self {
+        self.edges = edges;
+        self
+    }
+
+    /// Toggle whether the sea-glass surface fill layer is painted.
+    pub const fn with_fill(mut self, paint_fill: bool) -> Self {
+        self.paint_fill = paint_fill;
+        self
+    }
+
+    /// Toggle whether the compositor glass surface hint is emitted.
+    pub const fn with_glass_hint(mut self, emit_glass_hint: bool) -> Self {
+        self.emit_glass_hint = emit_glass_hint;
+        self
+    }
+}
+
 /// Ambient glass chrome wrapper for a bar or persistent surface.
 ///
 /// The wrapper paints the resolved ambient fill, edge and ink and records its
@@ -596,30 +692,69 @@ pub fn ambient_chrome_with_id(
     radius: f32,
     tokens: &Tokens,
 ) -> gpui::Div {
+    ambient_chrome_configured(id, content, radius, AmbientChromeOptions::default(), tokens)
+}
+
+/// Ambient chrome with configurable border edges, fill layer, and glass hint.
+pub fn ambient_chrome_configured(
+    id: impl Into<SharedString>,
+    content: impl IntoElement,
+    radius: f32,
+    options: AmbientChromeOptions,
+    tokens: &Tokens,
+) -> gpui::Div {
     let (fill, edge, ink) = resolve_style(ControlState::Resting, MaterialType::Ambient, tokens);
     let border = if tokens.preferences().high_contrast {
         to_rgba(tokens.fallbacks.edge)
     } else {
         edge.unwrap_or_else(|| to_rgba(tokens.hairline))
     };
-    div()
-        .relative()
-        .rounded(px(radius))
-        .border_1()
-        .border_color(border)
-        .text_color(ink)
-        .child(sea_glass_surface_layer_with_id(
+    let edges = options.edges;
+    let mut shell = div().relative().rounded(px(radius)).text_color(ink);
+    if edges.is_all() {
+        shell = shell.border_1();
+    } else {
+        shell = shell
+            .when(edges.top, |d| d.border_t_1())
+            .when(edges.right, |d| d.border_r_1())
+            .when(edges.bottom, |d| d.border_b_1())
+            .when(edges.left, |d| d.border_l_1());
+    }
+    if edges.any() {
+        shell = shell.border_color(border);
+    }
+    if options.paint_fill {
+        shell = shell.child(sea_glass_surface_layer_with_id(
             id.into(),
             fill,
             radius,
             tokens,
-        ))
-        .child(super::compositor::surface_hint(
+        ));
+    }
+    if options.emit_glass_hint {
+        shell = shell.child(super::compositor::surface_hint(
             radius,
             super::SurfaceTag::Glass,
             tokens.preferences(),
-        ))
-        .child(content)
+        ));
+    }
+    shell.child(content)
+}
+
+/// Ambient chrome with only the bottom border edge enabled.
+pub fn ambient_chrome_bottom_edge(
+    id: impl Into<SharedString>,
+    content: impl IntoElement,
+    radius: f32,
+    tokens: &Tokens,
+) -> gpui::Div {
+    ambient_chrome_configured(
+        id,
+        content,
+        radius,
+        AmbientChromeOptions::bottom_edge(),
+        tokens,
+    )
 }
 
 /// The resting light direction shared by every sea-glass surface.
@@ -2769,6 +2904,98 @@ mod tests {
             check(ink, muted, tokens.fallbacks.frost, "fallback dark");
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_materials_chrome_edges_and_ambient_options() {
+        assert!(ChromeEdges::ALL.is_all());
+        assert!(ChromeEdges::ALL.any());
+        assert!(!ChromeEdges::NONE.any());
+        assert!(!ChromeEdges::NONE.is_all());
+        assert_eq!(ChromeEdges::default(), ChromeEdges::NONE);
+        assert_eq!(
+            ChromeEdges::BOTTOM,
+            ChromeEdges {
+                top: false,
+                right: false,
+                bottom: true,
+                left: false,
+            }
+        );
+        assert!(ChromeEdges::BOTTOM.any() && !ChromeEdges::BOTTOM.is_all());
+        assert_eq!(
+            ChromeEdges::TOP,
+            ChromeEdges {
+                top: true,
+                right: false,
+                bottom: false,
+                left: false,
+            }
+        );
+        assert!(ChromeEdges::TOP.any() && !ChromeEdges::TOP.is_all());
+
+        let defaults = AmbientChromeOptions::default();
+        assert_eq!(defaults.edges, ChromeEdges::ALL);
+        assert!(defaults.paint_fill);
+        assert!(defaults.emit_glass_hint);
+
+        let bottom = AmbientChromeOptions::bottom_edge();
+        assert_eq!(bottom.edges, ChromeEdges::BOTTOM);
+        assert!(bottom.paint_fill);
+        assert!(bottom.emit_glass_hint);
+
+        let custom = AmbientChromeOptions::default()
+            .with_edges(ChromeEdges::TOP)
+            .with_fill(false)
+            .with_glass_hint(false);
+        assert_eq!(custom.edges, ChromeEdges::TOP);
+        assert!(!custom.paint_fill);
+        assert!(!custom.emit_glass_hint);
+    }
+
+    #[gpui::test]
+    fn test_materials_ambient_chrome_configured_renders(cx: &mut gpui::TestAppContext) {
+        let tokens = translucent_tokens();
+        let (_window, _cx) = cx.add_window_view(|_window, _cx| {
+            struct Host {
+                tokens: Tokens,
+            }
+
+            impl gpui::Render for Host {
+                fn render(
+                    &mut self,
+                    _window: &mut gpui::Window,
+                    _cx: &mut gpui::Context<Self>,
+                ) -> impl IntoElement {
+                    div()
+                        .child(ambient_chrome_configured(
+                            "chrome-default",
+                            div(),
+                            12.0,
+                            AmbientChromeOptions::default(),
+                            &self.tokens,
+                        ))
+                        .child(ambient_chrome_bottom_edge(
+                            "chrome-bottom",
+                            div(),
+                            0.0,
+                            &self.tokens,
+                        ))
+                        .child(ambient_chrome_configured(
+                            "chrome-bare",
+                            div(),
+                            8.0,
+                            AmbientChromeOptions::default()
+                                .with_edges(ChromeEdges::NONE)
+                                .with_fill(false)
+                                .with_glass_hint(false),
+                            &self.tokens,
+                        ))
+                }
+            }
+
+            Host { tokens }
+        });
     }
 }
 
